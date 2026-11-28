@@ -43,11 +43,15 @@ type DefinitionSynsets = Record<string, { definition?: string[] }>;
 type FrameLookup = (glosses: readonly string[]) => Promise<OewnAgentFrameV0_1[]>;
 type CognitiveFrameLookup = (glosses: readonly string[]) => Promise<OewnCognitiveStateFrameV0_1[]>;
 type CompositionLookup = (lemmas: readonly string[]) => Promise<IndependentCompositionComparisonV0_1[]>;
+type OewnDefinitionComparisons = Readonly<{
+  senses: GeneralizedSourceSenseV0_1[];
+  capped: boolean;
+}>;
 type OewnLookups = Readonly<{
   agent: FrameLookup;
   cognitive: CognitiveFrameLookup;
   composition: CompositionLookup;
-  definitions: (lemmas: readonly string[]) => Promise<GeneralizedSourceSenseV0_1[]>;
+  definitions: (lemmas: readonly string[]) => Promise<OewnDefinitionComparisons>;
 }>;
 
 // WordNet lexicographer file numbers 03–43, in sense-key order.
@@ -171,14 +175,17 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
       return records;
     };
     const definitions: OewnLookups["definitions"] = async (lemmas) => {
+      let capped = false;
       const entries = await Promise.all([...new Set(lemmas)].map(async (lemma) => {
         const initial = lemma[0];
         if (!initial || !/^[a-z]+(?:[ -][a-z]+){0,2}$/u.test(lemma)) return [];
         const entry = await lexicalEntry(lemma, initial);
         if (!entry) return [];
-        return (["n", "v"] as const).flatMap((pos) =>
+        const senses = (["n", "v"] as const).flatMap((pos) =>
           (entry[pos]?.sense ?? []).map((sense, senseOrdinal) => ({ ...sense, lemma, senseOrdinal, pos })),
-        ).slice(0, 8);
+        );
+        if (senses.length > 8) capped = true;
+        return senses.slice(0, 8);
       }));
       const results: GeneralizedSourceSenseV0_1[] = [];
       // Load one category at a time per request. Keep the legacy lookups and
@@ -195,7 +202,7 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
           senseId: id, senseOrdinal, glossOrdinal: 0, gloss,
         });
       }
-      return results;
+      return { senses: results, capped };
     };
     return { agent, cognitive, composition, definitions };
   } catch {
@@ -260,13 +267,14 @@ export async function lookupOewnCompositionComparisonsServerOnlyV0_1(
 export async function lookupOewnDefinitionComparisonsServerOnlyV0_1(
   lemmas: readonly string[],
   archivePath: string,
-): Promise<GeneralizedSourceSenseV0_1[]> {
-  if (!isAbsolute(archivePath) || !lemmas.length) return [];
+): Promise<OewnDefinitionComparisons> {
+  const unavailable = { senses: [], capped: false };
+  if (!isAbsolute(archivePath) || !lemmas.length) return unavailable;
   if (cached?.path !== archivePath) cached = { path: archivePath, lookup: openFrameLookup(archivePath) };
   try {
     const lookups = await cached.lookup;
-    return lookups ? await lookups.definitions(lemmas) : [];
+    return lookups ? await lookups.definitions(lemmas) : unavailable;
   } catch {
-    return [];
+    return unavailable;
   }
 }

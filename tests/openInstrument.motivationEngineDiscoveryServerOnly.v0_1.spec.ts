@@ -323,11 +323,12 @@ describe("generalized functional discovery independent of whole-word source avai
       facts: withPrefix ? [work, fact("ri-", "prefix", "again", 1)] : [work],
     });
     const query = jest.fn(source.query);
+    const queryWithMetrics = jest.fn(source.queryWithMetrics);
     const { discovery } = await buildMotivationEngineDiscoveryServerOnlyV0_1({
       word, inputLanguage: "sq", inputProfile: "albanian",
       analysis: await analysisFor(word, "albanian"), heart: buildHeartInstrumentV1(word),
       provider: unavailableProvider(), albanetSourceAdapter: null, lexinSourceAdapter: null,
-      albanianLexicalSourceProvider: { ...source, query },
+      albanianLexicalSourceProvider: { ...source, query, queryWithMetrics },
     });
     expect(discovery.exactLexicalSourceStatus.status).toBe("SOURCE_NOT_FOUND");
     expect(discovery.exactLexicalSourceFacts).toEqual([]);
@@ -337,8 +338,9 @@ describe("generalized functional discovery independent of whole-word source avai
       ? { result: "work again", targetComparisons: [] }
       : { functionalStatement: null, components: [null, { contribution: "work" }] });
     expect(generalized?.input.comparisons).toEqual([]);
-    expect(query.mock.calls).toHaveLength(1 + (generalized?.result.lookupCount ?? 0));
-    expect(new Set(query.mock.calls.map(([form]) => form)).size).toBe(query.mock.calls.length);
+    expect(query.mock.calls).toEqual([[word]]);
+    expect(queryWithMetrics.mock.calls).toHaveLength(generalized?.result.lookupCount ?? 0);
+    expect(new Set(queryWithMetrics.mock.calls.map(([form]) => form)).size).toBe(queryWithMetrics.mock.calls.length);
 
     const clean = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
     expect(clean?.kind).toBe("present");

@@ -3843,15 +3843,18 @@ function generalizedKaikkiSensesV0_1(
   ));
 }
 
+const MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 = 64 * 1024;
+
 async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
   word: string;
+  kaikkiAvailable: boolean;
   targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
   provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
   albanetSourceAdapter: AlbaNetSourceFamilyAdapterV0_1 | null;
   explicitTargetSelection: boolean;
 }>): Promise<GeneralizedFunctionalDiscoveryV0_1 | undefined> {
   const plan = planGeneralizedFunctionalDiscoveryV0_1(input.word);
-  if (!plan) return undefined;
+  if (!plan || (!input.kaikkiAvailable && !input.albanetSourceAdapter)) return undefined;
   const albaNetSenses = (form: string): GeneralizedSourceSenseV0_1[] =>
     (input.albanetSourceAdapter?.getLemmaRecords(form) ?? []).flatMap((record) =>
       record.definitions.flatMap((gloss, glossOrdinal) => gloss && gloss.length <= 1200 ? [{
@@ -3875,7 +3878,10 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
   // The plan contains unique keys. Bound in-flight source lookups separately from total work.
   for (let i = 0; i < plan.lookups.length; i += 8) {
     const batch = await Promise.all(plan.lookups.slice(i, i + 8).map(async (form) => {
-      const result = await input.provider.query(form).catch(() => null);
+      const lookup = input.kaikkiAvailable ? await input.provider.queryWithMetrics(form).catch(() => null) : null;
+      const withinBudget = !lookup || lookup.metrics.indexedLookupBytesRead <= MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1;
+      if (!withinBudget) sourceLimitsReached = true;
+      const result = withinBudget ? lookup?.result : null;
       return [
         ...generalizedKaikkiSensesV0_1(form, result?.status === "MATCHES_FOUND" ? result.facts : []),
         ...albaNetSenses(form),
@@ -3897,8 +3903,8 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
     lemmas.slice(0, MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1), archivePath,
   );
   const compared = generalizedDiscoveryInputSchemaV0_1.safeParse({
-    ...parsed.data, comparisons,
-    sourceLimitsReached: sourceLimitsReached || lemmas.length > MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
+    ...parsed.data, comparisons: comparisons.senses,
+    sourceLimitsReached: sourceLimitsReached || comparisons.capped || lemmas.length > MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
   });
   if (!compared.success) return { input: parsed.data, result };
   const comparedResult = buildGeneralizedFunctionalDiscoveryV0_1(compared.data);
@@ -4001,6 +4007,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     ? undefined
     : await discoverGeneralizedAlbanianReadingV0_1({
         word: input.word,
+        kaikkiAvailable: input.sourceStatus.status !== "UNAVAILABLE",
         targetFacts: evaluatedFacts,
         provider: input.provider,
         albanetSourceAdapter: input.albanetSourceAdapter,
