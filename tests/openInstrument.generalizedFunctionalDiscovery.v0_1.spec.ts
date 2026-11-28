@@ -36,11 +36,12 @@ describe("generalized functional discovery v0.1", () => {
       targets: [
         sense("ripunoj", "work again", "verb"),
         sense("ripunoj", "work for the first time", "verb", 1),
+        sense("ripunoj", "not to work again", "verb", 2),
       ],
     })!;
     expect(withTargets.alternatives[0].functionalStatement).toBe(noTarget.alternatives[0].functionalStatement);
     expect(withTargets.alternatives[0].targetComparisons.map(({ status }) => status))
-      .toEqual(["compatible", "conflicting"]);
+      .toEqual(["compatible", "conflicting", "conflicting"]);
     expect(withTargets.writtenVoices).toEqual([{ voice: "I", position: 1 }, { voice: "U", position: 3 }, { voice: "O", position: 5 }]);
     expect(withTargets.interpretationDecisionPolicy.automaticInterpretationSelection).toBe("DISABLED");
     expect(withTargets.userDecisionPosture).toBe("user_decides");
@@ -79,6 +80,77 @@ describe("generalized functional discovery v0.1", () => {
     })!;
     expect(replaced.alternatives[0].result).toBe("rest again");
     expect(replaced.alternatives[0].smallerUnits.every(({ candidateFunction }) => candidateFunction === null)).toBe(true);
+  });
+
+  it.each(["not repeated", "without repetition", "never done again"])(
+    "does not turn the negative qualifier %s into repetition",
+    (gloss) => {
+      const build = (qualifiers: readonly GeneralizedSourceSenseV0_1[]) => buildGeneralizedFunctionalDiscoveryV0_1({
+        ...input, components: [sense("punoj", "to work", "verb"), ...qualifiers],
+      });
+      const negative = sense("ri-", gloss, "prefix", 1);
+      expect(build([negative])?.alternatives ?? []).toHaveLength(0);
+      const alternatives = build([negative, input.components[0]])!.alternatives;
+      expect(alternatives).toHaveLength(1);
+      expect(alternatives[0].result).toBe("work again");
+      expect(alternatives[0].otherComponentSenses[0]).toContainEqual(negative);
+    },
+  );
+
+  it.each(["right side", "right (opposite of left)", "right-hand direction", "right, toward the left"])(
+    "keeps the directional sense %s distinct from correct manner",
+    (gloss) => {
+      const build = (qualifiers: readonly GeneralizedSourceSenseV0_1[]) => buildGeneralizedFunctionalDiscoveryV0_1({
+        ...input, word: "DREJTPUNOJ", components: [sense("punoj", "to work", "verb"), ...qualifiers],
+      });
+      const spatial = sense("drejt", gloss, "adv", 1);
+      expect(build([spatial])?.alternatives ?? []).toHaveLength(0);
+      const alternatives = build([spatial, sense("drejt", "right", "adv")])!.alternatives;
+      expect(alternatives).toHaveLength(1);
+      expect(alternatives[0].result).toBe("work according to a standard");
+      expect(alternatives[0].otherComponentSenses[0]).toContainEqual(spatial);
+    },
+  );
+
+  it("marks negated actions and contributions as conflicting while preserving separate positive senses", () => {
+    const result = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "PARANJOFTIM",
+      components: [sense("para", "before", "prep"), sense("njoftim", "announcement", "verb")],
+      targets: [
+        sense("paranjoftim", "not to notify in advance", "verb"),
+        sense("paranjoftim", "to notify without giving notice in advance", "verb", 1),
+        sense("paranjoftim", "notify, usually in advance", "verb", 2),
+        sense("paranjoftim", "notify in advance without using email", "verb", 3),
+        sense("paranjoftim", "not only to notify in advance", "verb", 4),
+        sense("paranjoftim", "to notify in advance; not to notify in advance", "verb", 5),
+      ],
+    })!;
+    const alternative = result.alternatives[0];
+    expect(alternative.result).toBe("notify in advance");
+    expect(alternative.targetComparisons.map(({ status }) => status)).toEqual([
+      "conflicting", "conflicting", "compatible", "compatible", "compatible", "unresolved",
+    ]);
+    expect(alternative.targetComparisons.filter(({ semanticBridge }) => semanticBridge)).toHaveLength(3);
+  });
+
+  it("does not use a negated OEWN sense as a positive semantic bridge", () => {
+    const warn = (gloss: string, ordinal: 1 | 2): GeneralizedSourceSenseV0_1 => {
+      const recordId = `0000000${ordinal}-v`;
+      const senseId = `warn%2:32:0${ordinal}::`;
+      return {
+        family: "OEWN", form: "warn", gloss, partOfSpeech: "verb", recordId,
+        locator: `oewn:2025:${recordId}#${senseId}`, senseId, senseOrdinal: 0, glossOrdinal: 0,
+      };
+    };
+    const result = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "PARANJOFTIM",
+      components: [sense("para", "before", "prep"), sense("njoftim", "to notify", "verb")],
+      targets: [sense("paranjoftim", "to warn", "verb")],
+      comparisons: [warn("not to notify in advance", 1), warn("notify, usually in advance", 2)],
+    })!;
+    expect(result.alternatives[0].targetComparisons.map(({ status }) => status))
+      .toEqual(["unresolved", "conflicting", "compatible"]);
+    expect(result.alternatives[0].targetComparisons[1].semanticBridge).toBeNull();
   });
 
   it("binds roles in either direction without treating a shared noun as proof of the role", () => {

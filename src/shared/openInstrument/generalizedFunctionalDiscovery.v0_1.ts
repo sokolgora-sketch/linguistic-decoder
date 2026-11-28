@@ -124,6 +124,19 @@ function sourceKey(s: GeneralizedSourceSenseV0_1) {
   return [s.family, s.recordId, s.senseId, s.senseOrdinal, s.glossOrdinal].join("|");
 }
 
+function cuePolarity(text: string, cue: RegExp) {
+  // Scope a negator to nearby words before the cue. Punctuation and conjunctions
+  // end that scope, and additive phrases such as "not only" affirm the cue.
+  const negatedPrefix = /(?:\b(?:not(?!\s+(?:only|just|merely)\b)|never|no|without)\b|n['’]t\b)(?:[\s-]+(?!(?:and|or|but)\b)[a-z]+){0,4}[\s-]+$/iu;
+  let affirmed = false;
+  let negated = false;
+  for (const match of text.matchAll(new RegExp(cue.source, cue.flags + "g"))) {
+    if (negatedPrefix.test(text.slice(0, match.index))) negated = true;
+    else affirmed = true;
+  }
+  return affirmed ? (negated ? "mixed" : "affirmed") : negated ? "negated" : null;
+}
+
 const qualifierRules = [
   { feature: "prior timing", pattern: /^(before|in advance|beforehand|prior to)(?:\b|$)/iu, result: "in advance" },
   { feature: "repetition", pattern: /\b(repetition|again|repeatedly|repeated)\b/iu, result: "again" },
@@ -144,8 +157,10 @@ function roleFor(source: GeneralizedSourceSenseV0_1) {
 }
 
 function qualifierFor(source: GeneralizedSourceSenseV0_1) {
+  const gloss = source.gloss.trim();
+  const spatialRight = /^right(?:[-\s]+hand\b|\b[^;.!?]*\b(?:side|left|rightwards?|direction)\b)/iu.test(gloss);
   return qualifierRules.find(({ pattern, feature }) =>
-    pattern.test(source.gloss) && (
+    cuePolarity(gloss, pattern) === "affirmed" && !(feature === "correct manner" && spatialRight) && (
       source.partOfSpeech === "adv" || source.partOfSpeech === "prefix" ||
       source.partOfSpeech === "suffix" || source.partOfSpeech === "prep" ||
       (source.partOfSpeech === "adj" && feature.includes("manner"))
@@ -249,9 +264,24 @@ const comparisonFeatures: Readonly<Record<string, RegExp>> = {
   material: /\b(made of|made from|built of|made with|material)\b/iu,
 };
 
-function assessFit(interaction: Interaction, text: string) {
+function assessClauseFit(interaction: Interaction, text: string) {
   const topic = conceptFor(text);
-  const signal = comparisonFeatures[interaction.feature]?.test(text) ?? false;
+  const featureCue = comparisonFeatures[interaction.feature];
+  const featurePolarity = featureCue ? cuePolarity(text, featureCue) : null;
+  const signal = featurePolarity === "affirmed";
+  const headPhrase = interaction.direction ? interaction.components[interaction.direction.to]?.contribution : null;
+  const targetPhrase = text.toLowerCase().trim().replace(/^to\s+/u, "");
+  const samePredicate = interaction.predicateConcept !== null
+    ? topic === interaction.predicateConcept
+    : headPhrase && (targetPhrase === headPhrase || targetPhrase.startsWith(headPhrase + " "));
+  const predicateCue = interaction.predicateConcept !== null
+    ? predicateConcepts.find(({ concept }) => concept === interaction.predicateConcept)?.pattern
+    : headPhrase ? new RegExp("\\b" + headPhrase + "\\b", "iu") : undefined;
+  const predicatePolarity = predicateCue ? cuePolarity(text, predicateCue) : null;
+  if ((samePredicate || predicatePolarity === "negated") && featurePolarity !== null) {
+    if (predicatePolarity === "mixed" || featurePolarity === "mixed") return "unresolved" as const;
+    if (predicatePolarity === "negated" || featurePolarity === "negated") return "conflicting" as const;
+  }
   const words: readonly string[] = text.toLowerCase().match(/[a-z]+/gu) ?? [];
   const matchesRole = interaction.roleTerm === null || words.includes(interaction.roleTerm) ||
     interaction.roleTerm === "hand" && /\bhand[ -]?writ/iu.test(text);
@@ -264,13 +294,15 @@ function assessFit(interaction: Interaction, text: string) {
     (interaction.feature === "means" && /\b(machine[- ]written|typed by machine)\b/iu.test(text)) ||
     (interaction.feature === "material" && /\b(commercial organization|company)\b/iu.test(text));
   if (conflict) return "conflicting" as const;
-  const headPhrase = interaction.direction ? interaction.components[interaction.direction.to]?.contribution : null;
-  const targetPhrase = text.toLowerCase().trim().replace(/^to\s+/u, "");
-  const samePredicate = interaction.predicateConcept !== null
-    ? topic === interaction.predicateConcept
-    : headPhrase && (targetPhrase === headPhrase || targetPhrase.startsWith(headPhrase + " "));
   if (signal && matchesRole && samePredicate) return "compatible" as const;
   return "unresolved" as const;
+}
+
+function assessFit(interaction: Interaction, text: string) {
+  const findings = text.split(/[;.!?]/u).map((clause) => assessClauseFit(interaction, clause));
+  const compatible = findings.includes("compatible");
+  const conflicting = findings.includes("conflicting");
+  return compatible === conflicting ? "unresolved" : compatible ? "compatible" : "conflicting";
 }
 
 function compareTargets(interaction: Interaction, targets: readonly GeneralizedSourceSenseV0_1[],
