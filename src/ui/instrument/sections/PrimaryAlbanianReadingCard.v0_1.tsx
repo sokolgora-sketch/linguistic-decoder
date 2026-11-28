@@ -40,6 +40,7 @@ export function PrimaryAlbanianReadingCardV0_1({
 
   const reading = value.albanianLexicalReading;
   const independentComposition = reading?.independentFunctionalComposition;
+  const generalized = reading?.generalizedFunctionalDiscovery?.result;
   const exactSourceStatus = value.exactLexicalSourceStatus?.status ?? "NOT_EMITTED";
   const records = (value.exactLexicalSourceFacts ?? []).filter((fact) =>
     fact.languageCode === "sq" && sameWord(fact.form, value.inputWord),
@@ -191,6 +192,63 @@ export function PrimaryAlbanianReadingCardV0_1({
           {exactSourceStatusLabel(exactSourceStatus)}
         </span>
       </div>
+
+      {generalized ? (
+        <section
+          aria-label="Exploratory functional explanation"
+          data-testid="primary-albanian-generalized-discovery"
+          className="mt-3 min-w-0 rounded-lg border border-[#5e4b22] bg-[#19140d] p-3 text-sm leading-5 text-[#f0ddb0] [overflow-wrap:anywhere]"
+        >
+          <h3 className="text-base font-semibold text-[#f5e8c8]">Exploratory functional explanation</h3>
+          <ol className="mt-2 space-y-3">
+            {generalized.alternatives.map((alternative, index) => (
+              <li key={index} className="min-w-0 rounded border border-[#40361f] p-2">
+                <p className="font-semibold">
+                  {alternative.spans.map((span) => span.surface).join(" + ")}
+                </p>
+                <p className="mt-1">{alternative.functionalStatement ?? alternative.result}</p>
+                {alternative.spans.map((span, i) => alternative.components[i] === null ? (
+                  <p key={span.start}>{span.surface} · Functional contribution unknown</p>
+                ) : null)}
+                {alternative.targetComparisons.filter(({ status }) => status === "compatible")
+                  .map(({ semanticBridge }, i) => <p key={i} className="mt-1">{semanticBridge}</p>)}
+                {!alternative.targetComparisons.some(({ status }) => status === "compatible") ? (
+                  <p className="mt-1">Whole-word connection unresolved.</p>
+                ) : null}
+                <details className="mt-2 text-xs">
+                  <summary className="cursor-pointer">Source meanings, other senses, and smaller units</summary>
+                  {alternative.components.map((component) => component ? (
+                    <p key={component.span.start}>
+                      {component.span.surface} · {component.source.family} · {component.source.form} · {component.source.gloss}
+                      {" · "}{component.source.recordId} · {component.source.locator}
+                    </p>
+                  ) : null)}
+                  {alternative.otherComponentSenses.map((senses, i) =>
+                    senses.map((sense, k) => (
+                      <p key={`${i}:${k}`}>
+                        Other sense of {alternative.spans[i].surface} · {sense.family} · {sense.gloss} · {sense.locator}
+                      </p>
+                    )),
+                  )}
+                  {alternative.smallerUnits.map(({ span, source, candidateFunction }, i) => (
+                    <p key={i}>
+                      Smaller span {span.surface} · {candidateFunction ?? "function unresolved"}
+                      {" · "}{source.family} · {source.gloss} · {source.locator}
+                    </p>
+                  ))}
+                  {alternative.targetComparisons.map(({ target, comparison, status }, i) => (
+                    <p key={i}>
+                      Target {target.gloss} · {target.family} · {target.locator} · {status}
+                      {comparison ? <> · OEWN · {comparison.gloss} · {comparison.locator}</> : null}
+                    </p>
+                  ))}
+                </details>
+              </li>
+            ))}
+          </ol>
+          {generalized.searchLimitReached ? <p className="mt-2">The search reached its limit. More alternatives may exist.</p> : null}
+        </section>
+      ) : null}
 
       {independentComposition ? (
         <section

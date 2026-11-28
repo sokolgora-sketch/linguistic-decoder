@@ -15,6 +15,7 @@ import {
   NATIVE_COGNITIVE_STATE_OEWN_SENSE_ID_BY_LEMMA_V0_1,
   type OewnCognitiveStateFrameV0_1,
 } from "./nativeCognitiveStateToContent.v0_1";
+import type { GeneralizedSourceSenseV0_1 } from "./generalizedFunctionalDiscovery.v0_1";
 import type { IndependentCompositionComparisonV0_1 } from "./independentFunctionalComposition.v0_1";
 
 export const OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1 = "OPEN_INSTRUMENT_OEWN_2025_ARCHIVE_PATH";
@@ -42,7 +43,23 @@ type DefinitionSynsets = Record<string, { definition?: string[] }>;
 type FrameLookup = (glosses: readonly string[]) => Promise<OewnAgentFrameV0_1[]>;
 type CognitiveFrameLookup = (glosses: readonly string[]) => Promise<OewnCognitiveStateFrameV0_1[]>;
 type CompositionLookup = (lemmas: readonly string[]) => Promise<IndependentCompositionComparisonV0_1[]>;
-type OewnLookups = Readonly<{ agent: FrameLookup; cognitive: CognitiveFrameLookup; composition: CompositionLookup }>;
+type OewnLookups = Readonly<{
+  agent: FrameLookup;
+  cognitive: CognitiveFrameLookup;
+  composition: CompositionLookup;
+  definitions: (lemmas: readonly string[]) => Promise<GeneralizedSourceSenseV0_1[]>;
+}>;
+
+// WordNet lexicographer file numbers 03–43, in sense-key order.
+const DEFINITION_FILES = [
+  "noun.Tops", "noun.act", "noun.animal", "noun.artifact", "noun.attribute", "noun.body",
+  "noun.cognition", "noun.communication", "noun.event", "noun.feeling", "noun.food", "noun.group",
+  "noun.location", "noun.motive", "noun.object", "noun.person", "noun.phenomenon", "noun.plant",
+  "noun.possession", "noun.process", "noun.quantity", "noun.relation", "noun.shape", "noun.state",
+  "noun.substance", "noun.time", "verb.body", "verb.change", "verb.cognition", "verb.communication",
+  "verb.competition", "verb.consumption", "verb.contact", "verb.creation", "verb.emotion", "verb.motion",
+  "verb.perception", "verb.possession", "verb.social", "verb.stative", "verb.weather",
+] as const;
 
 const COMPOSITION_SYNSET_FILES: Readonly<Record<string, string>> = {
   "04": "noun.act.json",
@@ -137,7 +154,50 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
       }));
       return comparisons.flat();
     };
-    return { agent, cognitive, composition };
+    const generalizedDefinitionCache = new Map<string, Promise<DefinitionSynsets>>();
+    const generalizedDefinitionsFor = (lexicalFile: string) => {
+      const existing = compositionSynsets.get(lexicalFile);
+      if (existing) return existing;
+      const file = zip.file(lexicalFile);
+      if (!file) return undefined;
+      const records = generalizedDefinitionCache.get(lexicalFile) ??
+        file.async("string").then((data) => JSON.parse(data) as DefinitionSynsets);
+      generalizedDefinitionCache.delete(lexicalFile);
+      generalizedDefinitionCache.set(lexicalFile, records);
+      if (generalizedDefinitionCache.size > 4) {
+        const oldest = generalizedDefinitionCache.keys().next().value;
+        if (oldest !== undefined) generalizedDefinitionCache.delete(oldest);
+      }
+      return records;
+    };
+    const definitions: OewnLookups["definitions"] = async (lemmas) => {
+      const entries = await Promise.all([...new Set(lemmas)].map(async (lemma) => {
+        const initial = lemma[0];
+        if (!initial || !/^[a-z]+(?:[ -][a-z]+){0,2}$/u.test(lemma)) return [];
+        const entry = await lexicalEntry(lemma, initial);
+        if (!entry) return [];
+        return (["n", "v"] as const).flatMap((pos) =>
+          (entry[pos]?.sense ?? []).map((sense, senseOrdinal) => ({ ...sense, lemma, senseOrdinal, pos })),
+        ).slice(0, 8);
+      }));
+      const results: GeneralizedSourceSenseV0_1[] = [];
+      // Load one category at a time per request. Keep the legacy lookups and
+      // their resident category cache separate from the broader comparisons.
+      for (const { id, synset, lemma, senseOrdinal, pos } of entries.flat()) {
+        const lexicalFile = DEFINITION_FILES[Number(id.split(":")[1]) - 3];
+        if (!lexicalFile?.startsWith(pos === "n" ? "noun." : "verb.")) continue;
+        const table = generalizedDefinitionsFor(lexicalFile + ".json");
+        const gloss = table ? (await table)[synset]?.definition?.join("; ") : null;
+        if (!gloss) continue;
+        results.push({
+          family: "OEWN", form: lemma, partOfSpeech: pos === "n" ? "noun" : "verb",
+          recordId: synset, locator: `oewn:2025:${synset}#${id}`,
+          senseId: id, senseOrdinal, glossOrdinal: 0, gloss,
+        });
+      }
+      return results;
+    };
+    return { agent, cognitive, composition, definitions };
   } catch {
     return null;
   }
@@ -195,4 +255,18 @@ export async function lookupOewnCompositionComparisonsServerOnlyV0_1(
   }
   if (cached === entry) cached = undefined;
   return [];
+}
+
+export async function lookupOewnDefinitionComparisonsServerOnlyV0_1(
+  lemmas: readonly string[],
+  archivePath: string,
+): Promise<GeneralizedSourceSenseV0_1[]> {
+  if (!isAbsolute(archivePath) || !lemmas.length) return [];
+  if (cached?.path !== archivePath) cached = { path: archivePath, lookup: openFrameLookup(archivePath) };
+  try {
+    const lookups = await cached.lookup;
+    return lookups ? await lookups.definitions(lemmas) : [];
+  } catch {
+    return [];
+  }
 }

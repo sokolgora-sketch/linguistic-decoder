@@ -1,3 +1,8 @@
+import {
+  ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+  createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1,
+  type AlbanianKaikkiExactLexicalSourceFactV0_1,
+} from "@/shared/openInstrument/albanianKaikkiServerOnlyExactLexicalSource.v0_1";
 import { readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 
@@ -294,5 +299,61 @@ describe("server-only English Kaikki Discovery integration v0.1", () => {
       expect(vm.motivationDiscoveryV0_2.value.candidates).toHaveLength(3);
       expect(vm.motivationDiscoveryV0_2.value.candidates[0]?.candidateLanguage).toBe("English");
     }
+  });
+});
+
+
+describe("generalized functional discovery independent of whole-word source availability", () => {
+  const word = "RIPUNOJ";
+  const fact = (form: string, partOfSpeech: string, gloss: string, physicalRecordOrdinal: number): AlbanianKaikkiExactLexicalSourceFactV0_1 => ({
+    form, partOfSpeech, physicalRecordOrdinal,
+    language: "Albanian", languageCode: "sq", attestationTruth: "fact",
+    sourceStatus: "observed_external_snapshot",
+    pronunciationAuthority: ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+    sourceRecordId: `kaikki-albanian-jsonl:word=${form}:ordinal=0`,
+    entryLocator: `jsonl://word/${form}/match/0`,
+    senses: [{ senseId: null, glosses: [gloss], categories: [] }],
+    ipaObservations: [],
+    sourceSnapshot: { sourceFamilyId: "synthetic", sourceUrl: "synthetic://fixture", sha256: "0".repeat(64), bytes: 1 },
+  });
+
+  it.each([true, false])("retains the source Null with repetition evidence present: %s", async (withPrefix) => {
+    const work = fact("punoj", "verb", "to work", 0);
+    const source = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+      facts: withPrefix ? [work, fact("ri-", "prefix", "again", 1)] : [work],
+    });
+    const query = jest.fn(source.query);
+    const { discovery } = await buildMotivationEngineDiscoveryServerOnlyV0_1({
+      word, inputLanguage: "sq", inputProfile: "albanian",
+      analysis: await analysisFor(word, "albanian"), heart: buildHeartInstrumentV1(word),
+      provider: unavailableProvider(), albanetSourceAdapter: null, lexinSourceAdapter: null,
+      albanianLexicalSourceProvider: { ...source, query },
+    });
+    expect(discovery.exactLexicalSourceStatus.status).toBe("SOURCE_NOT_FOUND");
+    expect(discovery.exactLexicalSourceFacts).toEqual([]);
+    expect(discovery.albanianLexicalReading).toMatchObject({ status: "NULL", primarySourceFact: null });
+    const generalized = discovery.albanianLexicalReading.generalizedFunctionalDiscovery;
+    expect(generalized?.result.alternatives[0]).toMatchObject(withPrefix
+      ? { result: "work again", targetComparisons: [] }
+      : { functionalStatement: null, components: [null, { contribution: "work" }] });
+    expect(generalized?.input.comparisons).toEqual([]);
+    expect(query.mock.calls).toHaveLength(1 + (generalized?.result.lookupCount ?? 0));
+    expect(new Set(query.mock.calls.map(([form]) => form)).size).toBe(query.mock.calls.length);
+
+    const clean = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
+    expect(clean?.kind).toBe("present");
+    if (clean?.kind !== "present") throw new Error("valid discovery did not adapt");
+    expect(clean.value.albanianLexicalReading?.generalizedFunctionalDiscovery?.result.inputForm).toBe(word);
+    const malformed = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: {
+      ...discovery,
+      albanianLexicalReading: {
+        ...discovery.albanianLexicalReading,
+        generalizedFunctionalDiscovery: { ...generalized, result: { winnerClaim: true } },
+      },
+    } }).motivationDiscoveryV0_2;
+    expect(malformed?.kind).toBe("present");
+    if (malformed?.kind !== "present") throw new Error("invalid optional reading suppressed valid discovery");
+    expect(malformed.value.albanianLexicalReading?.generalizedFunctionalDiscovery).toBeUndefined();
+    expect(malformed.value.exactLexicalSourceStatus).toEqual(clean.value.exactLexicalSourceStatus);
   });
 });

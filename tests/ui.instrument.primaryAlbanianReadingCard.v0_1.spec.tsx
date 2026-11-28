@@ -472,3 +472,37 @@ describe("primary Albanian conditional component reading", () => {
     expect(screen.getByTestId("primary-albanian-unknown-null")).toHaveTextContent("Independent component meaning or function: not established.");
   });
 });
+
+
+(PINNED_SOURCE_PATH ? it : it.skip)("renders independent exploratory reasoning even for a source template with unsupported arity", async () => {
+  if (!PINNED_SOURCE_PATH) throw new Error("Pinned Albanian Kaikki source path was not supplied.");
+  const word = "PARALAJMËROJ";
+  const provider = await createAlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1(PINNED_SOURCE_PATH);
+  const analysis = await runAnalysisDeterministic(word, { mode: "strict", alphabet: "albanian" });
+  const { discovery } = await buildMotivationEngineDiscoveryServerOnlyV0_1({
+    word, inputLanguage: "sq", inputProfile: "albanian",
+    analysis: enginePayloadToAnalysisResult(analysis), heart: buildHeartInstrumentV1(word),
+    albanianLexicalSourceProvider: provider, albanetSourceAdapter: null, lexinSourceAdapter: null,
+  });
+  expect(discovery.albanianLexicalReading.sourceLinkedComponentReading).toMatchObject({
+    status: "NULL", reasonCodes: expect.arrayContaining(["SOURCE_COMPOUND_ARITY_UNSUPPORTED"]),
+  });
+  const vm = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery });
+  const rendered = render(<PrimaryAlbanianReadingCardV0_1 discovery={vm.motivationDiscoveryV0_2} analysisStatus={undefined} />);
+  expect(screen.getByTestId("primary-albanian-generalized-discovery")).toHaveTextContent("notify in advance");
+  expect(screen.getByText("Other sense of PARA · Kaikki · money", { exact: false })).toBeInTheDocument();
+
+  const malformed = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: {
+    ...discovery, albanianLexicalReading: {
+      ...discovery.albanianLexicalReading,
+      generalizedFunctionalDiscovery: {
+        ...discovery.albanianLexicalReading.generalizedFunctionalDiscovery,
+        result: { winnerClaim: true },
+      },
+    },
+  } });
+  expect(malformed.motivationDiscoveryV0_2?.kind).toBe("present");
+  rendered.rerender(<PrimaryAlbanianReadingCardV0_1 discovery={malformed.motivationDiscoveryV0_2} analysisStatus={undefined} />);
+  expect(screen.queryByTestId("primary-albanian-generalized-discovery")).not.toBeInTheDocument();
+  expect(screen.getByTestId("primary-albanian-source-fact")).toHaveTextContent("to warn");
+}, 30_000);

@@ -1,4 +1,15 @@
 import {
+  buildGeneralizedFunctionalDiscoveryV0_1,
+  generalizedComparisonLemmasV0_1,
+  generalizedDiscoveryInputSchemaV0_1,
+  generalizedFormKeyV0_1,
+  MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
+  MAX_GENERALIZED_SENSES_PER_FORM_V0_1,
+  planGeneralizedFunctionalDiscoveryV0_1,
+  type GeneralizedFunctionalDiscoveryV0_1,
+  type GeneralizedSourceSenseV0_1,
+} from "./generalizedFunctionalDiscovery.v0_1";
+import {
   buildIndependentFunctionalCompositionV0_1,
   independentActivityProbesV0_1,
   independentComparisonLemmasV0_1,
@@ -30,6 +41,7 @@ import {
   lookupOewnAgentFramesServerOnlyV0_1,
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
+  lookupOewnDefinitionComparisonsServerOnlyV0_1,
   resolveOewnArchivePathServerOnlyV0_1,
 } from "./oewnAgentFramesServerOnly.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
@@ -315,6 +327,7 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
   /** Additive bounded comparison for the five configured source-backed window forms. */
   fiveWindowsComparison?: AlbanianFiveWindowsComparisonV0_1 | null;
   sourceLinkedComponentReading?: AlbanianSourceLinkedComponentReadingV0_1 | null;
+  generalizedFunctionalDiscovery?: GeneralizedFunctionalDiscoveryV0_1;
   independentFunctionalComposition?: IndependentFunctionalCompositionV0_1;
   independentFunctionalCompositionInput?: IndependentCompositionInputV0_1;
   nativeDomainToAgent?: NativeDomainToAgentReadingV0_1;
@@ -3813,6 +3826,85 @@ async function buildAlbanianSenseAlignedLexicalRoleEvidenceV0_1(input: Readonly<
   });
 }
 
+function generalizedKaikkiSensesV0_1(
+  form: string,
+  facts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[],
+): GeneralizedSourceSenseV0_1[] {
+  return facts.filter((fact) =>
+    fact.languageCode === "sq" && fact.language === "Albanian" &&
+    generalizedFormKeyV0_1(fact.form) === generalizedFormKeyV0_1(form) &&
+    fact.partOfSpeech !== "name" && hasValidUniqueAlbanianSourceRecordIdV0_1(fact, facts),
+  ).flatMap((fact) => fact.senses.flatMap((sense, senseOrdinal) =>
+    sense.glosses.flatMap((gloss, glossOrdinal) => gloss.length <= 1200 ? [{
+      family: "Kaikki" as const, form: fact.form, partOfSpeech: fact.partOfSpeech,
+      recordId: fact.sourceRecordId, locator: fact.entryLocator,
+      senseId: sense.senseId, senseOrdinal, glossOrdinal, gloss,
+    }] : []),
+  ));
+}
+
+async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
+  word: string;
+  targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
+  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
+  albanetSourceAdapter: AlbaNetSourceFamilyAdapterV0_1 | null;
+  explicitTargetSelection: boolean;
+}>): Promise<GeneralizedFunctionalDiscoveryV0_1 | undefined> {
+  const plan = planGeneralizedFunctionalDiscoveryV0_1(input.word);
+  if (!plan) return undefined;
+  const albaNetSenses = (form: string): GeneralizedSourceSenseV0_1[] =>
+    (input.albanetSourceAdapter?.getLemmaRecords(form) ?? []).flatMap((record) =>
+      record.definitions.flatMap((gloss, glossOrdinal) => gloss && gloss.length <= 1200 ? [{
+        family: "AlbaNet" as const, form: record.lemma,
+        partOfSpeech: record.synsetId.endsWith("-n") ? "noun"
+          : record.synsetId.endsWith("-v") ? "verb" : null,
+        recordId: record.sourceRecordId, locator: record.entryLocator,
+        senseId: record.synsetId, senseOrdinal: 0, glossOrdinal, gloss,
+      }] : []),
+    );
+  let sourceLimitsReached = false;
+  const capSenses = (senses: GeneralizedSourceSenseV0_1[]) => {
+    if (senses.length > MAX_GENERALIZED_SENSES_PER_FORM_V0_1) sourceLimitsReached = true;
+    return senses.slice(0, MAX_GENERALIZED_SENSES_PER_FORM_V0_1);
+  };
+  const targets = capSenses([
+    ...generalizedKaikkiSensesV0_1(input.word, input.targetFacts),
+    ...(!input.explicitTargetSelection ? albaNetSenses(input.word) : []),
+  ]);
+  const components: GeneralizedSourceSenseV0_1[] = [];
+  // The plan contains unique keys. Bound in-flight source lookups separately from total work.
+  for (let i = 0; i < plan.lookups.length; i += 8) {
+    const batch = await Promise.all(plan.lookups.slice(i, i + 8).map(async (form) => {
+      const result = await input.provider.query(form).catch(() => null);
+      return [
+        ...generalizedKaikkiSensesV0_1(form, result?.status === "MATCHES_FOUND" ? result.facts : []),
+        ...albaNetSenses(form),
+      ];
+    }));
+    for (const senses of batch) components.push(...capSenses(senses));
+  }
+  const provisional = { word: input.word, components, targets, comparisons: [], sourceLimitsReached };
+  const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(provisional);
+  if (!parsed.success) return undefined;
+  const result = buildGeneralizedFunctionalDiscoveryV0_1(parsed.data);
+  if (!result) return undefined;
+  const lemmas = [...new Set(targets.filter(({ family }) => family === "Kaikki")
+    .flatMap(({ gloss }) => generalizedComparisonLemmasV0_1(gloss)))];
+  const archivePath = lemmas.length && result.alternatives.some(({ direction }) => direction)
+    ? await resolveOewnArchivePathServerOnlyV0_1() : null;
+  if (!archivePath) return { input: parsed.data, result };
+  const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(
+    lemmas.slice(0, MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1), archivePath,
+  );
+  const compared = generalizedDiscoveryInputSchemaV0_1.safeParse({
+    ...parsed.data, comparisons,
+    sourceLimitsReached: sourceLimitsReached || lemmas.length > MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
+  });
+  if (!compared.success) return { input: parsed.data, result };
+  const comparedResult = buildGeneralizedFunctionalDiscoveryV0_1(compared.data);
+  return comparedResult ? { input: compared.data, result: comparedResult } : { input: parsed.data, result };
+}
+
 async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   word: string;
   albanianSourceRecordId?: string;
@@ -3905,9 +3997,21 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     ? buildNativeSeparativeEventToStateV0_1(nativeSeparativeEventToStateInput) ?? undefined
     : undefined;
 
+  const generalizedDiscovery = input.sourceStatus.status === "NOT_QUERIED" || sourceRecordSelectionReason && hasExplicitSourceRecordSelection
+    ? undefined
+    : await discoverGeneralizedAlbanianReadingV0_1({
+        word: input.word,
+        targetFacts: evaluatedFacts,
+        provider: input.provider,
+        albanetSourceAdapter: input.albanetSourceAdapter,
+        explicitTargetSelection: hasExplicitSourceRecordSelection,
+      }).catch(() => undefined);
+  const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
+
   if (!primary) {
     return Object.freeze({
       status: "NULL",
+      ...generalizedFields,
       primarySourceFact: null,
       sourcePronunciation: null,
       relatedForms: Object.freeze([]),
@@ -4216,6 +4320,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
 
   return Object.freeze({
     status: "SUPPORTED",
+    ...generalizedFields,
     primarySourceFact: Object.freeze({
       sourceRecordId: primary.sourceRecordId,
       entryLocator: primary.entryLocator,
