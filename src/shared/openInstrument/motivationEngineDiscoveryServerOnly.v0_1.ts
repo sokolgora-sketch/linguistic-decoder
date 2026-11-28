@@ -30,7 +30,7 @@ import {
   lookupOewnAgentFramesServerOnlyV0_1,
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
-  OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1,
+  resolveOewnArchivePathServerOnlyV0_1,
 } from "./oewnAgentFramesServerOnly.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
 import {
@@ -1588,6 +1588,7 @@ function independentCompositionRecord(
 async function discoverIndependentCompositionInput(input: Readonly<{
   word: string;
   primary: AlbanianKaikkiExactLexicalSourceFactV0_1;
+  oewnArchivePath: string;
   provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
 }>): Promise<IndependentCompositionInputV0_1 | undefined> {
   const { word, primary, provider } = input;
@@ -1617,6 +1618,7 @@ async function discoverIndependentCompositionInput(input: Readonly<{
   if (!candidateSplits.length) return undefined;
   const comparisons = await lookupOewnCompositionComparisonsServerOnlyV0_1(
     primary.senses.flatMap(({ glosses }) => glosses.flatMap(independentComparisonLemmasV0_1)),
+    input.oewnArchivePath,
   );
   if (!comparisons.length) return undefined;
   const forms = candidateSplits.flatMap(({ left, right }) => [
@@ -4068,13 +4070,13 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const sourceLinkedComparison = selectedRelatedCandidate?.sourceLinkedComparison ?? null;
   const selectedRelatedFunctionalBridge = selectedRelatedCandidate?.functionalMeaningBridge ?? null;
   const targetComponentEvidence = sourceComponentReferencesV0_1(primary);
-  const nativeAgentPathConfigured = Boolean(process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1]);
+  const oewnArchivePath = await resolveOewnArchivePathServerOnlyV0_1();
   const sourceLinkedComponentReading = (
     targetComponentEvidence?.relation === "SOURCE_AUTHORED_AF_TEMPLATE" ||
     targetComponentEvidence?.relation === "SOURCE_AUTHORED_SUFFIX_TEMPLATE"
   ) &&
     selectedRelatedFunctionalBridge?.status === "SUPPORTED" &&
-    !(nativeAgentPathConfigured && (
+    !(oewnArchivePath && (
       targetComponentEvidence.relation === "SOURCE_AUTHORED_AF_TEMPLATE" ||
       targetComponentEvidence.relation === "SOURCE_AUTHORED_SUFFIX_TEMPLATE"
     ))
@@ -4084,19 +4086,19 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         primaryAnalyses: input.analyses,
         provider: input.provider,
       });
-  const independentFunctionalCompositionInput = nativeAgentPathConfigured &&
+  const independentFunctionalCompositionInput = oewnArchivePath &&
     input.sourceStatus.status === "MATCHES_FOUND" && hasValidUniqueAlbanianSourceRecordIdV0_1(primary, input.facts)
-    ? await discoverIndependentCompositionInput({ word: input.word, primary, provider: input.provider })
+    ? await discoverIndependentCompositionInput({ word: input.word, primary, provider: input.provider, oewnArchivePath })
     : undefined;
   const independentFunctionalComposition = independentFunctionalCompositionInput
     ? buildIndependentFunctionalCompositionV0_1(independentFunctionalCompositionInput)
     : null;
-  const nativeDomainToAgentSourceDerivedInput = nativeAgentPathConfigured && !sourceLinkedComponentReading &&
+  const nativeDomainToAgentSourceDerivedInput = oewnArchivePath && !sourceLinkedComponentReading &&
     primary.partOfSpeech === "noun" && input.sourceStatus.status === "MATCHES_FOUND" &&
     hasValidUniqueAlbanianSourceRecordIdV0_1(primary, input.facts)
     ? await sourceDerivedDomainBaseInputV0_1({ target: primary, targetAnalyses: input.analyses, provider: input.provider })
     : undefined;
-  const nativeDomainToAgent = nativeAgentPathConfigured &&
+  const nativeDomainToAgent = oewnArchivePath &&
     (sourceLinkedComponentReading?.relation.relation === "SOURCE_AUTHORED_AF_TEMPLATE" ||
       sourceLinkedComponentReading?.relation.relation === "SOURCE_AUTHORED_SUFFIX_TEMPLATE" ||
       nativeDomainToAgentSourceDerivedInput) &&
@@ -4108,11 +4110,11 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           sourceLinkedComponentReading?.relation.relation === "SOURCE_AUTHORED_SUFFIX_TEMPLATE"
           ? sourceLinkedComponentReading
           : null,
-        await lookupOewnAgentFramesServerOnlyV0_1(distinctGlossesV0_1([primary])),
+        await lookupOewnAgentFramesServerOnlyV0_1(distinctGlossesV0_1([primary]), oewnArchivePath),
         nativeDomainToAgentSourceDerivedInput,
       )
     : null;
-  const nativeCognitiveStateToContentSourceInput = nativeAgentPathConfigured &&
+  const nativeCognitiveStateToContentSourceInput = oewnArchivePath &&
     primary.partOfSpeech === "noun" && input.sourceStatus.status === "MATCHES_FOUND" &&
     hasValidUniqueAlbanianSourceRecordIdV0_1(primary, input.facts)
     ? await sourceReportedCognitiveStateInputV0_1({
@@ -4121,7 +4123,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         provider: input.provider,
       })
     : undefined;
-  const nativeCognitiveStateToContent = nativeCognitiveStateToContentSourceInput
+  const nativeCognitiveStateToContent = oewnArchivePath && nativeCognitiveStateToContentSourceInput
     ? buildNativeCognitiveStateToContentV0_1(
         input.word,
         nativeCognitiveStateToContentSourceInput,
@@ -4129,6 +4131,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           nativeCognitiveStateToContentSourceInput.bases.flatMap(({ base }) =>
             base.sourceSenses?.flatMap((sense) => sense.glosses) ?? [],
           ),
+          oewnArchivePath,
         ),
       )
     : null;

@@ -3,6 +3,10 @@ import { readFile, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
 import JSZip from "jszip";
 import {
+  materializePinnedGcsSourceV0_1,
+  readPinnedGcsSourceConfigV0_1,
+} from "./pinnedGcsSourceMaterializer.v0_1";
+import {
   domainToAgentGlossTermsV0_1,
   NATIVE_AGENT_OEWN_SHA256_V0_1,
   type OewnAgentFrameV0_1,
@@ -15,6 +19,20 @@ import type { IndependentCompositionComparisonV0_1 } from "./independentFunction
 
 export const OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1 = "OPEN_INSTRUMENT_OEWN_2025_ARCHIVE_PATH";
 const OEWN_ARCHIVE_BYTES = 9_986_555;
+
+export async function resolveOewnArchivePathServerOnlyV0_1(): Promise<string | null> {
+  const localPath = process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1];
+  if (localPath) return localPath;
+
+  const { config } = readPinnedGcsSourceConfigV0_1("OPEN_INSTRUMENT_OEWN_2025");
+  if (!config) return null;
+  const result = await materializePinnedGcsSourceV0_1(config, {
+    expectedBytes: OEWN_ARCHIVE_BYTES,
+    expectedSha256: NATIVE_AGENT_OEWN_SHA256_V0_1,
+    fileName: "english-wordnet-2025-json.zip",
+  });
+  return result.status === "MATERIALIZED" ? result.sourcePath : null;
+}
 
 type LexicalEntries = Record<string, {
   n?: { sense?: { id: string; synset: string }[] };
@@ -127,8 +145,9 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
 
 export async function lookupOewnAgentFramesServerOnlyV0_1(
   glosses: readonly string[],
+  archivePath?: string,
 ): Promise<OewnAgentFrameV0_1[]> {
-  const path = process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1];
+  const path = archivePath ?? await resolveOewnArchivePathServerOnlyV0_1();
   if (!path || !isAbsolute(path)) return [];
   if (cached?.path !== path) cached = { path, lookup: openFrameLookup(path) };
   const entry = cached;
@@ -144,8 +163,9 @@ export async function lookupOewnAgentFramesServerOnlyV0_1(
 
 export async function lookupOewnCognitiveStateFramesServerOnlyV0_1(
   glosses: readonly string[],
+  archivePath?: string,
 ): Promise<OewnCognitiveStateFrameV0_1[]> {
-  const path = process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1];
+  const path = archivePath ?? await resolveOewnArchivePathServerOnlyV0_1();
   if (!path || !isAbsolute(path)) return [];
   if (cached?.path !== path) cached = { path, lookup: openFrameLookup(path) };
   const entry = cached;
@@ -161,8 +181,9 @@ export async function lookupOewnCognitiveStateFramesServerOnlyV0_1(
 
 export async function lookupOewnCompositionComparisonsServerOnlyV0_1(
   lemmas: readonly string[],
+  archivePath?: string,
 ): Promise<IndependentCompositionComparisonV0_1[]> {
-  const path = process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1];
+  const path = archivePath ?? await resolveOewnArchivePathServerOnlyV0_1();
   if (!path || !isAbsolute(path)) return [];
   if (cached?.path !== path) cached = { path, lookup: openFrameLookup(path) };
   const entry = cached;

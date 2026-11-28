@@ -2,6 +2,11 @@ import { createHash } from "node:crypto";
 import { lstat, readFile, realpath } from "node:fs/promises";
 import { isAbsolute, relative } from "node:path";
 import {
+  materializePinnedGcsSourceV0_1,
+  readPinnedGcsSourceConfigV0_1,
+  type PinnedGcsSourceUnavailableReasonCodeV0_1,
+} from "./pinnedGcsSourceMaterializer.v0_1";
+import {
   ALBANET_SOURCE_FAMILY_ADAPTER_ID_V0_1,
   ALBANET_SOURCE_FAMILY_ID_V0_1,
   ALBANET_SOURCE_FILE_BYTES_V0_1,
@@ -37,6 +42,8 @@ import type {
 
 type AlbaNetUnavailableReasonCodeV0_1 =
   | "ALBANET_SOURCE_PATH_NOT_CONFIGURED"
+  | "ALBANET_SOURCE_DELIVERY_CONFIGURATION_INVALID"
+  | `ALBANET_SOURCE_${PinnedGcsSourceUnavailableReasonCodeV0_1}`
   | "ALBANET_SOURCE_NOT_REGULAR_FILE"
   | "ALBANET_SOURCE_OUTSIDE_EXTERNAL_BOUNDARY"
   | "ALBANET_SOURCE_BYTE_LENGTH_MISMATCH"
@@ -304,7 +311,26 @@ export async function loadAlbaNetServerOnlySourceV0_1(
 
 let productionLoadPromiseV0_1: Promise<AlbaNetSourceLoadResultV0_1> | undefined;
 
+async function loadProductionAlbaNetSourceV0_1(): Promise<AlbaNetSourceLoadResultV0_1> {
+  const localPath = process.env[ALBANET_SOURCE_PATH_ENV_V0_1];
+  if (localPath) return loadAlbaNetServerOnlySourceV0_1(localPath);
+
+  const delivery = readPinnedGcsSourceConfigV0_1("OPEN_INSTRUMENT_ALBANET");
+  if (delivery.invalid) {
+    return { status: "UNAVAILABLE", sourcePath: null, reasonCode: "ALBANET_SOURCE_DELIVERY_CONFIGURATION_INVALID", records: [], adapter: null };
+  }
+  if (!delivery.config) return loadAlbaNetServerOnlySourceV0_1(null);
+
+  const result = await materializePinnedGcsSourceV0_1(delivery.config, {
+    expectedBytes: ALBANET_SOURCE_FILE_BYTES_V0_1,
+    expectedSha256: ALBANET_SOURCE_FILE_SHA256_V0_1,
+    fileName: "wn-data-als.tab",
+  });
+  if (result.status === "MATERIALIZED") return loadAlbaNetServerOnlySourceV0_1(result.sourcePath);
+  return { status: "UNAVAILABLE", sourcePath: null, reasonCode: `ALBANET_SOURCE_${result.reasonCode}`, records: [], adapter: null };
+}
+
 export function getProductionAlbaNetSourceV0_1(): Promise<AlbaNetSourceLoadResultV0_1> {
-  productionLoadPromiseV0_1 ??= loadAlbaNetServerOnlySourceV0_1();
+  productionLoadPromiseV0_1 ??= loadProductionAlbaNetSourceV0_1();
   return productionLoadPromiseV0_1;
 }
