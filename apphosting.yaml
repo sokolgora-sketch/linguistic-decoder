@@ -9,3 +9,36 @@ runConfig:
 env:
   - variable: OPEN_INSTRUMENT_PUBLIC_BETA_MODE
     value: deterministic_only
+
+  - variable: OPEN_INSTRUMENT_OEWN_2025_GCS_BUCKET
+    value: oi-albanian-studio-9091923245-2991d-asia-east1
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_OEWN_2025_GCS_OBJECT
+    value: open-instrument/oewn/2025-7d749f6e2c39e6970e4997839dcf6e42fd281f3c2fae0171d2192bae8cfa4b51.zip
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_OEWN_2025_GCS_GENERATION
+    value: "1795880760814351"
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_OEWN_2025_MATERIALIZED_ROOT
+    value: /tmp/open-instrument/oewn-2025
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_ALBANET_GCS_BUCKET
+    value: oi-albanian-studio-9091923245-2991d-asia-east1
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_ALBANET_GCS_OBJECT
+    value: open-instrument/albanet/406bf83b-5a3c72ec0681fdd1b217c134b04fcb7a03b595163111dc06ce7f9333f70d1ba4.tab
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_ALBANET_GCS_GENERATION
+    value: "1795880762266489"
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_ALBANET_MATERIALIZED_ROOT
+    value: /tmp/open-instrument/albanet
+    availability:
+      - RUNTIME
