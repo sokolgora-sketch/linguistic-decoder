@@ -183,6 +183,7 @@ export type RecursiveFunctionalEmbryoDiscoveryV0_1 = Readonly<{
   wholeWordSenses: readonly RecursiveFunctionalSourceReferenceV0_1[];
   contributionInvestigations?: readonly ContributionInvestigation[];
   voiceInvestigations?: readonly ContextualVoiceInvestigationV0_1[];
+  voiceInvestigationsTruncated?: boolean;
   metrics: Readonly<{
     structuralSpans: number;
     candidateEdges: number;
@@ -1182,6 +1183,23 @@ export const recursiveVoiceEvidenceSchemaV0_1 = z.array(z.object({
   reasonCodes: z.array(z.string().max(240)).max(24),
 }).strict()).max(24);
 export type RecursiveVoiceEvidenceV0_1 = z.infer<typeof recursiveVoiceEvidenceSchemaV0_1>;
+export type ContextualVoicePronunciationReferenceV0_1 = Readonly<{
+  evidenceIndex: number;
+  formRole: "BASE" | "EXPANDED" | "COMPONENT";
+  form: string;
+}>;
+export type ContextualVoiceComparisonV0_1 = Readonly<{
+  classification: "SUPPORTING" | "COMPETING";
+  scopes: readonly ("WHOLE_COMPONENT" | "FUNCTIONAL_DEVELOPMENT" | "INDIVIDUAL_VOICE_CONTEXT" | "CONTRASTING_OR_UNRESOLVED")[];
+  base: string;
+  expanded: string;
+  change: string | null;
+  voiceContext: Readonly<{
+    relation: "ADDED" | "RETAINED";
+    targetNeighbors: readonly [string | null, string | null];
+    comparisonNeighbors: readonly [string | null, string | null];
+  }> | null;
+}>;
 export type ContextualVoiceInvestigationV0_1 = Readonly<{
   event: Readonly<{ eventId: string; voice: SevenVoiceKey; sourcePosition: number }>;
   relation: "ADDED" | "RETAINED";
@@ -1195,32 +1213,158 @@ export type ContextualVoiceInvestigationV0_1 = Readonly<{
   property: DoctrineFunctionalProfileDatumV0_1 | null;
   explanation: string;
   alternatives: readonly string[];
-  comparisons: readonly Readonly<{ base: string; expanded: string; change: string | null }>[];
+  comparisons: readonly ContextualVoiceComparisonV0_1[];
   sourceReferences: readonly RecursiveFunctionalSourceReferenceV0_1[];
-  pronunciationEvidence: RecursiveVoiceEvidenceV0_1;
+  pronunciationEvidenceRefs: readonly ContextualVoicePronunciationReferenceV0_1[];
   individualContribution: "CONTEXTUAL_HYPOTHESIS" | "UNKNOWN_OR_NULL";
   claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS";
 }>;
+
+export type ContextualVoiceInvestigationResultV0_1 = Readonly<{
+  investigations: readonly ContextualVoiceInvestigationV0_1[];
+  truncated: boolean;
+}>;
+
+type ContextualVoiceContextV0_1 = Readonly<{
+  base: RecursiveFunctionalSpanV0_1;
+  expanded: RecursiveFunctionalSpanV0_1;
+  baseSense: RecursiveFunctionalSourceReferenceV0_1;
+  target: RecursiveFunctionalSourceReferenceV0_1 | null;
+  component: RecursiveFunctionalSpanV0_1 | null;
+  contribution: string | null;
+  change: string | null;
+  comparisons: readonly Readonly<{
+    classification: "SUPPORTING" | "COMPETING";
+    contrast: FunctionalContrast;
+  }>[];
+}>;
+
+function normalizedWrittenPoints(value: string) {
+  return Array.from(normalized(value));
+}
+
+function insertedRange(base: string, expanded: string) {
+  const basePoints = normalizedWrittenPoints(base);
+  const expandedPoints = normalizedWrittenPoints(expanded);
+  if (expandedPoints.length <= basePoints.length) return null;
+  let prefix = 0;
+  while (prefix < basePoints.length && basePoints[prefix] === expandedPoints[prefix]) prefix++;
+  let suffix = 0;
+  while (suffix < basePoints.length - prefix && suffix < expandedPoints.length - prefix &&
+    basePoints[basePoints.length - 1 - suffix] === expandedPoints[expandedPoints.length - 1 - suffix]) suffix++;
+  if (prefix + suffix !== basePoints.length) return null;
+  return {
+    insertedStart: prefix,
+    insertedEnd: expandedPoints.length - suffix,
+    baseSuffixStart: basePoints.length - suffix,
+    delta: expandedPoints.length - basePoints.length,
+    baseLength: basePoints.length,
+  };
+}
+
+function neighborsAt(points: readonly string[], position: number): readonly [string | null, string | null] {
+  return [points[position - 1] ?? null, points[position + 1] ?? null];
+}
+
+function unchangedBasePosition(position: number, range: NonNullable<ReturnType<typeof insertedRange>>) {
+  if (position < range.insertedStart) return position;
+  if (position >= range.insertedEnd) return position - range.delta;
+  return null;
+}
+
+function exactWrittenForm(sourceForm: string, surface: string) {
+  return normalized(sourceForm) === normalized(surface) || normalized(sourceForm) === "-" + normalized(surface);
+}
+
+function sourceRecordIdentityKey(source: RecursiveFunctionalSourceReferenceV0_1) {
+  return JSON.stringify([source.family, source.form, source.recordId, source.locator]);
+}
+
+function fullSourceSenseIdentity(source: RecursiveFunctionalSourceReferenceV0_1) {
+  return [source.family, source.form, source.partOfSpeech, source.recordId, source.locator,
+    source.senseId, source.senseOrdinal, source.glossOrdinal, source.gloss] as const;
+}
+
+function compactVoiceSourceReferences(sources: readonly RecursiveFunctionalSourceReferenceV0_1[]) {
+  const unique = new Map<string, RecursiveFunctionalSourceReferenceV0_1>();
+  for (const source of sources) {
+    const reference: RecursiveFunctionalSourceReferenceV0_1 = {
+      family: source.family,
+      form: source.form,
+      partOfSpeech: source.partOfSpeech,
+      recordId: source.recordId,
+      locator: source.locator,
+      senseId: source.senseId,
+      senseOrdinal: source.senseOrdinal,
+      glossOrdinal: source.glossOrdinal,
+      gloss: source.gloss,
+    };
+    const identity = JSON.stringify(fullSourceSenseIdentity(reference));
+    if (!unique.has(identity)) unique.set(identity, reference);
+  }
+  return [...unique.values()];
+}
+
+function comparisonVoiceContext(
+  voice: SevenVoiceKey,
+  relation: "ADDED" | "RETAINED",
+  comparison: FunctionalContrast,
+  targetRange: ReturnType<typeof insertedRange>,
+  targetPosition: number,
+  targetNeighbors: readonly [string | null, string | null],
+) {
+  const comparisonRange = insertedRange(comparison.base.form, comparison.expanded.form);
+  if (!targetRange || !comparisonRange) return null;
+  const comparisonBase = analyzeStructuralInputV0_2(comparison.base.form);
+  const comparisonExpanded = analyzeStructuralInputV0_2(comparison.expanded.form);
+  if (comparisonBase.inputVoiceSequenceStatus !== "complete" || comparisonExpanded.inputVoiceSequenceStatus !== "complete") return null;
+  const comparisonPoints = normalizedWrittenPoints(comparison.expanded.form);
+  if (relation === "ADDED" &&
+    (targetPosition < targetRange.insertedStart || targetPosition >= targetRange.insertedEnd)) return null;
+  if (relation === "RETAINED") {
+    const basePosition = unchangedBasePosition(targetPosition, targetRange);
+    if (basePosition === null || basePosition < 0 || basePosition >= targetRange.baseLength) return null;
+  }
+  const comparisonEvent = comparisonExpanded.inputVoiceEvents.find((candidate) => {
+    if (candidate.voice !== voice ||
+      JSON.stringify(neighborsAt(comparisonPoints, candidate.sourcePosition)) !== JSON.stringify(targetNeighbors)) return false;
+    if (relation === "ADDED") {
+      return candidate.sourcePosition >= comparisonRange.insertedStart && candidate.sourcePosition < comparisonRange.insertedEnd;
+    }
+    const basePosition = unchangedBasePosition(candidate.sourcePosition, comparisonRange);
+    return basePosition !== null && comparisonBase.inputVoiceEvents.some(({ voice: baseVoice, sourcePosition }) =>
+      baseVoice === voice && sourcePosition === basePosition);
+  });
+  if (!comparisonEvent) return null;
+  return {
+    relation,
+    targetNeighbors,
+    comparisonNeighbors: neighborsAt(comparisonPoints, comparisonEvent.sourcePosition),
+  } as const;
+}
 
 /** Contextual comparison of existing functional results; no new source lookups or operator registry. */
 export function investigateRecursiveVoicesV0_1(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   result: RecursiveFunctionalEmbryoDiscoveryV0_1,
   evidence: RecursiveVoiceEvidenceV0_1 = [],
-): readonly ContextualVoiceInvestigationV0_1[] {
+): ContextualVoiceInvestigationResultV0_1 {
   const structure = analyzeStructuralInputV0_2(input.word);
-  if (structure.inputVoiceSequenceStatus !== "complete") return [];
+  if (structure.inputVoiceSequenceStatus !== "complete") return { investigations: [], truncated: false };
   const parsedEvidence = recursiveVoiceEvidenceSchemaV0_1.safeParse(evidence);
   const pronunciation = parsedEvidence.success ? parsedEvidence.data : [];
-  const points = Array.from(input.word.normalize("NFC"));
-  const contexts = [
+  const points = normalizedWrittenPoints(input.word);
+  const contexts: ContextualVoiceContextV0_1[] = [
     ...(result.contributionInvestigations ?? []).map((c) => ({
       base: c.base, expanded: { surface: input.word, start: 0, end: points.length, reductionIds: [] },
       baseSense: c.baseMeaning,
       target: c.observedTargetContrast?.expanded ?? null,
       component: c.unit, contribution: c.contribution,
       change: c.observedTargetContrast?.functionalChange ?? null,
-      comparisons: [...c.supportingComparisons, ...c.competingComparisons],
+      comparisons: [
+        ...c.supportingComparisons.map((contrast) => ({ classification: "SUPPORTING" as const, contrast })),
+        ...c.competingComparisons.map((contrast) => ({ classification: "COMPETING" as const, contrast })),
+      ],
     })),
     ...result.alternatives.flatMap((a) => a.steps.map((step) => ({
       base: step.from, expanded: step.to, baseSense: step.baseSense, target: step.expandedSense,
@@ -1242,14 +1386,17 @@ export function investigateRecursiveVoicesV0_1(
   }
   const output: ContextualVoiceInvestigationV0_1[] = [];
   const seen = new Set<string>();
+  const contextLimitReached = contexts.length > 128;
+  const evidenceSources = pronunciation.map((row) => {
+    const identities = new Map<string, RecursiveFunctionalSourceReferenceV0_1>();
+    for (const source of input.sourceSenses) {
+      if (source.recordId === row.sourceRecordId) identities.set(sourceRecordIdentityKey(source), source);
+    }
+    return identities.size === 1 ? [...identities.values()][0]! : null;
+  });
   for (const context of contexts.slice(0, 128)) {
     for (const event of structure.inputVoiceEvents.filter(({ sourcePosition: p }) => p >= context.expanded.start && p < context.expanded.end)) {
       const retained = event.sourcePosition >= context.base.start && event.sourcePosition < context.base.end;
-      const key = [context.base.start, context.base.end, context.expanded.start, context.expanded.end,
-        context.baseSense.recordId, context.baseSense.senseOrdinal, context.baseSense.glossOrdinal,
-        context.target?.senseId, event.eventId].join(":");
-      if (seen.has(key)) continue;
-      seen.add(key);
       const profile = getSevenVoiceDoctrineFunctionalProfileV0_1(event.voice);
       if (!profile) continue;
       // Match independently reported base/target content, never the doctrine text we generate.
@@ -1274,23 +1421,83 @@ export function investigateRecursiveVoicesV0_1(
         const transformation = profile.functionalProperties.find(({ id }) => id === "transformation");
         if (transformation && !properties.includes(transformation)) properties.push(transformation);
       }
-      const comparisons = context.comparisons.slice(0, 8).map((c) => ({
-        base: c.base.form, expanded: c.expanded.form, change: c.functionalChange,
-      }));
-      const eventLabel = `${event.voice}@${event.sourcePosition}`;
+      const relation = retained ? "RETAINED" as const : "ADDED" as const;
+      const targetRange = insertedRange(context.base.surface, context.expanded.surface);
+      const eventPosition = event.sourcePosition - context.expanded.start;
+      const targetNeighbors = neighborsAt(points, event.sourcePosition);
+      const comparisons: ContextualVoiceComparisonV0_1[] = context.comparisons.slice(0, 8).map(({ classification, contrast }) => {
+        const voiceContext = comparisonVoiceContext(event.voice, relation, contrast, targetRange, eventPosition, targetNeighbors);
+        const scopes: ContextualVoiceComparisonV0_1["scopes"][number][] = [];
+        if (classification === "COMPETING") scopes.push("CONTRASTING_OR_UNRESOLVED");
+        else scopes.push(contrast.functionalChange ? "FUNCTIONAL_DEVELOPMENT" : "WHOLE_COMPONENT");
+        if (voiceContext) scopes.push("INDIVIDUAL_VOICE_CONTEXT");
+        return { classification, scopes, base: contrast.base.form, expanded: contrast.expanded.form,
+          change: contrast.functionalChange, voiceContext };
+      });
+      const alignedSupport = comparisons.find(({ classification, voiceContext }) => classification === "SUPPORTING" && voiceContext);
+      const broadSupport = comparisons.find(({ classification }) => classification === "SUPPORTING");
+      const competing = comparisons.find(({ classification }) => classification === "COMPETING");
+      const comparisonSummary = [
+        alignedSupport?.voiceContext
+          ? "A supporting comparison, “" + alignedSupport.base + "” → “" + alignedSupport.expanded +
+            "”, places the same " + event.voice + " event beside the same neighboring written letters. " +
+            "This makes the event relevant for comparison, not an individual cause of the functional change."
+          : broadSupport
+            ? "Supporting comparisons inform the wider component's functional development, but none aligns this " +
+              event.voice + " event closely enough to inform its individual contribution."
+            : null,
+        competing
+          ? "A competing comparison, “" + competing.base + "” → “" + competing.expanded +
+            "”, presents another development and remains unresolved alongside this hypothesis."
+          : null,
+      ].filter((value): value is string => value !== null).join(" ");
+      const eventLabel = event.voice + "@" + event.sourcePosition;
       const whole = context.target?.gloss ?? null;
+      const componentSources = context.component
+        ? meaningReferences(context.component.surface, input.sourceSenses).filter(({ form }) => exactWrittenForm(form, context.component!.surface))
+        : [];
+      const pronunciationEvidenceRefs: ContextualVoicePronunciationReferenceV0_1[] = [];
+      const bindSources = [
+        ...(exactWrittenForm(context.baseSense.form, context.base.surface)
+          ? [{ source: context.baseSense, formRole: "BASE" as const }] : []),
+        ...(context.target && exactWrittenForm(context.target.form, context.expanded.surface)
+          ? [{ source: context.target, formRole: "EXPANDED" as const }] : []),
+        ...componentSources.map((source) => ({ source, formRole: "COMPONENT" as const })),
+      ];
+      for (let evidenceIndex = 0; evidenceIndex < evidenceSources.length; evidenceIndex++) {
+        const source = evidenceSources[evidenceIndex];
+        if (!source) continue;
+        for (const binding of bindSources) {
+          if (sourceRecordIdentityKey(source) !== sourceRecordIdentityKey(binding.source)) continue;
+          const reference = { evidenceIndex, formRole: binding.formRole, form: source.form };
+          if (!pronunciationEvidenceRefs.some((prior) => prior.evidenceIndex === reference.evidenceIndex &&
+            prior.formRole === reference.formRole && prior.form === reference.form)) pronunciationEvidenceRefs.push(reference);
+        }
+      }
       for (const property of properties.length ? properties : [null]) {
-        const relation = retained ? "RETAINED" as const : "ADDED" as const;
         const relationText = retained ? "is retained" : "is introduced";
-        const componentText = context.component ? ` with “${context.component.surface}”` : "";
+        const componentText = context.component ? " with “" + context.component.surface + "”" : "";
         const explanation = property
-          ? `${eventLabel} ${relationText}${componentText} as “${context.base.surface}” (“${context.baseSense.gloss}”) develops into “${context.expanded.surface}”${whole ? ` (“${whole}”)` : ""}. ` +
-            (retained ? `Its doctrine property “${property.id.replaceAll("_", " ")}” offers a possible continuity reading: this function remains available while the larger expression develops.` :
-              `Its doctrine property “${property.id.replaceAll("_", " ")}” offers a possible contextual reading of this functional change${context.change && context.contribution ? `: ${context.contribution}` : ": the retained base function can be expressed in a different form, while the specific transition remains open"}.`) +
-            ` The component and its other letters remain part of the explanation; the Voice's individual responsibility is unresolved.`
-          : `${eventLabel} ${relationText}${componentText} in “${context.base.surface}” → “${context.expanded.surface}”. ` +
-            `${context.change ?? (context.contribution ? `The component analogy proposes: ${context.contribution}; the target transition remains unresolved` : "The relationship remains open for investigation")}. This comparison does not yet distinguish an individual ${event.voice} contribution.`;
-        output.push({
+          ? eventLabel + " " + relationText + componentText + " as “" + context.base.surface + "” (“" +
+            context.baseSense.gloss + "”) develops into “" + context.expanded.surface + "”" +
+            (whole ? " (“" + whole + "”)" : "") + ". " +
+            (retained
+              ? "Its doctrine property “" + property.id.replaceAll("_", " ") +
+                "” offers a possible continuity reading: this function remains available while the larger expression develops."
+              : "Its doctrine property “" + property.id.replaceAll("_", " ") +
+                "” offers a possible contextual reading of this functional change" +
+                (context.change && context.contribution ? ": " + context.contribution :
+                  ": the retained base function can be expressed in a different form, while the specific transition remains open") + ".") +
+            " The component and its other letters remain part of the explanation; the Voice's individual responsibility is unresolved." +
+            (comparisonSummary ? " " + comparisonSummary : "")
+          : eventLabel + " " + relationText + componentText + " in “" + context.base.surface + "” → “" +
+            context.expanded.surface + "”. " +
+            (context.change ?? (context.contribution
+              ? "The component analogy proposes: " + context.contribution + "; the target transition remains unresolved"
+              : "The relationship remains open for investigation")) +
+            ". This comparison does not yet distinguish an individual " + event.voice + " contribution." +
+            (comparisonSummary ? " " + comparisonSummary : "");
+        const investigation: ContextualVoiceInvestigationV0_1 = {
           event: { eventId: event.eventId, voice: event.voice, sourcePosition: event.sourcePosition },
           relation, base: context.base, expanded: context.expanded, component: context.component,
           neighboringText: points.slice(Math.max(0, event.sourcePosition - 2), event.sourcePosition + 3).join(""),
@@ -1298,15 +1505,44 @@ export function investigateRecursiveVoicesV0_1(
           property, explanation,
           alternatives: ["The whole component and its consonantal context may carry this development without a separable Voice function.",
             ...(context.change ? [] : ["The target transition is unresolved; analogy does not establish the target function."])],
-          comparisons, sourceReferences: [context.baseSense, ...(context.target ? [context.target] : []),
-            ...context.comparisons.slice(0, 8).flatMap((comparison) => [comparison.base, comparison.expanded])],
-          pronunciationEvidence: pronunciation,
+          comparisons, sourceReferences: compactVoiceSourceReferences([
+            context.baseSense, ...(context.target ? [context.target] : []), ...componentSources,
+            ...context.comparisons.slice(0, 8).flatMap(({ contrast }) => [contrast.base, contrast.expanded]),
+          ]),
+          pronunciationEvidenceRefs,
           individualContribution: property ? "CONTEXTUAL_HYPOTHESIS" : "UNKNOWN_OR_NULL",
           claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        };
+        const identity = JSON.stringify({
+          spans: [
+            [investigation.base.surface, investigation.base.start, investigation.base.end, investigation.base.reductionIds],
+            [investigation.expanded.surface, investigation.expanded.start, investigation.expanded.end, investigation.expanded.reductionIds],
+            investigation.component ? [investigation.component.surface, investigation.component.start,
+              investigation.component.end, investigation.component.reductionIds] : null,
+          ],
+          baseSense: fullSourceSenseIdentity(context.baseSense),
+          targetSense: context.target ? fullSourceSenseIdentity(context.target) : null,
+          event: [investigation.event.eventId, investigation.event.voice, investigation.event.sourcePosition],
+          relation: investigation.relation,
+          contribution: investigation.componentContribution,
+          property: investigation.property,
+          comparisons: investigation.comparisons,
+          sourceReferences: investigation.sourceReferences.map(fullSourceSenseIdentity),
+          pronunciationEvidenceRefs: investigation.pronunciationEvidenceRefs,
+          explanation: investigation.explanation,
         });
-
+        if (seen.has(identity)) continue;
+        seen.add(identity);
+        output.push(investigation);
       }
     }
   }
-  return output.sort((a, b) => Number(b.property !== null) - Number(a.property !== null)).slice(0, 48);
+  const sorted = output.sort((a, b) => {
+    const propertyOrder = Number(b.property !== null) - Number(a.property !== null);
+    if (propertyOrder) return propertyOrder;
+    const left = JSON.stringify(a);
+    const right = JSON.stringify(b);
+    return left < right ? -1 : left > right ? 1 : 0;
+  });
+  return { investigations: sorted.slice(0, 48), truncated: contextLimitReached || sorted.length > 48 };
 }

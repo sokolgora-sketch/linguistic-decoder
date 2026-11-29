@@ -644,6 +644,33 @@ describe("analyze-v1 Albanian lexical reading reachability", () => {
     expect(JSON.stringify(safe?.alternatives)).toBe(before);
   });
 
+  it("drops missing, unrelated, and conflicting shared pronunciation evidence without losing lexical output", async () => {
+    const payload = await analyzeContributionCase("vendosje");
+    const original = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    const originalAlternatives = JSON.stringify(original.result.alternatives);
+    for (const kind of ["missing", "unrelated", "conflicting"] as const) {
+      const corrupted = JSON.parse(JSON.stringify(payload)) as typeof payload;
+      const bundle = corrupted.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+      if (kind === "missing") {
+        delete bundle.voiceEvidence;
+      } else {
+        const sourceRecordId = bundle.input.sourceSenses.find((source) => source.form === "vendosje")?.recordId ?? "unrelated-record";
+        const prior = bundle.voiceEvidence?.[0] ?? { sourceRecordId, soundIndex: 0, rawIpa: null,
+          status: "NULL" as const, voicePath: [], reasonCodes: ["IPA_UNAVAILABLE"] };
+        bundle.voiceEvidence = [kind === "unrelated"
+          ? { ...prior, sourceRecordId: "unrelated-record" }
+          : { ...prior, sourceRecordId, rawIpa: "/conflicting-ipa/", status: "SUPPORTED" as const,
+              voicePath: ["E" as const], reasonCodes: ["CONFLICTING_PROJECTION"] }];
+      }
+      const adapted = adaptAnalysisToTelemetryVM(corrupted).motivationDiscoveryV0_2;
+      if (adapted?.kind !== "present") throw new Error("Pronunciation rejection suppressed the lexical result");
+      const safe = adapted.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery;
+      expect(safe?.result.voiceInvestigations).toBeUndefined();
+      expect(safe?.voiceEvidence).toBeUndefined();
+      expect(JSON.stringify(safe?.result.alternatives)).toBe(originalAlternatives);
+    }
+  });
+
   it.each(["input", "result"] as const)("isolates malformed comparison %s from the neutral Analyze V2 recursive chain", async (field) => {
     const payload = await analyzeContributionCase("vendosje");
     const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading;

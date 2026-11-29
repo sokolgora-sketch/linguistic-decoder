@@ -3755,9 +3755,12 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
     const optionalVoice = isRecord(recursiveOptional) && isRecord(recursiveOptional.result)
       ? recursiveOptional.result.voiceInvestigations : undefined;
     const optionalVoiceEvidence = isRecord(recursiveOptional) ? recursiveOptional.voiceEvidence : undefined;
+    const optionalVoiceTruncation = isRecord(recursiveOptional) && isRecord(recursiveOptional.result)
+      ? recursiveOptional.result.voiceInvestigationsTruncated : undefined;
     if (isRecord(recursiveOptional) && isRecord(recursiveOptional.result)) {
-      const { voiceInvestigations: ignoredVoice, ...coreResult } = recursiveOptional.result;
+      const { voiceInvestigations: ignoredVoice, voiceInvestigationsTruncated: ignoredTruncation, ...coreResult } = recursiveOptional.result;
       void ignoredVoice;
+      void ignoredTruncation;
       recursiveOptional.result = coreResult;
     }
     if (isRecord(recursiveOptional) && isRecord(recursiveOptional.input) && isRecord(recursiveOptional.result) &&
@@ -3848,9 +3851,14 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         const core = parsed.success ? buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data) : null;
         if (core && parsed.success) {
           const expected = investigateRecursiveVoicesV0_1(parsed.data, core, evidence.data);
-          if (JSON.stringify(expected) === JSON.stringify(optionalVoice)) safeRecursive = {
+          const suppliedTruncation = optionalVoiceTruncation;
+          const truncationMatches = suppliedTruncation === undefined
+            ? !expected.truncated
+            : typeof suppliedTruncation === "boolean" && suppliedTruncation === expected.truncated;
+          if (JSON.stringify(expected.investigations) === JSON.stringify(optionalVoice) && truncationMatches) safeRecursive = {
             ...safeRecursive, voiceEvidence: evidence.data,
-            result: { ...safeRecursive.result, voiceInvestigations: expected },
+            result: { ...safeRecursive.result, voiceInvestigations: expected.investigations,
+              voiceInvestigationsTruncated: expected.truncated },
           };
         }
       }

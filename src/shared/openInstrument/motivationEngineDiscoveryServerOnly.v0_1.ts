@@ -4278,8 +4278,10 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       reasonCodes: analysis.reasonCodes,
     })));
     const voiceEvidence = parsed.success ? parsed.data : [];
+    const voiceInvestigation = investigateRecursiveVoicesV0_1(recursiveDiscovery.input, recursiveDiscovery.result, voiceEvidence);
     contextualRecursive = { ...recursiveDiscovery, voiceEvidence, result: { ...recursiveDiscovery.result,
-      voiceInvestigations: investigateRecursiveVoicesV0_1(recursiveDiscovery.input, recursiveDiscovery.result, voiceEvidence) } };
+      voiceInvestigations: voiceInvestigation.investigations,
+      voiceInvestigationsTruncated: voiceInvestigation.truncated } };
   }
   let recursiveFields = contextualRecursive
     ? { recursiveFunctionalEmbryoDiscovery: contextualRecursive }
@@ -4478,9 +4480,11 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       ...(contextualRecursive.voiceEvidence ?? []), ...componentEvidence,
     ].slice(0, 24));
     if (parsed.success) {
+      const voiceInvestigation = investigateRecursiveVoicesV0_1(
+        contextualRecursive.input, contextualRecursive.result, parsed.data);
       contextualRecursive = { ...contextualRecursive, voiceEvidence: parsed.data,
-        result: { ...contextualRecursive.result, voiceInvestigations: investigateRecursiveVoicesV0_1(
-          contextualRecursive.input, contextualRecursive.result, parsed.data) } };
+        result: { ...contextualRecursive.result, voiceInvestigations: voiceInvestigation.investigations,
+          voiceInvestigationsTruncated: voiceInvestigation.truncated } };
       recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
     }
   }

@@ -540,12 +540,17 @@ it("renders recursive functional steps, source senses, and unresolved component 
     sourceLimitsReached: false,
     familyComparisons: [{ unit, pairs: [{
       base: [sense("hap", "verb", "to open")],
-      expanded: [sense("hapje", "noun", "opening")],
+      expanded: [sense("hapje", "noun", "opening"),
+        { ...sense("hapje", "verb", "to spread over a wide area"), senseId: "hapje-spread", senseOrdinal: 1 }],
     }] }],
   };
   const recursiveResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
   if (!recursiveResult) throw new Error("Expected a replayable recursive reasoning result.");
-  Object.assign(recursiveResult, { voiceInvestigations: investigateRecursiveVoicesV0_1(recursiveInput, recursiveResult) });
+  const voiceEvidence = [{ sourceRecordId: recursiveInput.sourceSenses[2]!.recordId, soundIndex: 0, rawIpa: "/vɛndosjɛ/",
+    status: "SUPPORTED" as const, voicePath: ["E" as const], reasonCodes: ["NUCLEUS_MAP_SUPPORTED"] }];
+  const voiceInvestigations = investigateRecursiveVoicesV0_1(recursiveInput, recursiveResult, voiceEvidence);
+  Object.assign(recursiveResult, { voiceInvestigations: voiceInvestigations.investigations,
+    voiceInvestigationsTruncated: voiceInvestigations.truncated });
   const original = makeDiscovery({ inputWord: word });
   if (original.kind !== "present") throw new Error("Expected a present synthetic discovery.");
   const discovery: PresentOrMissing<MotivationDiscoveryV0_2VM> = {
@@ -554,7 +559,7 @@ it("renders recursive functional steps, source senses, and unresolved component 
       ...original.value,
       albanianLexicalReading: {
         ...original.value.albanianLexicalReading,
-        recursiveFunctionalEmbryoDiscovery: { input: recursiveInput, result: recursiveResult },
+        recursiveFunctionalEmbryoDiscovery: { input: recursiveInput, result: recursiveResult, voiceEvidence },
       },
     },
   };
@@ -578,4 +583,10 @@ it("renders recursive functional steps, source senses, and unresolved component 
   expect(voices).toHaveTextContent("transformation");
   expect(voices).toHaveTextContent("individual responsibility is unresolved");
   expect(voices).toHaveTextContent("EXPLICIT_DOCTRINE");
+  expect(voices).toHaveTextContent("Supporting comparison");
+  expect(voices).toHaveTextContent("Competing comparison");
+  expect(voices).toHaveTextContent("does not establish individual causality");
+  expect(voices).toHaveTextContent("Source pronunciation for expanded form");
+  expect(voices).toHaveTextContent("/vɛndosjɛ/");
+  expect(voices).toHaveTextContent("NUCLEUS_MAP_SUPPORTED");
 });
