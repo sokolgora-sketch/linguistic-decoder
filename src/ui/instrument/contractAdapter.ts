@@ -30,6 +30,7 @@ import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   MAX_RECURSIVE_RELATED_FORMS_V0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
+  recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1,
   recursiveRelatedFormSchemaV0_1,
   relatedAssertionIsWellFormed,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
@@ -3748,9 +3749,11 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         }
       }
     }
-    if (isRecord(recursiveOptional) &&
+    if (isRecord(recursiveOptional) && isRecord(recursiveOptional.input) && isRecord(recursiveOptional.result) &&
       (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
-      const parsed = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse(recursiveOptional.input);
+      const { familyComparisons, agentFrames, ...localInput } = recursiveOptional.input;
+      const { contributionInvestigations, status, reasonCodes, ...suppliedLocal } = recursiveOptional.result;
+      const parsed = recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.safeParse(localInput);
       const exactFacts = discovery.exactLexicalSourceFacts;
       const sourceRowsBound = parsed.success && parsed.data.sourceSenses.every((source) => {
         if (source.family !== "Kaikki") return true;
@@ -3783,18 +3786,33 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         return JSON.stringify(source.synonyms) === JSON.stringify(synonyms) &&
           JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1));
       });
-      // Cross-family comparisons here are Kaikki lookups. Their form, span and sense identities
-      // are checked by the same deterministic replay as the local transitions.
-      const comparisonSourcesBound = parsed.success && (parsed.data.familyComparisons ?? []).every(({ pairs }) =>
-        pairs.every(({ base, expanded }) => [...base, ...expanded].every(({ family }) => family === "Kaikki")));
-      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound && comparisonSourcesBound) {
+      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound) {
         try {
-          const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
-          // Replay verifies the client projection against its supplied identity-bound evidence; it does not authenticate source bytes.
-          const supplied = JSON.stringify(recursiveOptional.result);
-          const neutralResult = projectNeutralInterpretationNodeV2(result);
-          if (result && (JSON.stringify(result) === supplied || JSON.stringify(neutralResult) === supplied)) {
-            safeRecursive = { input: parsed.data, result: neutralResult };
+          const localResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
+          const matchesReplay = (expected: unknown, supplied: unknown) =>
+            JSON.stringify(expected) === JSON.stringify(supplied) ||
+            JSON.stringify(projectNeutralInterpretationNodeV2(expected)) === JSON.stringify(supplied);
+          if (localResult) {
+            const { status: localStatus, reasonCodes: localReasons, ...expectedLocal } = localResult;
+            const optionalSupplied = familyComparisons !== undefined || agentFrames !== undefined || contributionInvestigations !== undefined;
+            const summaryMatches = (status === localStatus && matchesReplay(localReasons, reasonCodes)) ||
+              (optionalSupplied && status === "SUPPORTED" && Array.isArray(reasonCodes) && reasonCodes.length === 0);
+            if (summaryMatches && matchesReplay(expectedLocal, suppliedLocal)) {
+              safeRecursive = { input: parsed.data, result: projectNeutralInterpretationNodeV2(localResult) };
+              // The optional comparison bundle has an independent replay boundary.
+              const comparisons = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({
+                ...parsed.data, familyComparisons, agentFrames,
+              });
+              const comparisonSourcesBound = comparisons.success && comparisons.data.familyComparisons?.every(({ pairs }) =>
+                pairs.every(({ base, expanded }) => [...base, ...expanded].every(({ family }) => family === "Kaikki")));
+              if (comparisons.success && comparisonSourcesBound && contributionInvestigations !== undefined) {
+                const expanded = buildRecursiveFunctionalEmbryoDiscoveryV0_1(comparisons.data);
+                // Replay checks consistency with source identities carried in the payload. Source bytes are verified server-side.
+                if (expanded?.contributionInvestigations?.length && matchesReplay(expanded, recursiveOptional.result)) {
+                  safeRecursive = { input: comparisons.data, result: projectNeutralInterpretationNodeV2(expanded) };
+                }
+              }
+            }
           }
         } catch {
           // Malformed recursive reasoning is isolated from the rest of the lexical reading.

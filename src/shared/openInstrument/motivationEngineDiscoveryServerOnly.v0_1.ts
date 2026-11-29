@@ -4046,9 +4046,20 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     sourceLimitsReached,
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
-    await collectRecursiveFamilyComparisons(recursiveInput, input.provider);
+    await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);
   if (familyComparisons.length) {
-    const withComparisons = { ...recursiveInput, familyComparisons };
+    // One bounded lookup reuses the existing noun.person source and its verified archive cache.
+    const humanRoleProbes = familyComparisons.flatMap(({ pairs }) => pairs
+      .filter(({ base }) => base.some(({ partOfSpeech }) => partOfSpeech === "noun"))
+      .flatMap(({ expanded }) => expanded.filter(({ partOfSpeech }) => partOfSpeech === "noun").map(({ gloss }) => gloss)));
+    const agentGlosses = humanRoleProbes.length ? [...new Set([
+      ...boundedDirect.filter(({ family, form, partOfSpeech }) =>
+        family === "Kaikki" && partOfSpeech === "noun" && generalizedFormKeyV0_1(form) === rootKey).map(({ gloss }) => gloss),
+      ...humanRoleProbes,
+    ])].slice(0, 16) : [];
+    const agentFrames = agentGlosses.length ? (await lookupOewnAgentFramesServerOnlyV0_1(agentGlosses).catch(() => []))
+      .filter(({ definition }) => definition.length <= 1200).slice(0, 64) : [];
+    const withComparisons = { ...recursiveInput, familyComparisons, ...(agentFrames.length ? { agentFrames } : {}) };
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons);
     if (result?.contributionInvestigations?.length) return { input: withComparisons, result };
   }

@@ -27,13 +27,14 @@ const senseRef = z.object({
   senseId: text,
   glosses: z.array(text).min(1),
 }).strict();
-const frame = z.object({
+export const oewnAgentFrameSchemaV0_1 = z.object({
   lemma: text,
   senseId: text,
   synsetId: text,
   definition: text,
   semanticCategory: z.literal("noun.person"),
 }).strict();
+const frame = oewnAgentFrameSchemaV0_1;
 const voice = z.object({
   voice: z.string().refine(isSevenVoiceKey),
   position: z.number().int().nonnegative(),
@@ -155,6 +156,21 @@ function predicateTokens(value: string): string[] {
     if (normalized.endsWith("ing") && normalized.length > 5) normalized = normalized.slice(0, -3);
     else if (normalized.endsWith("s") && normalized.length > 4) normalized = normalized.slice(0, -1);
     return normalized;
+  });
+}
+
+export function matchDomainToAgentFramesV0_1(
+  baseGlosses: readonly string[],
+  targetGlosses: readonly string[],
+  frames: readonly OewnAgentFrameV0_1[],
+) {
+  const targetTerms = new Set(domainToAgentGlossTermsV0_1(targetGlosses).map((gloss) => gloss.toLowerCase()));
+  const domainTerms = [...new Set(baseGlosses.flatMap(predicateTokens))];
+  return frames.flatMap((candidate) => {
+    if (!targetTerms.has(candidate.lemma.toLowerCase()) || candidate.semanticCategory !== "noun.person") return [];
+    const definitionTerms = new Set(predicateTokens(candidate.definition));
+    const matchedTerms = domainTerms.filter((term) => definitionTerms.has(term));
+    return matchedTerms.length ? [{ ...candidate, matchedTerms }] : [];
   });
 }
 
@@ -292,16 +308,8 @@ export function buildNativeDomainToAgentV0_1(
   const orderedFrames = [...frames].sort((left, right) =>
     left.senseId < right.senseId ? -1 : left.senseId > right.senseId ? 1 : 0);
   const alternatives = uniquelyIdentifiedSenses(target).flatMap((targetSense) => {
-    const targetTerms = new Set(domainToAgentGlossTermsV0_1(targetSense.glosses)
-      .map((gloss) => gloss.toLowerCase()));
     return baseSenses.flatMap(({ sense: baseSense, sourceDerivedRelation }) => {
-      const domainTerms = [...new Set(baseSense.glosses.flatMap(predicateTokens))];
-      const matchingFrames = orderedFrames.flatMap((candidate) => {
-        if (!targetTerms.has(candidate.lemma.toLowerCase()) || candidate.semanticCategory !== "noun.person") return [];
-        const definitionTerms = new Set(predicateTokens(candidate.definition));
-        const matchedTerms = domainTerms.filter((term) => definitionTerms.has(term));
-        return matchedTerms.length ? [{ ...candidate, matchedTerms }] : [];
-      });
+      const matchingFrames = matchDomainToAgentFramesV0_1(baseSense.glosses, targetSense.glosses, orderedFrames);
       if (matchingFrames.length === 0) return [];
       const matched = [...new Set(matchingFrames.flatMap(({ matchedTerms }) => matchedTerms))];
       const definitions = matchingFrames.map(({ lemma, definition }) => `“${lemma}” means “${definition}”`).join(". ");

@@ -268,14 +268,16 @@ export function PrimaryAlbanianReadingCardV0_1({
                   <p className="font-semibold">{candidate.unit.surface} · Possible functional contribution</p>
                   <p>{candidate.explanation}</p>
                   <p className="mt-1 text-xs">
+                    {candidate.applicability === "SPECULATIVE_ANALOGY" ? "Speculative analogy. " : "Context supported. "}
                     {candidate.observedTargetContrast ? "The target has a compatible source meaning." :
                       "The proposed development remains open for comparison."} Independent meaning unresolved.
                   </p>
                   <details className="mt-1 text-xs">
                     <summary className="cursor-pointer">Compare source meanings and alternatives</summary>
-                    {candidate.supportingComparisons.map(({ base, expanded, functionalChange }, comparisonIndex) => (
+                    {candidate.supportingComparisons.map(({ base, expanded, functionalChange, agentFrames }, comparisonIndex) => (
                       <p key={`support:${comparisonIndex}`}>
                         {base.form} “{base.gloss}” → {expanded.form} “{expanded.gloss}”. {functionalChange}. {base.locator} · {expanded.locator}
+                        {agentFrames?.map((frame) => <span key={frame.senseId}> · OEWN {frame.synsetId} ({frame.senseId}): {frame.definition}</span>)}
                       </p>
                     ))}
                     {candidate.competingComparisons.map(({ base, expanded, functionalChange }, comparisonIndex) => (

@@ -459,5 +459,18 @@ describe("generalized functional discovery independent of whole-word source avai
     if (malformed?.kind !== "present") throw new Error("malformed optional result suppressed valid discovery");
     expect(malformed.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery).toBeUndefined();
     expect(malformed.value.exactLexicalSourceStatus).toEqual(adapted.value.exactLexicalSourceStatus);
+
+    const withoutComparisons = await buildMotivationEngineDiscoveryServerOnlyV0_1({
+      word, inputLanguage: "sq", inputProfile: "albanian",
+      analysis: await analysisFor(word, "albanian"), heart: buildHeartInstrumentV1(word),
+      provider: unavailableProvider(), albanetSourceAdapter: null, lexinSourceAdapter: null,
+      albanianLexicalSourceProvider: {
+        ...source,
+        findExpansionPairs: async () => { throw new Error("comparison index unavailable"); },
+      },
+    });
+    expect(withoutComparisons.discovery.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery).toEqual(recursive);
+    expect(withoutComparisons.discovery.albanianLexicalReading.generalizedFunctionalDiscovery)
+      .toEqual(discovery.albanianLexicalReading.generalizedFunctionalDiscovery);
   });
 });
