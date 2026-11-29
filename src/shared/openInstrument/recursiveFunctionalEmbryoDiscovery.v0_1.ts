@@ -1,3 +1,6 @@
+import { analyzeStructuralInputV0_2 } from "../structuralHypothesisDiscovery.v0_2";
+import { getSevenVoiceDoctrineFunctionalProfileV0_1, type DoctrineFunctionalProfileDatumV0_1 } from "./doctrineFunctionalProfile.v0_1";
+import type { SevenVoiceKey } from "../sevenVoiceOrderedViews.v0.1";
 import { z } from "zod";
 import {
   ALBANET_SOURCE_FAMILY_ID_V0_1,
@@ -179,6 +182,7 @@ export type RecursiveFunctionalEmbryoDiscoveryV0_1 = Readonly<{
   alternatives: readonly RecursiveFunctionalEmbryoAlternativeV0_1[];
   wholeWordSenses: readonly RecursiveFunctionalSourceReferenceV0_1[];
   contributionInvestigations?: readonly ContributionInvestigation[];
+  voiceInvestigations?: readonly ContextualVoiceInvestigationV0_1[];
   metrics: Readonly<{
     structuralSpans: number;
     candidateEdges: number;
@@ -1168,4 +1172,141 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       ? "NO_SUPPORTED_RECURSIVE_FUNCTIONAL_TRANSITION"
       : "RECURSIVE_SOURCE_MEANINGS_UNAVAILABLE"],
   };
+}
+
+
+export const recursiveVoiceEvidenceSchemaV0_1 = z.array(z.object({
+  sourceRecordId: z.string().min(1).max(240), soundIndex: z.number().int().nonnegative(),
+  rawIpa: z.string().max(1200).nullable(), status: z.enum(["SUPPORTED", "NULL"]),
+  voicePath: z.array(z.enum(["A", "E", "I", "O", "U", "Y", "Ë"])).max(80),
+  reasonCodes: z.array(z.string().max(240)).max(24),
+}).strict()).max(24);
+export type RecursiveVoiceEvidenceV0_1 = z.infer<typeof recursiveVoiceEvidenceSchemaV0_1>;
+export type ContextualVoiceInvestigationV0_1 = Readonly<{
+  event: Readonly<{ eventId: string; voice: SevenVoiceKey; sourcePosition: number }>;
+  relation: "ADDED" | "RETAINED";
+  base: RecursiveFunctionalSpanV0_1;
+  expanded: RecursiveFunctionalSpanV0_1;
+  component: RecursiveFunctionalSpanV0_1 | null;
+  neighboringText: string;
+  baseMeaning: string;
+  wholeMeaning: string | null;
+  componentContribution: string | null;
+  property: DoctrineFunctionalProfileDatumV0_1 | null;
+  explanation: string;
+  alternatives: readonly string[];
+  comparisons: readonly Readonly<{ base: string; expanded: string; change: string | null }>[];
+  sourceReferences: readonly RecursiveFunctionalSourceReferenceV0_1[];
+  pronunciationEvidence: RecursiveVoiceEvidenceV0_1;
+  individualContribution: "CONTEXTUAL_HYPOTHESIS" | "UNKNOWN_OR_NULL";
+  claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS";
+}>;
+
+/** Contextual comparison of existing functional results; no new source lookups or operator registry. */
+export function investigateRecursiveVoicesV0_1(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  result: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  evidence: RecursiveVoiceEvidenceV0_1 = [],
+): readonly ContextualVoiceInvestigationV0_1[] {
+  const structure = analyzeStructuralInputV0_2(input.word);
+  if (structure.inputVoiceSequenceStatus !== "complete") return [];
+  const parsedEvidence = recursiveVoiceEvidenceSchemaV0_1.safeParse(evidence);
+  const pronunciation = parsedEvidence.success ? parsedEvidence.data : [];
+  const points = Array.from(input.word.normalize("NFC"));
+  const contexts = [
+    ...(result.contributionInvestigations ?? []).map((c) => ({
+      base: c.base, expanded: { surface: input.word, start: 0, end: points.length, reductionIds: [] },
+      baseSense: c.baseMeaning,
+      target: c.observedTargetContrast?.expanded ?? null,
+      component: c.unit, contribution: c.contribution,
+      change: c.observedTargetContrast?.functionalChange ?? null,
+      comparisons: [...c.supportingComparisons, ...c.competingComparisons],
+    })),
+    ...result.alternatives.flatMap((a) => a.steps.map((step) => ({
+      base: step.from, expanded: step.to, baseSense: step.baseSense, target: step.expandedSense,
+      component: step.addedComponents.length === 1 ? step.addedComponents[0]!.span : null,
+      contribution: step.addedComponents.length === 1 ? step.addedComponents[0]!.contributionHypothesis : null,
+      change: step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" ? step.transformation : null,
+      comparisons: [],
+    }))),
+  ];
+  // Investigate source-sense pairs even when the earlier transition classifier left the relation open.
+  // These are candidates, never a reconstructed source-derived-form assertion.
+  for (const { base, unit } of planRecursiveContributionUnitsV0_1(input.word, input.spans, input.sourceSenses)) {
+    for (const baseSense of meaningReferences(base.surface, input.sourceSenses)) {
+      for (const target of meaningReferences(input.word, input.sourceSenses)) {
+        contexts.push({ base, expanded: { surface: input.word, start: 0, end: points.length, reductionIds: [] },
+          baseSense, target, component: unit, contribution: null, change: null, comparisons: [] });
+      }
+    }
+  }
+  const output: ContextualVoiceInvestigationV0_1[] = [];
+  const seen = new Set<string>();
+  for (const context of contexts.slice(0, 128)) {
+    for (const event of structure.inputVoiceEvents.filter(({ sourcePosition: p }) => p >= context.expanded.start && p < context.expanded.end)) {
+      const retained = event.sourcePosition >= context.base.start && event.sourcePosition < context.base.end;
+      const key = [context.base.start, context.base.end, context.expanded.start, context.expanded.end,
+        context.baseSense.recordId, context.baseSense.senseOrdinal, context.baseSense.glossOrdinal,
+        context.target?.senseId, event.eventId].join(":");
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const profile = getSevenVoiceDoctrineFunctionalProfileV0_1(event.voice);
+      if (!profile) continue;
+      // Match independently reported base/target content, never the doctrine text we generate.
+      const positiveText = (source: RecursiveFunctionalSourceReferenceV0_1 | null) => source ?
+        sourceContext({ ...source, synonyms: [], relatedForms: [] }) : "";
+      const baseText = positiveText(context.baseSense);
+      const targetText = positiveText(context.target);
+      const semanticMatch = (property: DoctrineFunctionalProfileDatumV0_1, textValue: string) =>
+        terms(property.id.replaceAll("_", " ")).some((term) => term.length >= 4 &&
+          terms(textValue).some((word) => word.length >= 4 && (term.startsWith(word) || word.startsWith(term))));
+      const properties = profile.functionalProperties.filter((property) =>
+        retained ? semanticMatch(property, baseText) && semanticMatch(property, targetText) :
+          semanticMatch(property, targetText) && !semanticMatch(property, baseText));
+      // A source-aligned change of grammatical/function expression is a contextual transformation,
+      // not evidence that this vowel caused the whole component's contribution.
+      const sharedProperty = structure.inputVoiceEvents.some((other) => other.sourcePosition >= context.base.start && other.sourcePosition < context.base.end &&
+        getSevenVoiceDoctrineFunctionalProfileV0_1(other.voice)?.functionalProperties.some((property) => semanticMatch(property, baseText) && semanticMatch(property, targetText)));
+      const changedExpression = !retained && (context.change || sharedProperty) && context.target &&
+        context.baseSense.partOfSpeech !== context.target.partOfSpeech &&
+        (context.contribution !== null || sharedProperty);
+      if (changedExpression) {
+        const transformation = profile.functionalProperties.find(({ id }) => id === "transformation");
+        if (transformation && !properties.includes(transformation)) properties.push(transformation);
+      }
+      const comparisons = context.comparisons.slice(0, 8).map((c) => ({
+        base: c.base.form, expanded: c.expanded.form, change: c.functionalChange,
+      }));
+      const eventLabel = `${event.voice}@${event.sourcePosition}`;
+      const whole = context.target?.gloss ?? null;
+      for (const property of properties.length ? properties : [null]) {
+        const relation = retained ? "RETAINED" as const : "ADDED" as const;
+        const relationText = retained ? "is retained" : "is introduced";
+        const componentText = context.component ? ` with “${context.component.surface}”` : "";
+        const explanation = property
+          ? `${eventLabel} ${relationText}${componentText} as “${context.base.surface}” (“${context.baseSense.gloss}”) develops into “${context.expanded.surface}”${whole ? ` (“${whole}”)` : ""}. ` +
+            (retained ? `Its doctrine property “${property.id.replaceAll("_", " ")}” offers a possible continuity reading: this function remains available while the larger expression develops.` :
+              `Its doctrine property “${property.id.replaceAll("_", " ")}” offers a possible contextual reading of this functional change${context.change && context.contribution ? `: ${context.contribution}` : ": the retained base function can be expressed in a different form, while the specific transition remains open"}.`) +
+            ` The component and its other letters remain part of the explanation; the Voice's individual responsibility is unresolved.`
+          : `${eventLabel} ${relationText}${componentText} in “${context.base.surface}” → “${context.expanded.surface}”. ` +
+            `${context.change ?? (context.contribution ? `The component analogy proposes: ${context.contribution}; the target transition remains unresolved` : "The relationship remains open for investigation")}. This comparison does not yet distinguish an individual ${event.voice} contribution.`;
+        output.push({
+          event: { eventId: event.eventId, voice: event.voice, sourcePosition: event.sourcePosition },
+          relation, base: context.base, expanded: context.expanded, component: context.component,
+          neighboringText: points.slice(Math.max(0, event.sourcePosition - 2), event.sourcePosition + 3).join(""),
+          baseMeaning: context.baseSense.gloss, wholeMeaning: whole, componentContribution: context.contribution,
+          property, explanation,
+          alternatives: ["The whole component and its consonantal context may carry this development without a separable Voice function.",
+            ...(context.change ? [] : ["The target transition is unresolved; analogy does not establish the target function."])],
+          comparisons, sourceReferences: [context.baseSense, ...(context.target ? [context.target] : []),
+            ...context.comparisons.slice(0, 8).flatMap((comparison) => [comparison.base, comparison.expanded])],
+          pronunciationEvidence: pronunciation,
+          individualContribution: property ? "CONTEXTUAL_HYPOTHESIS" : "UNKNOWN_OR_NULL",
+          claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        });
+
+      }
+    }
+  }
+  return output.sort((a, b) => Number(b.property !== null) - Number(a.property !== null)).slice(0, 48);
 }

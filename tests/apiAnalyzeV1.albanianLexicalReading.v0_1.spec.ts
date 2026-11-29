@@ -623,9 +623,25 @@ describe("analyze-v1 Albanian lexical reading reachability", () => {
       contributionInvestigations: [expect.objectContaining({ independentMeaning: null, applicability: "SPECULATIVE_ANALOGY" })] });
     const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
     expect(html).toContain("primary-albanian-functional-contributions");
+    expect(html).toContain("primary-albanian-contextual-voices");
+    expect(recursive.result.voiceInvestigations.some((c: { relation: string }) => c.relation === "ADDED")).toBe(true);
     expect(html).toContain("Speculative analogy.");
     expect(html).toContain("of the action “to kiss”");
     expect(html.indexOf("primary-albanian-functional-contributions")).toBeLessThan(html.indexOf('role="tablist"'));
+  });
+
+  it("drops forged Voice event identity while retaining the neutral recursive and native projections", async () => {
+    const payload = await analyzeContributionCase("vendosje");
+    const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading;
+    const original = reading.recursiveFunctionalEmbryoDiscovery;
+    const before = JSON.stringify(original.result.alternatives);
+    expect(original.result.voiceInvestigations.length).toBeGreaterThan(0);
+    original.result.voiceInvestigations[0].event.sourcePosition = 999;
+    const adapted = adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2;
+    if (adapted?.kind !== "present") throw new Error("Voice corruption suppressed existing product output");
+    const safe = adapted.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result;
+    expect(safe?.voiceInvestigations).toBeUndefined();
+    expect(JSON.stringify(safe?.alternatives)).toBe(before);
   });
 
   it.each(["input", "result"] as const)("isolates malformed comparison %s from the neutral Analyze V2 recursive chain", async (field) => {

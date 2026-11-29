@@ -251,7 +251,7 @@ export function PrimaryAlbanianReadingCardV0_1({
         </section>
       ) : null}
 
-      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length) ? (
+      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length || recursiveDiscovery.voiceInvestigations?.length) ? (
         <section
           aria-label="Recursive functional development hypotheses"
           data-testid="primary-albanian-recursive-functional-discovery"
@@ -295,6 +295,25 @@ export function PrimaryAlbanianReadingCardV0_1({
                 </li>
               ))}
             </ul>
+          ) : null}
+          {recursiveDiscovery.voiceInvestigations?.length ? (
+            <details data-testid="primary-albanian-contextual-voices" className="mt-3 min-w-0 [overflow-wrap:anywhere]">
+              <summary className="cursor-pointer font-semibold">How Voices may participate in this development</summary>
+              <ul className="mt-2 space-y-2">
+                {recursiveDiscovery.voiceInvestigations.map((candidate, index) => (
+                  <li key={`${candidate.event.eventId}:${index}`} className="min-w-0 rounded border border-[#40361f] p-2">
+                    <p>{candidate.explanation}</p>
+                    {candidate.comparisons.map((comparison, i) => <p key={i} className="text-xs">Compare {comparison.base} → {comparison.expanded}: {comparison.change ?? "relationship unresolved"}.</p>)}
+                    <details className="text-xs"><summary>Alternatives and evidence</summary>
+                      {candidate.alternatives.map((alternative, i) => <p key={i}>{alternative}</p>)}
+                      {candidate.sourceReferences.map((source, i) => <p key={`source:${i}`}>{source.family} · {source.gloss} · {source.locator}</p>)}
+                      {candidate.property?.sourceRefs.map((source, i) => <p key={`doctrine:${i}`}>{candidate.property?.sourceClass} · {source.sourceId} · {source.locator}</p>)}
+                      {candidate.pronunciationEvidence.map((source, i) => <p key={`ipa:${i}`}>Source IPA {source.rawIpa} · {source.status} · {source.voicePath.join(" → ")} · {source.reasonCodes.join(", ")}</p>)}
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </details>
           ) : null}
           <ol className="mt-2 space-y-3">
             {recursiveDiscovery.alternatives.map((alternative, index) => (

@@ -1,5 +1,6 @@
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
@@ -404,5 +405,41 @@ describe("recursive functional embryo discovery v0.1", () => {
       status === "COMPLETE_CHAIN")).toBe(true);
     expect(withoutWholeWord?.alternatives.some(({ status }) => status === "COMPLETE_CHAIN")).toBe(false);
     expect(withoutWholeWord?.alternatives.some(({ status }) => status === "PARTIAL_CHAIN")).toBe(true);
+  });
+});
+
+
+describe("contextual Voice investigation", () => {
+  const investigate = (word: string, senses: RecursiveFunctionalSourceSenseV0_1[]) => {
+    const value = input(word, senses);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    return { value, result, voices: investigateRecursiveVoicesV0_1(value, result) };
+  };
+  test("retains knowing through I and explores added E without forcing an event reading", () => {
+    const { value, result, voices } = investigate("DIJE", [sourceSense("di", "verb", "to know"), sourceSense("dije", "noun", "knowledge, learning")]);
+    expect(voices).toContainEqual(expect.objectContaining({ event: { eventId: "voice-event-1", voice: "I", sourcePosition: 1 },
+      relation: "RETAINED", property: expect.objectContaining({ id: "knowledge", sourceClass: "EXPLICIT_DOCTRINE" }) }));
+    const added = voices.find(({ event, property }) => event.voice === "E" && property?.id === "transformation");
+    expect(added?.explanation).toContain("specific transition remains open");
+    expect(added?.explanation).not.toContain("event, process, or result");
+    expect(investigateRecursiveVoicesV0_1(value, result)).toEqual(voices);
+    const altered = investigate("DIJE", [sourceSense("di", "verb", "to know"), sourceSense("dije", "noun", "unrelated stone")]);
+    expect(altered.voices.every(({ property }) => property === null)).toBe(true);
+  });
+  test("compares JE transformation with context and leaves retained A unresolved", () => {
+    const { value, result, voices } = investigate("VRASJE", [sourceSense("vras", "verb", "to kill"), sourceSense("vrasje", "noun", "killing, murder")]);
+    expect(voices.some(({ event, property }) => event.voice === "E" && property?.id === "transformation")).toBe(true);
+    expect(voices.filter(({ event }) => event.voice === "A").every(({ property }) => property === null)).toBe(true);
+    const spoken = [{ sourceRecordId: value.sourceSenses[1]!.recordId, soundIndex: 0, rawIpa: "/vrasje/", status: "NULL" as const, voicePath: [], reasonCodes: ["NUCLEUS_STRUCTURE_UNRESOLVED"] }];
+    const withSpoken = investigateRecursiveVoicesV0_1(value, result, spoken);
+    expect(withSpoken.map(({ event }) => event)).toEqual(voices.map(({ event }) => event));
+    expect(withSpoken[0]?.pronunciationEvidence).toEqual(spoken);
+    expect(withSpoken.some(({ property }) => property?.id === "peace" || property?.id === "nourishment")).toBe(false);
+  });
+  test("preserves both E events in the exact written MENDJEMADHËSI ledger", () => {
+    const { voices } = investigate("MENDJEMADHËSI", [sourceSense("madh", "adj", "big, large"),
+      sourceSense("mendjemadh", "adj", "arrogant, haughty, big-headed"), sourceSense("mendjemadhësi", "noun", "arrogance, haughtiness")]);
+    const events = [...new Map(voices.map(({ event }) => [event.eventId, event])).values()].sort((a,b) => a.sourcePosition-b.sourcePosition);
+    expect(events.map(({ voice }) => voice)).toEqual(["E", "E", "A", "Ë", "I"]);
   });
 });
