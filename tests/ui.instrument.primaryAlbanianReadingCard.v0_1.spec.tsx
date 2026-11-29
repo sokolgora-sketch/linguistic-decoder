@@ -516,6 +516,8 @@ it("renders recursive functional steps, source senses, and unresolved component 
   const word = "vendosje";
   const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(word);
   if (!plan) throw new Error("Expected structural candidates for the synthetic UI fixture.");
+  const unit = plan.spans.find(({ surface }) => surface === "je");
+  if (!unit) throw new Error("Expected the written contribution span.");
   const sense = (form: string, partOfSpeech: string, gloss: string): RecursiveFunctionalSourceSenseV0_1 => {
     const encoded = encodeURIComponent(form);
     return {
@@ -535,6 +537,10 @@ it("renders recursive functional steps, source senses, and unresolved component 
       sense("vendosje", "noun", "the act of putting something in a certain place"),
     ],
     sourceLimitsReached: false,
+    familyComparisons: [{ unit, pairs: [{
+      base: [sense("hap", "verb", "to open")],
+      expanded: [sense("hapje", "noun", "opening")],
+    }] }],
   };
   const recursiveResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
   if (!recursiveResult) throw new Error("Expected a replayable recursive reasoning result.");
@@ -562,4 +568,8 @@ it("renders recursive functional steps, source senses, and unresolved component 
   expect(disclosure).not.toHaveAttribute("open");
   expect(disclosure).toHaveTextContent("jsonl://word/vend/match/0");
   expect(section.querySelector("li > ol > li > p")).toHaveTextContent("a location or destination becomes a role in the action.");
+  const contribution = screen.getByTestId("primary-albanian-functional-contributions");
+  expect(contribution).toHaveTextContent("je · Possible functional contribution");
+  expect(contribution).toHaveTextContent("an event, process, or result of the action");
+  expect(contribution).toHaveTextContent("jsonl://word/hapje/match/0");
 });

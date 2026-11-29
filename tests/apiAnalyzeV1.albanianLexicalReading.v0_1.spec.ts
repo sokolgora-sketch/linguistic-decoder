@@ -1,8 +1,10 @@
 import { GET, POST } from "@/app/api/analyze-v1/route";
+import { POST as postAnalyzeV2 } from "@/app/api/analyze-v2/route";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { PrimaryAlbanianReadingCardV0_1 } from "@/ui/instrument/sections/PrimaryAlbanianReadingCard.v0_1";
+import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 
 jest.mock("@/lib/runAnalysisDeterministic", () => {
   const actual = jest.requireActual("@/lib/runAnalysisDeterministic");
@@ -479,9 +481,20 @@ jest.mock("@/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1", ()
     pronunciationAuthority: "CURRENT_KAIKKI_RECORD_ONLY_UNBOUND_TO_FROZEN_PROFILE",
     sourceSnapshot: drite.sourceSnapshot,
   };
-  const albanianProvider = lexicalSource.createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
-    facts: [drite, dritare, peshk, peshkatar, pele, pelar, qymyr, qymyrtar, zjarrfikes, zjarr, fikNoun, fikVerb, zesSuffix, mal, malor, kryeOrdinal0, kryeOrdinal1, kryegjahtar, shtrazeOrdinal0, shtrazeOrdinal1, shtraznik],
+  const lexicalFact = (form: string, partOfSpeech: string, gloss: string) => ({
+    ...drite, form, partOfSpeech, ipaObservations: [], relatedForms: [],
+    sourceRecordId: `kaikki-albanian-jsonl:word=${form}:ordinal=0`, entryLocator: `jsonl://word/${form}/match/0`,
+    senses: [{ senseId: `${form}-comparison`, glosses: [gloss] }],
   });
+  const exactProvider = lexicalSource.createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+    facts: [drite, dritare, peshk, peshkatar, pele, pelar, qymyr, qymyrtar, zjarrfikes, zjarr, fikNoun, fikVerb, zesSuffix, mal, malor, kryeOrdinal0, kryeOrdinal1, kryegjahtar, shtrazeOrdinal0, shtrazeOrdinal1, shtraznik,
+      lexicalFact("puth", "verb", "to kiss"), lexicalFact("hap", "verb", "to open"), lexicalFact("hapje", "noun", "opening"),
+      lexicalFact("vend", "noun", "a place or location"), lexicalFact("vendos", "verb", "to put into a place"),
+      lexicalFact("vendosje", "noun", "placement in a place"),
+    ],
+  });
+  const albanianProvider = { ...exactProvider, findExpansionPairs: async (unit: string) =>
+    unit === "je" ? [{ base: "hap", expanded: "hapje" }] : [] };
   const englishProvider = {
     query: async (query: unknown) => ({
       status: "LEXICAL_SENSE_SOURCE_NOT_FOUND",
@@ -591,6 +604,47 @@ async function analyzeMalV0_1(): Promise<any> {
 }
 
 describe("analyze-v1 Albanian lexical reading reachability", () => {
+  const analyzeContributionCase = async (word: string) => {
+    const response = await postAnalyzeV2(new Request("http://localhost/api/analyze-v2", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ word, mode: "strict", language: "sq", alphabet: "albanian", providerExecution: "disabled" }),
+    }));
+    expect(response.status).toBe(200);
+    return response.json();
+  };
+
+  it("renders a contribution-only neutral Analyze V2 result in the InstrumentPanel primary reading", async () => {
+    const payload = await analyzeContributionCase("puthje");
+    const discovery = payload.motivationDiscoveryV0_2;
+    expect(discovery.exactLexicalSourceStatus.status).toBe("SOURCE_NOT_FOUND");
+    expect(discovery.interpretationDecisionPolicy).toMatchObject({ automaticInterpretationSelection: "DISABLED" });
+    const recursive = discovery.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    expect(recursive.result).toMatchObject({ status: "SUPPORTED", alternatives: [], wholeWordSenses: [],
+      contributionInvestigations: [expect.objectContaining({ independentMeaning: null, applicability: "SPECULATIVE_ANALOGY" })] });
+    const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+    expect(html).toContain("primary-albanian-functional-contributions");
+    expect(html).toContain("Speculative analogy.");
+    expect(html).toContain("of the action “to kiss”");
+    expect(html.indexOf("primary-albanian-functional-contributions")).toBeLessThan(html.indexOf('role="tablist"'));
+  });
+
+  it.each(["input", "result"] as const)("isolates malformed comparison %s from the neutral Analyze V2 recursive chain", async (field) => {
+    const payload = await analyzeContributionCase("vendosje");
+    const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading;
+    const original = reading.recursiveFunctionalEmbryoDiscovery;
+    expect(original.result.contributionInvestigations).toHaveLength(1);
+    expect(original.result.alternatives.some(({ status }: { status: string }) => status === "COMPLETE_CHAIN")).toBe(true);
+    if (field === "input") original.input.familyComparisons = { malformed: true };
+    else original.result.contributionInvestigations = [{ claimStatus: "REVIEWED" }];
+    const adapted = adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2;
+    if (adapted?.kind !== "present") throw new Error("Expected the lexical reading to survive");
+    const recursive = adapted.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery;
+    expect(recursive?.result.alternatives).toEqual(original.result.alternatives);
+    expect(recursive?.result.contributionInvestigations).toBeUndefined();
+    expect(recursive?.input.familyComparisons).toBeUndefined();
+    expect(adapted.value.albanianLexicalReading?.primarySourceFact).toEqual(reading.primarySourceFact);
+    expect(adapted.value.albanianLexicalReading?.generalizedFunctionalDiscovery).toEqual(reading.generalizedFunctionalDiscovery);
+  });
   const originalMode = process.env.OPEN_INSTRUMENT_PUBLIC_BETA_MODE;
 
   afterEach(() => {

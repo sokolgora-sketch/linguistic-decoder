@@ -397,6 +397,7 @@ export function InstrumentPanel(props: Props) {
     Boolean(
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.generalizedFunctionalDiscovery?.result.alternatives.length ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.alternatives.length ||
+      vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.contributionInvestigations?.length ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.independentFunctionalComposition ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.nativeDomainToAgent ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.nativeCognitiveStateToContent ||

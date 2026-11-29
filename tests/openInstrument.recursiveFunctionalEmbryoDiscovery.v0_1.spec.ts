@@ -1,6 +1,7 @@
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveContributionUnitsV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
@@ -36,6 +37,100 @@ function input(word: string, sourceSenses: RecursiveFunctionalSourceSenseV0_1[])
 }
 
 describe("recursive functional embryo discovery v0.1", () => {
+  test("keeps the PU span and source sense without treating Albanian grammatical overlap as retained function", () => {
+    const value = input("PUNËTOR", [
+      sourceSense("pu", "noun", "metal radioaktiv dhe mineral"),
+      sourceSense("punë", "noun", "veprimtari dhe profesion"),
+      sourceSense("punëtor", "noun", "njeri në një profesion", 0),
+      sourceSense("punëtor", "noun", "koloni insektesh", 1),
+    ]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value);
+    expect(value.spans).toContainEqual(expect.objectContaining({ surface: "PU", start: 0, end: 2 }));
+    expect(result?.alternatives.flatMap(({ steps }) => steps)).not.toContainEqual(expect.objectContaining({
+      from: expect.objectContaining({ surface: "PU" }),
+    }));
+    expect(result?.alternatives.flatMap(({ steps }) => steps)).toContainEqual(expect.objectContaining({
+      from: expect.objectContaining({ surface: "PUNË" }),
+      expandedSense: expect.objectContaining({ gloss: "njeri në një profesion" }),
+    }));
+    expect(result?.wholeWordSenses.map(({ gloss }) => gloss)).toContain("koloni insektesh");
+  });
+
+  test("derives an event contribution from distinct families and applies it before comparing the target senses", () => {
+    const value = input("VENDOSJE", [sourceSense("vendos", "verb", "to decide")]);
+    const unit = planRecursiveContributionUnitsV0_1(value.word, value.spans, value.sourceSenses)
+      .find(({ unit }) => unit.surface === "JE")!.unit;
+    const pair = (base: string, baseGloss: string, expandedGloss: string) => ({
+      base: [sourceSense(base, "verb", baseGloss)],
+      expanded: [sourceSense(base + "je", "noun", expandedGloss)],
+    });
+    const hapPair = pair("hap", "to open", "opening");
+    hapPair.expanded.push(sourceSense("hapje", "verb", "to spread across a wide area", 1));
+    const familyComparisons = [{ unit, pairs: [
+      hapPair,
+      pair("përhap", "to spread", "spreading"),
+      pair("vras", "to wound", "wounding"),
+    ] }];
+    const withEvidence = { ...value, familyComparisons };
+    const contributionOnly = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withEvidence);
+    expect(contributionOnly).toMatchObject({ status: "SUPPORTED", alternatives: [], wholeWordSenses: [], reasonCodes: [] });
+    const unresolved = contributionOnly?.contributionInvestigations?.[0];
+    expect(unresolved?.explanation).toContain("an event, process, or result of the action “to decide”");
+    expect(unresolved?.supportingComparisons.map(({ base }) => base.form)).toEqual(["hap", "vras"]);
+    expect(unresolved?.competingComparisons.map(({ expanded }) => expanded.gloss)).toContain("to spread across a wide area");
+    expect(unresolved?.independentMeaning).toBeNull();
+    expect(unresolved?.targetComparisons).toEqual([]);
+    const observed = buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...withEvidence, sourceSenses: [...value.sourceSenses,
+      sourceSense("vendosje", "noun", "decision"), sourceSense("vendosje", "adj", "unrelated adjective", 1),
+    ] })?.contributionInvestigations?.[0];
+    expect(observed?.targetComparisons.map(({ compatibility }) => compatibility)).toEqual(["UNRESOLVED", "CONFLICTING"]);
+    expect(observed?.explanation).toBe(unresolved?.explanation);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)?.contributionInvestigations).toBeUndefined();
+    const withoutSharedMeanings = { ...withEvidence, familyComparisons: familyComparisons.map((group) => ({
+      ...group, pairs: group.pairs.map((observation) => ({ ...observation,
+        expanded: observation.expanded.map((sense) => ({ ...sense, gloss: "unrelated mark" })),
+      })),
+    })) };
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(withoutSharedMeanings)?.contributionInvestigations).toBeUndefined();
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, familyComparisons: [
+      { unit, pairs: [pair("vendos", "to place", "placement")] },
+    ] })).toEqual(buildRecursiveFunctionalEmbryoDiscoveryV0_1(value));
+  });
+
+  test("qualifies location transfer by the base function even with no known target meaning", () => {
+    const probe = (word: string, base: string, gloss: string) => {
+      const value = input(word, [sourceSense(base, "noun", gloss)]);
+      const unit = value.spans.find(({ surface }) => surface === "os")!;
+      return buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, familyComparisons: [{ unit, pairs: [{
+        base: [sourceSense("vend", "noun", "a place or location")],
+        expanded: [sourceSense("vendos", "verb", "to put something in a place")],
+      }] }] })?.contributionInvestigations?.[0];
+    };
+    const destination = probe("portos", "port", "a place where ships dock");
+    expect(destination?.applicability).toBe("CONTEXT_SUPPORTED");
+    expect(destination?.explanation).toContain("the location “a place where ships dock”");
+    const emotion = probe("mallos", "mall", "feelings of longing or affection");
+    expect(emotion?.applicability).toBe("SPECULATIVE_ANALOGY");
+    expect(emotion?.explanation).toContain("The base sense does not establish that context here");
+    expect(emotion?.explanation).not.toContain("the location “feelings");
+  });
+
+  test("keeps the exact local chain if optional comparisons have duplicate senses or the wrong span", () => {
+    const value = input("vetëvrasje", [sourceSense("vras", "verb", "to kill"),
+      sourceSense("vrasje", "noun", "the act of killing another person"),
+      sourceSense("vetëvrasje", "noun", "the act of killing oneself")]);
+    const local = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value);
+    expect(local?.alternatives.some(({ status }) => status === "COMPLETE_CHAIN")).toBe(true);
+    const unit = value.spans.find(({ surface }) => surface === "vetë")!;
+    const base = sourceSense("ndaj", "verb", "to separate");
+    const pair = { base: [base, base], expanded: [sourceSense("vetëndaj", "verb", "to separate oneself")] };
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, familyComparisons: [
+      { unit, pairs: [pair] },
+    ] })).toEqual(local);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, familyComparisons: [
+      { unit: { ...unit, surface: "vet" }, pairs: [] },
+    ] })).toEqual(local);
+  });
   test("joins two transitions only through the same intermediate sense and keeps alternatives", () => {
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(input("vetëvrasje", [
       sourceSense("vras", "verb", "to kill"),
