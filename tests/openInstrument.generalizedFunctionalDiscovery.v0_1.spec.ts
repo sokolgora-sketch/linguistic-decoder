@@ -1,0 +1,197 @@
+import {
+  buildGeneralizedFunctionalDiscoveryV0_1,
+  planGeneralizedFunctionalDiscoveryV0_1,
+  type GeneralizedDiscoveryInputV0_1,
+  type GeneralizedSourceSenseV0_1,
+} from "@/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
+
+function sense(form: string, gloss: string, partOfSpeech: string, senseOrdinal = 0): GeneralizedSourceSenseV0_1 {
+  const encoded = encodeURIComponent(form);
+  return {
+    family: "Kaikki", form, gloss, partOfSpeech, senseId: null, senseOrdinal, glossOrdinal: 0,
+    recordId: `kaikki-albanian-jsonl:word=${encoded}:ordinal=0`,
+    locator: `jsonl://word/${encoded}/match/0`,
+  };
+}
+
+const input: GeneralizedDiscoveryInputV0_1 = {
+  word: "RIPUNOJ", targets: [], comparisons: [], sourceLimitsReached: false,
+  components: [
+    sense("ri-", "denotes repetition. re-, again", "prefix"),
+    sense("punoj", "to work", "verb"),
+    sense("puno", "to work", "verb"),
+    sense("ri", "new", "adj"),
+  ],
+};
+
+describe("generalized functional discovery v0.1", () => {
+  it("generates the same interaction with a missing, compatible or conflicting target", () => {
+    const noTarget = buildGeneralizedFunctionalDiscoveryV0_1(input)!;
+    expect(noTarget.alternatives[0]).toMatchObject({
+      result: "work again", direction: { from: 0, to: 1 }, targetComparisons: [],
+      spans: [{ surface: "RI", start: 0, end: 2 }, { surface: "PUNOJ", start: 2, end: 7 }],
+    });
+    const withTargets = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input,
+      targets: [
+        sense("ripunoj", "work again", "verb"),
+        sense("ripunoj", "work for the first time", "verb", 1),
+        sense("ripunoj", "not to work again", "verb", 2),
+      ],
+    })!;
+    expect(withTargets.alternatives[0].functionalStatement).toBe(noTarget.alternatives[0].functionalStatement);
+    expect(withTargets.alternatives[0].targetComparisons.map(({ status }) => status))
+      .toEqual(["compatible", "conflicting", "conflicting"]);
+    expect(withTargets.writtenVoices).toEqual([{ voice: "I", position: 1 }, { voice: "U", position: 3 }, { voice: "O", position: 5 }]);
+    expect(withTargets.interpretationDecisionPolicy.automaticInterpretationSelection).toBe("DISABLED");
+    expect(withTargets.userDecisionPosture).toBe("user_decides");
+    expect(buildGeneralizedFunctionalDiscoveryV0_1(input)).toEqual(noTarget);
+  });
+
+  it("keeps the distinct money sense and distinguishes a smaller lexical match from a functional witness", () => {
+    const result = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "PARAPUNOJ",
+      components: [
+        sense("para", "before", "prep"),
+        sense("para", "money", "noun", 1),
+        sense("punoj", "to work", "verb"), sense("puno", "to work", "verb"),
+        sense("ara", "field", "noun"),
+      ],
+    })!;
+    const first = result.alternatives.find(({ result }) => result === "work in advance");
+    expect(first?.otherComponentSenses[0]).toContainEqual(expect.objectContaining({ gloss: "money" }));
+    expect(first?.smallerUnits).toContainEqual(expect.objectContaining({
+      span: expect.objectContaining({ surface: "PUNO" }), candidateFunction: "work",
+    }));
+    expect(first?.smallerUnits).toContainEqual(expect.objectContaining({
+      span: expect.objectContaining({ surface: "ARA" }), candidateFunction: null,
+    }));
+  });
+
+  it("changes the result when a sense changes, and keeps a local contribution when it is removed", () => {
+    const removed = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, components: input.components.filter(({ form }) => form !== "ri-" && form !== "ri"),
+    })!;
+    expect(removed.alternatives[0]).toMatchObject({
+      components: [null, { contribution: "work" }], functionalStatement: null, targetComparisons: [],
+    });
+    const replaced = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, components: input.components.map((row) => row.form === "punoj" ? { ...row, gloss: "to rest" } : row),
+    })!;
+    expect(replaced.alternatives[0].result).toBe("rest again");
+    expect(replaced.alternatives[0].smallerUnits.every(({ candidateFunction }) => candidateFunction === null)).toBe(true);
+  });
+
+  it.each(["not repeated", "without repetition", "never done again"])(
+    "does not turn the negative qualifier %s into repetition",
+    (gloss) => {
+      const build = (qualifiers: readonly GeneralizedSourceSenseV0_1[]) => buildGeneralizedFunctionalDiscoveryV0_1({
+        ...input, components: [sense("punoj", "to work", "verb"), ...qualifiers],
+      });
+      const negative = sense("ri-", gloss, "prefix", 1);
+      expect(build([negative])?.alternatives ?? []).toHaveLength(0);
+      const alternatives = build([negative, input.components[0]])!.alternatives;
+      expect(alternatives).toHaveLength(1);
+      expect(alternatives[0].result).toBe("work again");
+      expect(alternatives[0].otherComponentSenses[0]).toContainEqual(negative);
+    },
+  );
+
+  it.each(["right side", "right (opposite of left)", "right-hand direction", "right, toward the left"])(
+    "keeps the directional sense %s distinct from correct manner",
+    (gloss) => {
+      const build = (qualifiers: readonly GeneralizedSourceSenseV0_1[]) => buildGeneralizedFunctionalDiscoveryV0_1({
+        ...input, word: "DREJTPUNOJ", components: [sense("punoj", "to work", "verb"), ...qualifiers],
+      });
+      const spatial = sense("drejt", gloss, "adv", 1);
+      expect(build([spatial])?.alternatives ?? []).toHaveLength(0);
+      const alternatives = build([spatial, sense("drejt", "right", "adv")])!.alternatives;
+      expect(alternatives).toHaveLength(1);
+      expect(alternatives[0].result).toBe("work according to a standard");
+      expect(alternatives[0].otherComponentSenses[0]).toContainEqual(spatial);
+    },
+  );
+
+  it("marks negated actions and contributions as conflicting while preserving separate positive senses", () => {
+    const result = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "PARANJOFTIM",
+      components: [sense("para", "before", "prep"), sense("njoftim", "announcement", "verb")],
+      targets: [
+        sense("paranjoftim", "not to notify in advance", "verb"),
+        sense("paranjoftim", "to notify without giving notice in advance", "verb", 1),
+        sense("paranjoftim", "notify, usually in advance", "verb", 2),
+        sense("paranjoftim", "notify in advance without using email", "verb", 3),
+        sense("paranjoftim", "not only to notify in advance", "verb", 4),
+        sense("paranjoftim", "to notify in advance; not to notify in advance", "verb", 5),
+      ],
+    })!;
+    const alternative = result.alternatives[0];
+    expect(alternative.result).toBe("notify in advance");
+    expect(alternative.targetComparisons.map(({ status }) => status)).toEqual([
+      "conflicting", "conflicting", "compatible", "compatible", "compatible", "unresolved",
+    ]);
+    expect(alternative.targetComparisons.filter(({ semanticBridge }) => semanticBridge)).toHaveLength(3);
+  });
+
+  it("does not use a negated OEWN sense as a positive semantic bridge", () => {
+    const warn = (gloss: string, ordinal: 1 | 2): GeneralizedSourceSenseV0_1 => {
+      const recordId = `0000000${ordinal}-v`;
+      const senseId = `warn%2:32:0${ordinal}::`;
+      return {
+        family: "OEWN", form: "warn", gloss, partOfSpeech: "verb", recordId,
+        locator: `oewn:2025:${recordId}#${senseId}`, senseId, senseOrdinal: 0, glossOrdinal: 0,
+      };
+    };
+    const result = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "PARANJOFTIM",
+      components: [sense("para", "before", "prep"), sense("njoftim", "to notify", "verb")],
+      targets: [sense("paranjoftim", "to warn", "verb")],
+      comparisons: [warn("not to notify in advance", 1), warn("notify, usually in advance", 2)],
+    })!;
+    expect(result.alternatives[0].targetComparisons.map(({ status }) => status))
+      .toEqual(["unresolved", "conflicting", "compatible"]);
+    expect(result.alternatives[0].targetComparisons[1].semanticBridge).toBeNull();
+  });
+
+  it("binds roles in either direction without treating a shared noun as proof of the role", () => {
+    const output = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "shkrimdorë",
+      components: [sense("shkrim", "writing", "noun"), sense("dorë", "hand", "noun")],
+      targets: [sense("shkrimdorë", "handwritten writing", "noun"),
+        sense("shkrimdorë", "writing about hands", "noun", 1)],
+    })!;
+    expect(output.alternatives[0]).toMatchObject({ direction: { from: 1, to: 0 }, result: "write by hand" });
+    expect(output.alternatives[0].targetComparisons.map(({ status }) => status))
+      .toEqual(["compatible", "unresolved"]);
+  });
+
+  it("does not treat a different material as corroboration", () => {
+    const result = buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "gurudhë", components: [sense("gur", "stone", "noun"), sense("udhë", "road", "noun")],
+      targets: [sense("gurudhë", "a road made from wood", "noun")],
+    })!;
+    expect(result.alternatives[0].targetComparisons[0]).toMatchObject({ status: "conflicting", semanticBridge: null });
+  });
+
+  it("preserves Albanian digraphs and bounds distinct lookups", () => {
+    const plan = planGeneralizedFunctionalDiscoveryV0_1("DREJTSHKRIM")!;
+    expect(plan.splits.every((split) => split[0].span.end !== 6)).toBe(true);
+    expect(plan.lookups.length).toBe(new Set(plan.lookups).size);
+    const longPlan = planGeneralizedFunctionalDiscoveryV0_1("abcdefghijklmnopqrstuvwx")!;
+    expect(longPlan.lookups.length).toBeLessThanOrEqual(64);
+    expect(longPlan.capped).toBe(true);
+  });
+
+  it("rejects false provenance and returns local Null for an opaque control", () => {
+    expect(buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input,
+      components: [{ ...input.components[0], locator: "jsonl://word/other/match/0" }],
+    })).toBeNull();
+    expect(buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "xyz", components: [],
+    })).toBeNull();
+    expect(buildGeneralizedFunctionalDiscoveryV0_1({
+      ...input, word: "xyzq", components: [],
+    })).toBeNull();
+  });
+});

@@ -1,6 +1,11 @@
 "use client";
 
 import {
+  buildGeneralizedFunctionalDiscoveryV0_1,
+  generalizedDiscoveryInputSchemaV0_1,
+} from "@/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
+
+import {
   buildIndependentFunctionalCompositionV0_1,
   independentCompositionInputSchemaV0_1,
 } from "@/shared/openInstrument/independentFunctionalComposition.v0_1";
@@ -1903,7 +1908,8 @@ function parseMotivationDiscoveryV0_2(
             ? Object.keys(args).filter((key) => /^\d+$/u.test(key) && Number(key) >= 2).length
             : -1;
           return reasonCodes.length > 0 && validSourceAuthoredAfTemplate() &&
-            (componentArity === 2 || componentArity === 1 || componentArity === 3) &&
+            componentArity > 0 &&
+            (componentArity <= 3 || reasonCodes.includes("SOURCE_COMPOUND_ARITY_UNSUPPORTED")) &&
             (componentArity === 2 || reasonCodes.includes("SOURCE_AF_TEMPLATE_ARGUMENT_SET_INVALID"));
         }
         if (relation === "SOURCE_AUTHORED_SUFFIX_TEMPLATE") {
@@ -3697,7 +3703,50 @@ function normalizeAnalyzeInputForView(raw: unknown): unknown {
   }
 }
 
+function isolateGeneralizedFunctionalDiscovery(raw: unknown): unknown {
+  if (!isRecord(raw)) return raw;
+  let safeRaw = raw;
+  for (const field of ["motivationDiscoveryV0_2", "motivationDiscoveryV0_1"] as const) {
+    const discovery = raw[field];
+    if (!isRecord(discovery) || !isRecord(discovery.albanianLexicalReading)) continue;
+    const { generalizedFunctionalDiscovery: optional, ...reading } = discovery.albanianLexicalReading;
+    if (optional === undefined) continue;
+    let safeOptional: unknown;
+    if (isRecord(optional) && (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
+      const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(optional.input);
+      const exactFacts = discovery.exactLexicalSourceFacts;
+      if (parsed.success && parsed.data.word === discovery.inputWord && parsed.data.targets.every((target) =>
+        target.family !== "Kaikki" || (Array.isArray(exactFacts) && exactFacts.some((fact) => {
+          if (!isRecord(fact) || fact.sourceRecordId !== target.recordId || fact.entryLocator !== target.locator ||
+            fact.form !== target.form || fact.partOfSpeech !== target.partOfSpeech || !Array.isArray(fact.senses)) return false;
+          const sense: unknown = fact.senses[target.senseOrdinal];
+          return isRecord(sense) && sense.senseId === target.senseId && Array.isArray(sense.glosses) &&
+            sense.glosses[target.glossOrdinal] === target.gloss;
+        })),
+      )) {
+        try {
+          const result = buildGeneralizedFunctionalDiscoveryV0_1(parsed.data);
+          // Replay binds the explanation to the supplied evidence and spans; it does not authenticate the source bytes.
+          if (result && JSON.stringify(result) === JSON.stringify(optional.result)) {
+            safeOptional = { input: parsed.data, result };
+          }
+        } catch {
+          // The optional projection has no authority over existing readings.
+        }
+      }
+    }
+    safeRaw = { ...safeRaw, [field]: {
+      ...discovery,
+      albanianLexicalReading: {
+        ...reading, ...(safeOptional === undefined ? {} : { generalizedFunctionalDiscovery: safeOptional }),
+      },
+    } };
+  }
+  return safeRaw;
+}
+
 export function adaptAnalysisToTelemetryVM(raw: unknown): TelemetryViewModel {
+  raw = isolateGeneralizedFunctionalDiscovery(raw);
   const normalizedInput = normalizeAnalyzeInputForView(raw);
   const rawForView = projectNeutralInterpretationNodeV2(normalizedInput);
   let payload = normalizedInput;
