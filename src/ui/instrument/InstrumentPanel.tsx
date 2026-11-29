@@ -396,6 +396,7 @@ export function InstrumentPanel(props: Props) {
     vm.motivationDiscoveryV0_2?.kind === "present" &&
     Boolean(
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.generalizedFunctionalDiscovery?.result.alternatives.length ||
+      vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.alternatives.length ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.independentFunctionalComposition ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.nativeDomainToAgent ||
       vm.motivationDiscoveryV0_2.value.albanianLexicalReading?.nativeCognitiveStateToContent ||

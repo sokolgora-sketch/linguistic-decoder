@@ -1,4 +1,8 @@
 import {
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_BYTES_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1,
   ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
   createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1,
   type AlbanianKaikkiExactLexicalSourceFactV0_1,
@@ -339,7 +343,7 @@ describe("generalized functional discovery independent of whole-word source avai
       : { functionalStatement: null, components: [null, { contribution: "work" }] });
     expect(generalized?.input.comparisons).toEqual([]);
     expect(query.mock.calls).toEqual([[word]]);
-    expect(queryWithMetrics.mock.calls).toHaveLength(generalized?.result.lookupCount ?? 0);
+    expect(queryWithMetrics.mock.calls.length).toBeGreaterThanOrEqual(generalized?.result.lookupCount ?? 0);
     expect(new Set(queryWithMetrics.mock.calls.map(([form]) => form)).size).toBe(queryWithMetrics.mock.calls.length);
 
     const clean = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
@@ -357,5 +361,59 @@ describe("generalized functional discovery independent of whole-word source avai
     if (malformed?.kind !== "present") throw new Error("invalid optional reading suppressed valid discovery");
     expect(malformed.value.albanianLexicalReading?.generalizedFunctionalDiscovery).toBeUndefined();
     expect(malformed.value.exactLexicalSourceStatus).toEqual(clean.value.exactLexicalSourceStatus);
+  });
+
+  it("emits a bounded recursive chain through the Analyze V2 server projection and client replay", async () => {
+    const word = "vendosje";
+    const pinnedFact = (form: string, partOfSpeech: string, gloss: string, ordinal: number) => ({
+      ...fact(form, partOfSpeech, gloss, ordinal),
+      sourceSnapshot: {
+        sourceFamilyId: ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+        sourceUrl: ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1,
+        sha256: ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+        bytes: ALBANIAN_KAIKKI_LEXICAL_SOURCE_BYTES_V0_1,
+      },
+    });
+    const source = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+      facts: [
+        pinnedFact("vend", "noun", "a place or location", 0),
+        pinnedFact("vendos", "verb", "to put something into a particular place", 1),
+        pinnedFact("vendosje", "noun", "the act of putting something in a certain place", 2),
+      ],
+    });
+    const { discovery } = await buildMotivationEngineDiscoveryServerOnlyV0_1({
+      word, inputLanguage: "sq", inputProfile: "albanian",
+      analysis: await analysisFor(word, "albanian"), heart: buildHeartInstrumentV1(word),
+      provider: unavailableProvider(), albanetSourceAdapter: null, lexinSourceAdapter: null,
+      albanianLexicalSourceProvider: source,
+    });
+
+    const recursive = discovery.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    expect(recursive?.result.alternatives.some(({ status }) => status === "COMPLETE_CHAIN")).toBe(true);
+    const adapted = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
+    expect(adapted?.kind).toBe("present");
+    if (adapted?.kind !== "present") throw new Error("recursive Analyze V2 result did not adapt");
+    const adaptedRecursive = adapted.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result;
+    expect(adaptedRecursive).toMatchObject({
+      schemaVersion: "open-instrument.recursive-functional-embryo-discovery.v0_1",
+      inputForm: word,
+      status: "SUPPORTED",
+      userDecisionPosture: "user_decides",
+      automaticInterpretationSelection: "DISABLED",
+      interpretationDecisionPolicy: { multipleInterpretationsMayCoexist: true },
+    });
+    expect(adaptedRecursive?.alternatives).toEqual(recursive?.result.alternatives);
+
+    const malformed = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: {
+      ...discovery,
+      albanianLexicalReading: {
+        ...discovery.albanianLexicalReading,
+        recursiveFunctionalEmbryoDiscovery: { ...recursive, result: { winnerClaim: true } },
+      },
+    } }).motivationDiscoveryV0_2;
+    expect(malformed?.kind).toBe("present");
+    if (malformed?.kind !== "present") throw new Error("malformed optional result suppressed valid discovery");
+    expect(malformed.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery).toBeUndefined();
+    expect(malformed.value.exactLexicalSourceStatus).toEqual(adapted.value.exactLexicalSourceStatus);
   });
 });

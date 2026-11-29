@@ -13,6 +13,11 @@ import { PrimaryAlbanianReadingCardV0_1 } from "@/ui/instrument/sections/Primary
 import { toMotivationEngineDiscoveryV0_2 } from "@/shared/openInstrument/motivationEngineDiscovery.v0_2";
 import type { MotivationDiscoveryV0_1VM, MotivationDiscoveryV0_2VM, PresentOrMissing } from "@/ui/telemetry/types";
 import { buildHeartInstrumentV1 } from "@/v1/heartInstrument.v1";
+import {
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  type RecursiveFunctionalSourceSenseV0_1,
+} from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 
 afterEach(cleanup);
 
@@ -506,3 +511,51 @@ describe("primary Albanian conditional component reading", () => {
   expect(screen.queryByTestId("primary-albanian-generalized-discovery")).not.toBeInTheDocument();
   expect(screen.getByTestId("primary-albanian-source-fact")).toHaveTextContent("to warn");
 }, 30_000);
+
+it("renders recursive functional steps, source senses, and unresolved component meanings without selecting a winner", () => {
+  const word = "vendosje";
+  const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(word);
+  if (!plan) throw new Error("Expected structural candidates for the synthetic UI fixture.");
+  const sense = (form: string, partOfSpeech: string, gloss: string): RecursiveFunctionalSourceSenseV0_1 => {
+    const encoded = encodeURIComponent(form);
+    return {
+      family: "Kaikki", form, partOfSpeech,
+      recordId: `kaikki-albanian-jsonl:word=${encoded}:ordinal=0`,
+      locator: `jsonl://word/${encoded}/match/0`,
+      senseId: `${form}-synthetic-sense`, senseOrdinal: 0, glossOrdinal: 0, gloss,
+      synonyms: [], relatedForms: [],
+    };
+  };
+  const recursiveInput = {
+    word,
+    spans: [...plan.spans],
+    sourceSenses: [
+      sense("vend", "noun", "a place or location"),
+      sense("vendos", "verb", "to put something into a particular place"),
+      sense("vendosje", "noun", "the act of putting something in a certain place"),
+    ],
+    sourceLimitsReached: false,
+  };
+  const recursiveResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
+  if (!recursiveResult) throw new Error("Expected a replayable recursive reasoning result.");
+  const original = makeDiscovery({ inputWord: word });
+  if (original.kind !== "present") throw new Error("Expected a present synthetic discovery.");
+  const discovery: PresentOrMissing<MotivationDiscoveryV0_2VM> = {
+    kind: "present",
+    value: {
+      ...original.value,
+      albanianLexicalReading: {
+        ...original.value.albanianLexicalReading,
+        recursiveFunctionalEmbryoDiscovery: { input: recursiveInput, result: recursiveResult },
+      },
+    },
+  };
+
+  render(<PrimaryAlbanianReadingCardV0_1 discovery={discovery} analysisStatus={undefined} />);
+  const section = screen.getByTestId("primary-albanian-recursive-functional-discovery");
+  expect(section).toHaveTextContent("vend → vendos → vendosje");
+  expect(section).toHaveTextContent("Possible contribution · inferred");
+  expect(section).toHaveTextContent("Source-reported meaning");
+  expect(section).toHaveTextContent("Unknown/Null; useful reasoning from other available information is retained.");
+  expect(section).toHaveTextContent("no single interpretation is selected and the user decides");
+});

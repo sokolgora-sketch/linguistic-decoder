@@ -38,6 +38,13 @@ import {
   type NativeCognitiveStateToContentReadingV0_1,
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  type RecursiveFunctionalEmbryoDiscoveryV0_1,
+  type RecursiveFunctionalSourceSenseV0_1,
+} from "./recursiveFunctionalEmbryoDiscovery.v0_1";
+import {
   lookupOewnAgentFramesServerOnlyV0_1,
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
@@ -336,6 +343,10 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
   nativeCognitiveStateToContentSourceInput?: NativeCognitiveStateToContentSourceInputV0_1;
   nativeSeparativeEventToState?: NativeSeparativeEventToStateReadingV0_1;
   nativeSeparativeEventToStateInput?: NativeSeparativeEventToStateInputV0_1;
+  recursiveFunctionalEmbryoDiscovery?: Readonly<{
+    input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
+    result: RecursiveFunctionalEmbryoDiscoveryV0_1;
+  }>;
   sourceLinkedComparison?: AlbanianSourceLinkedComparisonV0_1 | null;
   /** Additive product bridge; this never upgrades source evidence into morphology or proof. */
   functionalMeaningBridge: AlbanianFunctionalMeaningBridgeV0_1;
@@ -3843,6 +3854,162 @@ function generalizedKaikkiSensesV0_1(
   ));
 }
 
+function recursiveKaikkiSensesV0_1(
+  form: string,
+  facts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[],
+): RecursiveFunctionalSourceSenseV0_1[] {
+  return facts.filter((fact) =>
+    fact.languageCode === "sq" && fact.language === "Albanian" &&
+    generalizedFormKeyV0_1(fact.form) === generalizedFormKeyV0_1(form) &&
+    fact.partOfSpeech !== "name" && hasValidUniqueAlbanianSourceRecordIdV0_1(fact, facts),
+  ).flatMap((fact) => fact.senses.flatMap((sense, senseOrdinal) =>
+    sense.glosses.flatMap((gloss, glossOrdinal) => gloss.length > 0 && gloss.length <= 1200 ? [{
+      family: "Kaikki" as const,
+      form: fact.form,
+      partOfSpeech: fact.partOfSpeech,
+      recordId: fact.sourceRecordId,
+      locator: fact.entryLocator,
+      senseId: sense.senseId,
+      senseOrdinal,
+      glossOrdinal,
+      gloss,
+      synonyms: [...(sense.synonyms ?? [])].filter((synonym) => synonym.length > 0 && synonym.length <= 240),
+      relatedForms: (fact.relatedForms ?? []).map(({ form: relatedForm, relation, entryLocator,
+        sourceRelationAssertion }) => ({
+        form: relatedForm,
+        relation,
+        entryLocator,
+        sourceRelationAssertion: {
+          ...sourceRelationAssertion,
+          reasonCodes: [...sourceRelationAssertion.reasonCodes],
+        },
+      })),
+    }] : []),
+  ));
+}
+
+function recursiveAlbaNetSensesV0_1(
+  form: string,
+  adapter: AlbaNetSourceFamilyAdapterV0_1 | null,
+): RecursiveFunctionalSourceSenseV0_1[] {
+  return (adapter?.getLemmaRecords(form) ?? []).flatMap((record) =>
+    record.definitions.flatMap((gloss, glossOrdinal) => gloss && gloss.length <= 1200 ? [{
+      family: "AlbaNet" as const,
+      form: record.lemma,
+      partOfSpeech: record.synsetId.endsWith("-n") ? "noun"
+        : record.synsetId.endsWith("-v") ? "verb" : null,
+      recordId: record.sourceRecordId,
+      locator: record.entryLocator,
+      senseId: record.synsetId,
+      senseOrdinal: 0,
+      glossOrdinal,
+      gloss,
+      synonyms: [],
+      relatedForms: [],
+    }] : []),
+  );
+}
+
+async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
+  word: string;
+  targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
+  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
+  sourceStatus: AlbanianKaikkiExactLexicalSourceStatusV0_1;
+  albanetSourceAdapter: AlbaNetSourceFamilyAdapterV0_1 | null;
+  explicitTargetSelection: boolean;
+}>): Promise<Readonly<{
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
+  result: RecursiveFunctionalEmbryoDiscoveryV0_1;
+}> | undefined> {
+  if (input.sourceStatus.status === "NOT_QUERIED") return undefined;
+  const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
+  if (!plan) return undefined;
+  let sourceLimitsReached = plan.capped;
+  const directByForm = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
+  const rootKey = generalizedFormKeyV0_1(input.word);
+  const addForForm = (form: string, facts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[]) => {
+    const senses = [
+      ...recursiveKaikkiSensesV0_1(form, facts),
+      ...(!input.explicitTargetSelection || generalizedFormKeyV0_1(form) !== rootKey
+        ? recursiveAlbaNetSensesV0_1(form, input.albanetSourceAdapter)
+        : []),
+    ].sort((left, right) => left.family.localeCompare(right.family) ||
+      left.recordId.localeCompare(right.recordId) || left.senseOrdinal - right.senseOrdinal ||
+      left.glossOrdinal - right.glossOrdinal);
+    const familyCounts = new Map<string, number>();
+    const bounded = senses.filter((sense) => {
+      const key = sense.family;
+      const count = familyCounts.get(key) ?? 0;
+      familyCounts.set(key, count + 1);
+      if (count >= 24) sourceLimitsReached = true;
+      return count < 24;
+    });
+    directByForm.set(generalizedFormKeyV0_1(form), bounded);
+  };
+  addForForm(input.word, input.targetFacts);
+
+  const lookupForms = plan.lookupForms.filter((form) => generalizedFormKeyV0_1(form) !== rootKey);
+  for (let index = 0; index < lookupForms.length; index += 8) {
+    const batch = await Promise.all(lookupForms.slice(index, index + 8).map(async (form) => {
+      const lookup = input.sourceStatus.status === "UNAVAILABLE"
+        ? null
+        : await input.provider.queryWithMetrics(form).catch(() => null);
+      const withinBudget = !lookup ||
+        lookup.metrics.indexedLookupBytesRead <= MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1;
+      if (!withinBudget) sourceLimitsReached = true;
+      const facts = withinBudget && lookup?.result.status === "MATCHES_FOUND" ? lookup.result.facts : [];
+      return [form, facts] as const;
+    }));
+    for (const [form, facts] of batch) addForForm(form, facts);
+  }
+
+  const referencedInflections = [...new Set([...directByForm.values()].flat().flatMap((sense) => {
+    const referenced = /\bplural of ([\p{L}-]+)\b/iu.exec(sense.gloss)?.[1];
+    return referenced ? [referenced] : [];
+  }).map((form) => generalizedFormKeyV0_1(form)))].filter((form) =>
+    form !== rootKey && !directByForm.has(form),
+  ).slice(0, 8);
+  for (const form of referencedInflections) {
+    const lookup = input.sourceStatus.status === "UNAVAILABLE"
+      ? null
+      : await input.provider.queryWithMetrics(form).catch(() => null);
+    const withinBudget = !lookup ||
+      lookup.metrics.indexedLookupBytesRead <= MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1;
+    if (!withinBudget) sourceLimitsReached = true;
+    const facts = withinBudget && lookup?.result.status === "MATCHES_FOUND" ? lookup.result.facts : [];
+    addForForm(form, facts);
+  }
+
+  const directSenses = [...directByForm.entries()]
+    .sort(([left], [right]) => Number(right === rootKey) - Number(left === rootKey) || left.localeCompare(right))
+    .flatMap(([, senses]) => senses);
+  if (directSenses.length > 256) sourceLimitsReached = true;
+  const boundedDirect = directSenses.slice(0, 256);
+  const comparisonLemmas = [...new Set(boundedDirect.flatMap((sense) => [
+    ...generalizedComparisonLemmasV0_1(sense.gloss),
+    ...sense.synonyms.flatMap((synonym) => generalizedComparisonLemmasV0_1(synonym)),
+  ]))].slice(0, MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1);
+  const archivePath = comparisonLemmas.length ? await resolveOewnArchivePathServerOnlyV0_1() : null;
+  let oewnSenses: RecursiveFunctionalSourceSenseV0_1[] = [];
+  if (archivePath) {
+    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(comparisonLemmas, archivePath);
+    oewnSenses = comparisons.senses.map((sense) => ({ ...sense, synonyms: [], relatedForms: [] }));
+    if (comparisons.capped || comparisonLemmas.length >= MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1) {
+      sourceLimitsReached = true;
+    }
+  }
+  if (oewnSenses.length > 128) sourceLimitsReached = true;
+  const sourceSenses = [...boundedDirect, ...oewnSenses.slice(0, 128)];
+  const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
+    word: input.word,
+    spans: [...plan.spans],
+    sourceSenses,
+    sourceLimitsReached,
+  };
+  const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
+  return result ? { input: recursiveInput, result } : undefined;
+}
+
 const MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 = 64 * 1024;
 
 async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
@@ -4003,22 +4170,53 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     ? buildNativeSeparativeEventToStateV0_1(nativeSeparativeEventToStateInput) ?? undefined
     : undefined;
 
-  const generalizedDiscovery = input.sourceStatus.status === "NOT_QUERIED" || sourceRecordSelectionReason && hasExplicitSourceRecordSelection
-    ? undefined
-    : await discoverGeneralizedAlbanianReadingV0_1({
-        word: input.word,
-        kaikkiAvailable: input.sourceStatus.status !== "UNAVAILABLE",
-        targetFacts: evaluatedFacts,
-        provider: input.provider,
-        albanetSourceAdapter: input.albanetSourceAdapter,
-        explicitTargetSelection: hasExplicitSourceRecordSelection,
-      }).catch(() => undefined);
+  const discoveryAllowed = !(sourceRecordSelectionReason && hasExplicitSourceRecordSelection);
+  const sourceLookupCache = new Map<string, ReturnType<typeof input.provider.queryWithMetrics>>();
+  const sharedDiscoveryProvider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1 = {
+    ...input.provider,
+    queryWithMetrics: (query: unknown) => {
+      const key = typeof query === "string"
+        ? normalizedAlbanianFormV0_1(query)
+        : JSON.stringify(query) ?? String(query);
+      const previous = sourceLookupCache.get(key);
+      if (previous) return previous;
+      const pending = input.provider.queryWithMetrics(query);
+      sourceLookupCache.set(key, pending);
+      return pending;
+    },
+  };
+  const [generalizedDiscovery, recursiveDiscovery] = discoveryAllowed
+    ? await Promise.all([
+        input.sourceStatus.status === "NOT_QUERIED"
+          ? Promise.resolve(undefined)
+          : discoverGeneralizedAlbanianReadingV0_1({
+              word: input.word,
+              kaikkiAvailable: input.sourceStatus.status !== "UNAVAILABLE",
+              targetFacts: evaluatedFacts,
+              provider: sharedDiscoveryProvider,
+              albanetSourceAdapter: input.albanetSourceAdapter,
+              explicitTargetSelection: hasExplicitSourceRecordSelection,
+            }).catch(() => undefined),
+        discoverRecursiveFunctionalEmbryoV0_1({
+          word: input.word,
+          targetFacts: evaluatedFacts,
+          provider: sharedDiscoveryProvider,
+          sourceStatus: input.sourceStatus,
+          albanetSourceAdapter: input.albanetSourceAdapter,
+          explicitTargetSelection: hasExplicitSourceRecordSelection,
+        }).catch(() => undefined),
+      ])
+    : [undefined, undefined];
   const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
+  const recursiveFields = recursiveDiscovery
+    ? { recursiveFunctionalEmbryoDiscovery: recursiveDiscovery }
+    : {};
 
   if (!primary) {
     return Object.freeze({
       status: "NULL",
       ...generalizedFields,
+      ...recursiveFields,
       primarySourceFact: null,
       sourcePronunciation: null,
       relatedForms: Object.freeze([]),
@@ -4328,6 +4526,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   return Object.freeze({
     status: "SUPPORTED",
     ...generalizedFields,
+    ...recursiveFields,
     primarySourceFact: Object.freeze({
       sourceRecordId: primary.sourceRecordId,
       entryLocator: primary.entryLocator,
