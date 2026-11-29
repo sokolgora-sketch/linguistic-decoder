@@ -39,6 +39,9 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  investigateRecursiveVoicesV0_1,
+  recursiveVoiceEvidenceSchemaV0_1,
+  type RecursiveVoiceEvidenceV0_1,
   MAX_RECURSIVE_FAMILY_PAIRS_V0_1,
   MAX_RECURSIVE_RELATED_FORMS_V0_1,
   planRecursiveContributionUnitsV0_1,
@@ -351,6 +354,7 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
   recursiveFunctionalEmbryoDiscovery?: Readonly<{
     input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
     result: RecursiveFunctionalEmbryoDiscoveryV0_1;
+    voiceEvidence?: RecursiveVoiceEvidenceV0_1;
   }>;
   sourceLinkedComparison?: AlbanianSourceLinkedComparisonV0_1 | null;
   /** Additive product bridge; this never upgrades source evidence into morphology or proof. */
@@ -3970,6 +3974,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
 }>): Promise<Readonly<{
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
   result: RecursiveFunctionalEmbryoDiscoveryV0_1;
+  voiceEvidence?: RecursiveVoiceEvidenceV0_1;
 }> | undefined> {
   if (input.sourceStatus.status === "NOT_QUERIED") return undefined;
   const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
@@ -4265,8 +4270,21 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       ])
     : [undefined, undefined];
   const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
-  const recursiveFields = recursiveDiscovery
-    ? { recursiveFunctionalEmbryoDiscovery: recursiveDiscovery }
+  let contextualRecursive = recursiveDiscovery;
+  if (recursiveDiscovery) {
+    const parsed = recursiveVoiceEvidenceSchemaV0_1.safeParse(input.analyses.slice(0, 24).map((analysis) => ({
+      sourceRecordId: analysis.sourceRecordId, soundIndex: analysis.soundIndex,
+      rawIpa: analysis.rawIpa, status: analysis.status, voicePath: analysis.voicePath,
+      reasonCodes: analysis.reasonCodes,
+    })));
+    const voiceEvidence = parsed.success ? parsed.data : [];
+    const voiceInvestigation = investigateRecursiveVoicesV0_1(recursiveDiscovery.input, recursiveDiscovery.result, voiceEvidence);
+    contextualRecursive = { ...recursiveDiscovery, voiceEvidence, result: { ...recursiveDiscovery.result,
+      voiceInvestigations: voiceInvestigation.investigations,
+      voiceInvestigationsTruncated: voiceInvestigation.truncated } };
+  }
+  let recursiveFields = contextualRecursive
+    ? { recursiveFunctionalEmbryoDiscovery: contextualRecursive }
     : {};
 
   if (!primary) {
@@ -4452,6 +4470,24 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         primaryAnalyses: input.analyses,
         provider: input.provider,
       });
+  if (contextualRecursive && sourceLinkedComponentReading) {
+    const componentEvidence = sourceLinkedComponentReading.components.flatMap((component) =>
+      component.pronunciationVariants.map((variant) => ({
+        sourceRecordId: component.sourceRecordId, soundIndex: variant.soundIndex,
+        rawIpa: variant.rawIpa, status: variant.status, voicePath: variant.voicePath, reasonCodes: variant.reasonCodes,
+      })));
+    const parsed = recursiveVoiceEvidenceSchemaV0_1.safeParse([
+      ...(contextualRecursive.voiceEvidence ?? []), ...componentEvidence,
+    ].slice(0, 24));
+    if (parsed.success) {
+      const voiceInvestigation = investigateRecursiveVoicesV0_1(
+        contextualRecursive.input, contextualRecursive.result, parsed.data);
+      contextualRecursive = { ...contextualRecursive, voiceEvidence: parsed.data,
+        result: { ...contextualRecursive.result, voiceInvestigations: voiceInvestigation.investigations,
+          voiceInvestigationsTruncated: voiceInvestigation.truncated } };
+      recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
+    }
+  }
   const independentFunctionalCompositionInput = oewnArchivePath &&
     input.sourceStatus.status === "MATCHES_FOUND" && hasValidUniqueAlbanianSourceRecordIdV0_1(primary, input.facts)
     ? await discoverIndependentCompositionInput({ word: input.word, primary, provider: input.provider, oewnArchivePath })

@@ -42,6 +42,10 @@ export function PrimaryAlbanianReadingCardV0_1({
   const independentComposition = reading?.independentFunctionalComposition;
   const generalized = reading?.generalizedFunctionalDiscovery?.result;
   const recursiveDiscovery = reading?.recursiveFunctionalEmbryoDiscovery?.result;
+  const recursiveVoiceEvidence = (reading?.recursiveFunctionalEmbryoDiscovery as NonNullable<typeof reading>["recursiveFunctionalEmbryoDiscovery"] & {
+    voiceEvidence?: readonly Readonly<{ sourceRecordId: string; soundIndex: number; rawIpa: string | null;
+      status: "SUPPORTED" | "NULL"; voicePath: readonly string[]; reasonCodes: readonly string[] }>[];
+  } | undefined)?.voiceEvidence;
   const exactSourceStatus = value.exactLexicalSourceStatus?.status ?? "NOT_EMITTED";
   const records = (value.exactLexicalSourceFacts ?? []).filter((fact) =>
     fact.languageCode === "sq" && sameWord(fact.form, value.inputWord),
@@ -251,7 +255,7 @@ export function PrimaryAlbanianReadingCardV0_1({
         </section>
       ) : null}
 
-      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length) ? (
+      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length || recursiveDiscovery.voiceInvestigations?.length) ? (
         <section
           aria-label="Recursive functional development hypotheses"
           data-testid="primary-albanian-recursive-functional-discovery"
@@ -295,6 +299,37 @@ export function PrimaryAlbanianReadingCardV0_1({
                 </li>
               ))}
             </ul>
+          ) : null}
+          {recursiveDiscovery.voiceInvestigations?.length ? (
+            <details data-testid="primary-albanian-contextual-voices" className="mt-3 min-w-0 [overflow-wrap:anywhere]">
+              <summary className="cursor-pointer font-semibold">How Voices may participate in this development</summary>
+              <ul className="mt-2 space-y-2">
+                {recursiveDiscovery.voiceInvestigations.map((candidate, index) => (
+                  <li key={`${candidate.event.eventId}:${index}`} className="min-w-0 rounded border border-[#40361f] p-2">
+                    <p>{candidate.explanation}</p>
+                    {candidate.comparisons.map((comparison, i) => <p key={i} className="text-xs">
+                      {comparison.classification === "SUPPORTING" ? "Supporting comparison" : "Competing comparison"} · {comparison.base} → {comparison.expanded}: {comparison.change ?? "relationship unresolved"}.
+                      Evidence scope: {comparison.scopes.map((scope) => scope.toLocaleLowerCase("en").replaceAll("_", " ")).join(", ") || "unresolved"}.
+                      {comparison.voiceContext ? " Matching written Voice context; this does not establish individual causality." : ""}
+                    </p>)}
+                    <details className="text-xs"><summary>Alternatives and evidence</summary>
+                      {candidate.alternatives.map((alternative, i) => <p key={i}>{alternative}</p>)}
+                      {candidate.sourceReferences.map((source, i) => <p key={`source:${i}`}>{source.family} · {source.gloss} · {source.locator}</p>)}
+                      {candidate.property?.sourceRefs.map((source, i) => <p key={`doctrine:${i}`}>{candidate.property?.sourceClass} · {source.sourceId} · {source.locator}</p>)}
+                      {candidate.pronunciationEvidenceRefs.map((reference, i) => {
+                        const source = recursiveVoiceEvidence?.[reference.evidenceIndex];
+                        return source ? <p key={"ipa-" + i}>
+                          Source pronunciation for {reference.formRole.toLocaleLowerCase("en")} form “{reference.form}” · {source.sourceRecordId} · sound {source.soundIndex + 1} · IPA {source.rawIpa ?? "Unknown"} · {source.status} · {source.voicePath.join(" → ") || "Voice path unresolved"} · {source.reasonCodes.join(", ") || "no additional reason code"}
+                        </p> : null;
+                      })}
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          {recursiveDiscovery.voiceInvestigationsTruncated ? (
+            <p className="mt-2 text-xs">The bounded contextual Voice search omitted additional candidates; the displayed alternatives are not exhaustive.</p>
           ) : null}
           <ol className="mt-2 space-y-3">
             {recursiveDiscovery.alternatives.map((alternative, index) => (

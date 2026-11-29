@@ -28,6 +28,8 @@ import {
 } from "@/shared/openInstrument/nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  investigateRecursiveVoicesV0_1,
+  recursiveVoiceEvidenceSchemaV0_1,
   MAX_RECURSIVE_RELATED_FORMS_V0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1,
@@ -3719,9 +3721,10 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
     if (!isRecord(discovery) || !isRecord(discovery.albanianLexicalReading)) continue;
     const {
       generalizedFunctionalDiscovery: generalizedOptional,
-      recursiveFunctionalEmbryoDiscovery: recursiveOptional,
+      recursiveFunctionalEmbryoDiscovery: suppliedRecursive,
       ...reading
     } = discovery.albanianLexicalReading;
+    const recursiveOptional = isRecord(suppliedRecursive) ? { ...suppliedRecursive } : suppliedRecursive;
     if (generalizedOptional === undefined && recursiveOptional === undefined) continue;
     let safeGeneralized: unknown;
     let safeRecursive: unknown;
@@ -3748,6 +3751,17 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           // The optional projection has no authority over existing readings.
         }
       }
+    }
+    const optionalVoice = isRecord(recursiveOptional) && isRecord(recursiveOptional.result)
+      ? recursiveOptional.result.voiceInvestigations : undefined;
+    const optionalVoiceEvidence = isRecord(recursiveOptional) ? recursiveOptional.voiceEvidence : undefined;
+    const optionalVoiceTruncation = isRecord(recursiveOptional) && isRecord(recursiveOptional.result)
+      ? recursiveOptional.result.voiceInvestigationsTruncated : undefined;
+    if (isRecord(recursiveOptional) && isRecord(recursiveOptional.result)) {
+      const { voiceInvestigations: ignoredVoice, voiceInvestigationsTruncated: ignoredTruncation, ...coreResult } = recursiveOptional.result;
+      void ignoredVoice;
+      void ignoredTruncation;
+      recursiveOptional.result = coreResult;
     }
     if (isRecord(recursiveOptional) && isRecord(recursiveOptional.input) && isRecord(recursiveOptional.result) &&
       (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
@@ -3816,6 +3830,36 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           }
         } catch {
           // Malformed recursive reasoning is isolated from the rest of the lexical reading.
+        }
+      }
+    }
+    if (isRecord(safeRecursive) && isRecord(safeRecursive.result) && optionalVoice !== undefined) {
+      const evidence = recursiveVoiceEvidenceSchemaV0_1.safeParse(optionalVoiceEvidence);
+      const analyses = discovery.sourceIpaSevenVoiceAnalyses;
+      const componentReading = discovery.albanianLexicalReading.sourceLinkedComponentReading;
+      const componentAnalyses = isRecord(componentReading) && Array.isArray(componentReading.components)
+        ? componentReading.components.flatMap((component) => isRecord(component) && Array.isArray(component.pronunciationVariants)
+          ? component.pronunciationVariants.flatMap((variant) => isRecord(variant)
+            ? [{ ...variant, sourceRecordId: component.sourceRecordId }] : []) : []) : [];
+      const availableAnalyses = [...(Array.isArray(analyses) ? analyses : []), ...componentAnalyses];
+      const bound = evidence.success && evidence.data.every((row) => availableAnalyses.some((a) =>
+        isRecord(a) && a.sourceRecordId === row.sourceRecordId && a.soundIndex === row.soundIndex &&
+        a.rawIpa === row.rawIpa && a.status === row.status && JSON.stringify(a.voicePath) === JSON.stringify(row.voicePath) &&
+        JSON.stringify(a.reasonCodes) === JSON.stringify(row.reasonCodes)));
+      if (bound && evidence.success) {
+        const parsed = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse(safeRecursive.input);
+        const core = parsed.success ? buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data) : null;
+        if (core && parsed.success) {
+          const expected = investigateRecursiveVoicesV0_1(parsed.data, core, evidence.data);
+          const suppliedTruncation = optionalVoiceTruncation;
+          const truncationMatches = suppliedTruncation === undefined
+            ? !expected.truncated
+            : typeof suppliedTruncation === "boolean" && suppliedTruncation === expected.truncated;
+          if (JSON.stringify(expected.investigations) === JSON.stringify(optionalVoice) && truncationMatches) safeRecursive = {
+            ...safeRecursive, voiceEvidence: evidence.data,
+            result: { ...safeRecursive.result, voiceInvestigations: expected.investigations,
+              voiceInvestigationsTruncated: expected.truncated },
+          };
         }
       }
     }

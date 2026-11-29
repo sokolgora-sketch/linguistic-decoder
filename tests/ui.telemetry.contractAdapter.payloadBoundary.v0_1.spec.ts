@@ -27,6 +27,17 @@ describe("contractAdapter payload boundary v0.1", () => {
     }
   });
 
+  it("isolates malformed optional Voice output without mutating a frozen caller payload", () => {
+    const result = Object.freeze({ voiceInvestigations: [{ explanation: "forged" }], status: "REVIEWED" });
+    const recursive = Object.freeze({ input: {}, result, voiceEvidence: "invalid" });
+    const payload = Object.freeze({ word: "DIJE", motivationDiscoveryV0_2: Object.freeze({
+      inputWord: "DIJE", inputLanguage: "sq", albanianLexicalReading: Object.freeze({ recursiveFunctionalEmbryoDiscovery: recursive }),
+    }) });
+    expect(() => adaptAnalysisToTelemetryVM(payload)).not.toThrow();
+    expect(recursive.result).toBe(result);
+    expect(recursive.result.voiceInvestigations[0]?.explanation).toBe("forged");
+  });
+
   it("keeps missing states stable when payload is nullish or malformed", () => {
     const vm = adaptAnalysisToTelemetryVM(null);
 

@@ -440,6 +440,15 @@ describe("generalized functional discovery independent of whole-word source avai
       interpretationDecisionPolicy: { multipleInterpretationsMayCoexist: true },
     });
     expect(adaptedRecursive?.alternatives).toEqual(recursive?.result.alternatives);
+    expect(adaptedRecursive?.voiceInvestigations?.length).toBeGreaterThan(0);
+    const corrupted = JSON.parse(JSON.stringify(discovery)) as typeof discovery;
+    const corruptedResult = corrupted.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery!.result;
+    Object.assign(corruptedResult, { voiceInvestigations: [{ explanation: "forged authority" }] });
+    const isolated = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: corrupted }).motivationDiscoveryV0_2;
+    if (isolated?.kind !== "present") throw new Error("optional Voice corruption suppressed lexical reading");
+    expect(isolated.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toEqual(recursive?.result.alternatives);
+    expect(isolated.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.voiceInvestigations).toBeUndefined();
+
 
     const wireDiscovery = toMotivationEngineDiscoveryV0_2(discovery);
     expect(wireDiscovery).not.toBeNull();

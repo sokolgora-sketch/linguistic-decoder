@@ -1,5 +1,6 @@
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
@@ -404,5 +405,164 @@ describe("recursive functional embryo discovery v0.1", () => {
       status === "COMPLETE_CHAIN")).toBe(true);
     expect(withoutWholeWord?.alternatives.some(({ status }) => status === "COMPLETE_CHAIN")).toBe(false);
     expect(withoutWholeWord?.alternatives.some(({ status }) => status === "PARTIAL_CHAIN")).toBe(true);
+  });
+});
+
+
+describe("contextual Voice investigation", () => {
+  const investigate = (word: string, senses: RecursiveFunctionalSourceSenseV0_1[]) => {
+    const value = input(word, senses);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const voiceResult = investigateRecursiveVoicesV0_1(value, result);
+    return { value, result, voices: voiceResult.investigations, truncated: voiceResult.truncated };
+  };
+  test("retains knowing through I and explores added E without forcing an event reading", () => {
+    const { value, result, voices } = investigate("DIJE", [sourceSense("di", "verb", "to know"), sourceSense("dije", "noun", "knowledge, learning")]);
+    expect(voices).toContainEqual(expect.objectContaining({ event: { eventId: "voice-event-1", voice: "I", sourcePosition: 1 },
+      relation: "RETAINED", property: expect.objectContaining({ id: "knowledge", sourceClass: "EXPLICIT_DOCTRINE" }) }));
+    const added = voices.find(({ event, property }) => event.voice === "E" && property?.id === "transformation");
+    expect(added?.explanation).toContain("specific transition remains open");
+    expect(added?.explanation).not.toContain("event, process, or result");
+    expect(investigateRecursiveVoicesV0_1(value, result).investigations).toEqual(voices);
+    const altered = investigate("DIJE", [sourceSense("di", "verb", "to know"), sourceSense("dije", "noun", "unrelated stone")]);
+    expect(altered.voices.every(({ property }) => property === null)).toBe(true);
+  });
+  test("compares JE transformation with context and leaves retained A unresolved", () => {
+    const { value, result, voices } = investigate("VRASJE", [sourceSense("vras", "verb", "to kill"), sourceSense("vrasje", "noun", "killing, murder")]);
+    expect(voices.some(({ event, property }) => event.voice === "E" && property?.id === "transformation")).toBe(true);
+    expect(voices.filter(({ event }) => event.voice === "A").every(({ property }) => property === null)).toBe(true);
+    const spoken = [{ sourceRecordId: value.sourceSenses[1]!.recordId, soundIndex: 0, rawIpa: "/vrasje/", status: "NULL" as const, voicePath: [], reasonCodes: ["NUCLEUS_STRUCTURE_UNRESOLVED"] }];
+    const withSpoken = investigateRecursiveVoicesV0_1(value, result, spoken);
+    expect(withSpoken.investigations.map(({ event }) => event)).toEqual(voices.map(({ event }) => event));
+    expect(withSpoken.investigations.some(({ pronunciationEvidenceRefs }) => pronunciationEvidenceRefs.some((reference) =>
+      reference.evidenceIndex === 0 && reference.formRole === "EXPANDED" && reference.form === "vrasje"))).toBe(true);
+    expect(withSpoken.investigations.every(({ pronunciationEvidenceRefs }) => pronunciationEvidenceRefs.every((reference) =>
+      !(reference.formRole === "COMPONENT" && reference.form === "vrasje")))).toBe(true);
+    expect(withSpoken.investigations.some(({ property }) => property?.id === "peace" || property?.id === "nourishment")).toBe(false);
+  });
+  test("keeps target senses with null sense IDs distinct", () => {
+    const value = input("DIJE", [sourceSense("di", "verb", "to know"),
+      { ...sourceSense("dije", "noun", "knowledge, learning", 0), senseId: null },
+      { ...sourceSense("dije", "noun", "knowledge and understanding", 1), senseId: null }]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const first = investigateRecursiveVoicesV0_1(value, result);
+    const second = investigateRecursiveVoicesV0_1(value, result);
+    const targets = first.investigations.flatMap(({ wholeMeaning, sourceReferences }) => {
+      const target = sourceReferences.find((source) => source.form === "dije");
+      return target ? [[target.recordId, target.locator, target.senseId, target.senseOrdinal, target.glossOrdinal, wholeMeaning].join("|")] : [];
+    });
+    expect(new Set(targets).size).toBe(2);
+    expect(second).toEqual(first);
+  });
+
+  test("keeps different glosses in the same null-sense record distinct", () => {
+    const value = input("DIJE", [sourceSense("di", "verb", "to know"),
+      { ...sourceSense("dije", "noun", "knowledge and learning", 0, 0), senseId: null },
+      { ...sourceSense("dije", "noun", "knowledge and understanding", 0, 1), senseId: null }]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const output = investigateRecursiveVoicesV0_1(value, result).investigations;
+    const glosses = output.flatMap(({ sourceReferences }) => sourceReferences
+      .filter((source) => source.form === "dije")
+      .map((source) => [source.recordId, source.senseOrdinal, source.glossOrdinal, source.gloss].join("|")));
+    expect(new Set(glosses).size).toBe(2);
+    expect(glosses.some((identity) => identity.includes("|0|0|knowledge and learning"))).toBe(true);
+    expect(glosses.some((identity) => identity.includes("|0|1|knowledge and understanding"))).toBe(true);
+  });
+
+  test("keeps identical senses from distinct source records separate and deduplicates exact replays", () => {
+    const first = sourceSense("dije", "noun", "knowledge, learning");
+    const second = { ...first, recordId: first.recordId.replace("ordinal=0", "ordinal=1"),
+      locator: first.locator.replace("/match/0", "/match/1") };
+    const value = input("DIJE", [sourceSense("di", "verb", "to know"), first, second]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const original = investigateRecursiveVoicesV0_1(value, result);
+    const duplicated = investigateRecursiveVoicesV0_1(value, { ...result,
+      alternatives: [...result.alternatives, ...result.alternatives] });
+    const targetRecords = original.investigations.flatMap(({ sourceReferences }) =>
+      sourceReferences.filter((source) => source.form === "dije").map((source) => source.recordId));
+    expect(new Set(targetRecords).size).toBe(2);
+    const targetReferences = original.investigations.flatMap(({ sourceReferences }) =>
+      sourceReferences.filter((source) => source.form === "dije"));
+    expect(targetReferences.every((source) => Object.keys(source).sort().join(",") ===
+      ["family", "form", "gloss", "glossOrdinal", "locator", "partOfSpeech", "recordId", "senseId", "senseOrdinal"].sort().join(","))).toBe(true);
+    expect(new Set(original.investigations.map((investigation) => JSON.stringify(investigation))).size)
+      .toBe(original.investigations.length);
+    expect(duplicated.investigations).toEqual(original.investigations);
+  });
+
+  test("binds pronunciation only to its exact form and leaves invalid or unrelated evidence unresolved", () => {
+    const value = input("VRASJE", [sourceSense("vras", "verb", "to kill"), sourceSense("vrasje", "noun", "killing, murder")]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const evidence = [{ sourceRecordId: value.sourceSenses[1]!.recordId, soundIndex: 0, rawIpa: "/vrasje/",
+      status: "NULL" as const, voicePath: [] as const, reasonCodes: ["NUCLEUS_STRUCTURE_UNRESOLVED"] }];
+    const bound = investigateRecursiveVoicesV0_1(value, result, evidence);
+    expect(bound.investigations.some(({ pronunciationEvidenceRefs }) => pronunciationEvidenceRefs.some((reference) =>
+      reference.formRole === "EXPANDED" && reference.form === "vrasje"))).toBe(true);
+    expect(bound.investigations.every(({ pronunciationEvidenceRefs }) => pronunciationEvidenceRefs.every((reference) =>
+      !(reference.formRole === "COMPONENT" && reference.form === "vrasje")))).toBe(true);
+    expect(investigateRecursiveVoicesV0_1(value, result).investigations.every(({ pronunciationEvidenceRefs }) =>
+      pronunciationEvidenceRefs.length === 0)).toBe(true);
+    const unrelated = investigateRecursiveVoicesV0_1(value, result, [{ ...evidence[0]!, sourceRecordId: "unrelated-record" }]);
+    expect(unrelated.investigations.every(({ pronunciationEvidenceRefs }) => pronunciationEvidenceRefs.length === 0)).toBe(true);
+    const malformed = investigateRecursiveVoicesV0_1(value, result, [{ rawIpa: "/forged/" }] as never);
+    expect(malformed.investigations.every(({ pronunciationEvidenceRefs }) => pronunciationEvidenceRefs.length === 0)).toBe(true);
+  });
+
+  test("lets aligned, competing, and absent comparisons inform but not determine Voice hypotheses", () => {
+    const value = input("DIJE", [sourceSense("di", "verb", "to know"), sourceSense("dije", "noun", "knowledge, learning")]);
+    const unit = planRecursiveContributionUnitsV0_1(value.word, value.spans, value.sourceSenses)
+      .find(({ unit }) => unit.surface === "JE")!.unit;
+    const pair = (base: string, baseGloss: string, expandedGloss: string) => ({
+      base: [sourceSense(base, "verb", baseGloss)],
+      expanded: [sourceSense(base + "je", "noun", expandedGloss)],
+    });
+    const competingPair = pair("hap", "to open", "opening");
+    competingPair.expanded.push(sourceSense("hapje", "verb", "to spread across a wide area", 1));
+    const withComparisons = { ...value, familyComparisons: [{ unit, pairs: [
+      competingPair, pair("vras", "to kill", "killing"),
+    ] }] };
+    const comparedResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons)!;
+    const compared = investigateRecursiveVoicesV0_1(withComparisons, comparedResult).investigations;
+    const eHypothesis = compared.find(({ event, comparisons }) => event.voice === "E" && comparisons.length > 0);
+    expect(eHypothesis?.comparisons.some(({ classification, scopes, voiceContext }) =>
+      classification === "SUPPORTING" && scopes.includes("INDIVIDUAL_VOICE_CONTEXT") && voiceContext?.relation === "ADDED")).toBe(true);
+    expect(eHypothesis?.comparisons.some(({ classification, scopes }) =>
+      classification === "COMPETING" && scopes.includes("CONTRASTING_OR_UNRESOLVED"))).toBe(true);
+    expect(eHypothesis?.explanation).toContain("not an individual cause");
+    expect(compared.some(({ event, property }) => event.voice === "E" && property?.id === "transformation")).toBe(true);
+    const retainedI = compared.filter(({ event, relation }) => event.voice === "I" && relation === "RETAINED");
+    expect(retainedI.length).toBeGreaterThan(0);
+    expect(retainedI.every(({ comparisons }) => comparisons.every(({ scopes }) =>
+      !scopes.includes("INDIVIDUAL_VOICE_CONTEXT")))).toBe(true);
+    const withoutComparisons = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const exploratory = investigateRecursiveVoicesV0_1(value, withoutComparisons).investigations;
+    expect(exploratory.some(({ event, property }) => event.voice === "E" && property?.id === "transformation")).toBe(true);
+    expect(exploratory.every(({ comparisons }) => comparisons.length === 0)).toBe(true);
+    const sameExploratoryContext = exploratory.find((candidate) => candidate.event.eventId === eHypothesis?.event.eventId &&
+      candidate.relation === eHypothesis?.relation && candidate.base.surface === eHypothesis?.base.surface &&
+      candidate.expanded.surface === eHypothesis?.expanded.surface && candidate.component.surface === eHypothesis?.component.surface &&
+      candidate.baseMeaning === eHypothesis?.baseMeaning);
+    expect(sameExploratoryContext).toBeDefined();
+    expect(eHypothesis?.explanation).toContain("A supporting comparison");
+    expect(eHypothesis?.explanation).not.toEqual(sameExploratoryContext?.explanation);
+  });
+
+  test("marks the bounded candidate output as incomplete when it omits further contexts", () => {
+    const senses = [
+      ...Array.from({ length: 12 }, (_, ordinal) => sourceSense("di", "verb", "to know", ordinal)),
+      ...Array.from({ length: 12 }, (_, ordinal) => sourceSense("dije", "noun", "knowledge, learning", ordinal)),
+    ];
+    const value = input("DIJE", senses);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const output = investigateRecursiveVoicesV0_1(value, result);
+    expect(output.investigations.length).toBeLessThanOrEqual(48);
+    expect(output.truncated).toBe(true);
+  });
+
+  test("preserves both E events in the exact written MENDJEMADHËSI ledger", () => {
+    const { voices } = investigate("MENDJEMADHËSI", [sourceSense("madh", "adj", "big, large"),
+      sourceSense("mendjemadh", "adj", "arrogant, haughty, big-headed"), sourceSense("mendjemadhësi", "noun", "arrogance, haughtiness")]);
+    const events = [...new Map(voices.map(({ event }) => [event.eventId, event])).values()].sort((a,b) => a.sourcePosition-b.sourcePosition);
+    expect(events.map(({ voice }) => voice)).toEqual(["E", "E", "A", "Ë", "I"]);
   });
 });
