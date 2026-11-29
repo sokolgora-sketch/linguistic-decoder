@@ -1,4 +1,8 @@
 import {
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_BYTES_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1,
   ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
   createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1,
   type AlbanianKaikkiExactLexicalSourceFactV0_1,
@@ -9,6 +13,7 @@ import { join, resolve } from "node:path";
 import { buildHeartInstrumentV1 } from "@/v1/heartInstrument.v1";
 import { runAnalysisDeterministic } from "@/lib/runAnalysisDeterministic";
 import { enginePayloadToAnalysisResult } from "@/shared/analysisAdapter";
+import { toMotivationEngineDiscoveryV0_2 } from "@/shared/openInstrument/motivationEngineDiscovery.v0_2";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import {
   buildMotivationEngineDiscoveryServerOnlyV0_1,
@@ -339,7 +344,7 @@ describe("generalized functional discovery independent of whole-word source avai
       : { functionalStatement: null, components: [null, { contribution: "work" }] });
     expect(generalized?.input.comparisons).toEqual([]);
     expect(query.mock.calls).toEqual([[word]]);
-    expect(queryWithMetrics.mock.calls).toHaveLength(generalized?.result.lookupCount ?? 0);
+    expect(queryWithMetrics.mock.calls.length).toBeGreaterThanOrEqual(generalized?.result.lookupCount ?? 0);
     expect(new Set(queryWithMetrics.mock.calls.map(([form]) => form)).size).toBe(queryWithMetrics.mock.calls.length);
 
     const clean = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
@@ -357,5 +362,102 @@ describe("generalized functional discovery independent of whole-word source avai
     if (malformed?.kind !== "present") throw new Error("invalid optional reading suppressed valid discovery");
     expect(malformed.value.albanianLexicalReading?.generalizedFunctionalDiscovery).toBeUndefined();
     expect(malformed.value.exactLexicalSourceStatus).toEqual(clean.value.exactLexicalSourceStatus);
+  });
+
+  it("emits a bounded recursive chain through the Analyze V2 server projection and client replay", async () => {
+    const word = "vendosje";
+    const pinnedFact = (form: string, partOfSpeech: string, gloss: string, ordinal: number) => ({
+      ...fact(form, partOfSpeech, gloss, ordinal),
+      sourceSnapshot: {
+        sourceFamilyId: ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+        sourceUrl: ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1,
+        sha256: ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+        bytes: ALBANIAN_KAIKKI_LEXICAL_SOURCE_BYTES_V0_1,
+      },
+    });
+    const intermediate = pinnedFact("vendos", "verb", "to put something into a particular place", 1);
+    const relation = (form: string, assertionScope: "SOURCE_RECORD" | "SOURCE_SENSE",
+      sourceSenseId: string | null, sourceSenseOrdinal: number | null,
+      sourceSenseIdentityStatus: "VERIFIED" | "UNKNOWN_OR_NULL" | "NOT_APPLICABLE",
+    ) => ({
+      form, relation: "SOURCE_DERIVED_FORM" as const, entryLocator: `jsonl://word/${form}`,
+      sourceRelationAssertion: {
+        assertionScope, sourceSenseId, sourceSenseOrdinal, sourceSenseIdentityStatus,
+        sourceAssertionOrdinal: 0, reasonCodes: sourceSenseIdentityStatus === "UNKNOWN_OR_NULL"
+          ? ["SOURCE_SENSE_ID_MISSING"] : [],
+      },
+    });
+    const source = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+      facts: [
+        pinnedFact("vend", "noun", "a place or location", 0),
+        {
+          ...intermediate,
+          senses: [
+            { ...intermediate.senses[0]!, senseId: "placement-action" },
+            { ...intermediate.senses[0]!, senseId: "decision-action", glosses: ["to decide"] },
+            { ...intermediate.senses[0]!, senseId: null, glosses: ["to fix"] },
+          ],
+          relatedForms: [
+            relation("vendosje", "SOURCE_RECORD", null, null, "NOT_APPLICABLE"),
+            relation("vendosje", "SOURCE_SENSE", "placement-action", 0, "VERIFIED"),
+            relation("vend", "SOURCE_SENSE", "decision-action", 1, "VERIFIED"),
+            relation("vendosje", "SOURCE_SENSE", null, 2, "UNKNOWN_OR_NULL"),
+            relation("vendosje", "SOURCE_SENSE", "wrong-owner", 1, "VERIFIED"),
+          ],
+        },
+        pinnedFact("vendosje", "noun", "the act of putting something in a certain place", 2),
+      ],
+    });
+    const { discovery } = await buildMotivationEngineDiscoveryServerOnlyV0_1({
+      word, inputLanguage: "sq", inputProfile: "albanian",
+      analysis: await analysisFor(word, "albanian"), heart: buildHeartInstrumentV1(word),
+      provider: unavailableProvider(), albanetSourceAdapter: null, lexinSourceAdapter: null,
+      albanianLexicalSourceProvider: source,
+    });
+
+    const recursive = discovery.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    expect(recursive?.result.alternatives.some(({ status }) => status === "COMPLETE_CHAIN")).toBe(true);
+    const owners = recursive?.input.sourceSenses.filter(({ form }) => form === "vendos");
+    expect(owners?.map(({ relatedForms }) => relatedForms.map(({ form, sourceRelationAssertion }) =>
+      [form, sourceRelationAssertion.sourceSenseIdentityStatus]))).toEqual([
+      [["vendosje", "NOT_APPLICABLE"], ["vendosje", "VERIFIED"]],
+      [["vendosje", "NOT_APPLICABLE"], ["vend", "VERIFIED"]],
+      [["vendosje", "NOT_APPLICABLE"], ["vendosje", "UNKNOWN_OR_NULL"]],
+    ]);
+    expect(recursive?.result.alternatives.flatMap(({ steps }) => steps)
+      .flatMap(({ sourceRelationEvidence }) => sourceRelationEvidence)
+      .some(({ assertionScope, sourceSenseId }) => assertionScope === "SOURCE_SENSE" && sourceSenseId === null)).toBe(false);
+    const adapted = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
+    expect(adapted?.kind).toBe("present");
+    if (adapted?.kind !== "present") throw new Error("recursive Analyze V2 result did not adapt");
+    const adaptedRecursive = adapted.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result;
+    expect(adaptedRecursive).toMatchObject({
+      schemaVersion: "open-instrument.recursive-functional-embryo-discovery.v0_1",
+      inputForm: word,
+      status: "SUPPORTED",
+      userDecisionPosture: "user_decides",
+      automaticInterpretationSelection: "DISABLED",
+      interpretationDecisionPolicy: { multipleInterpretationsMayCoexist: true },
+    });
+    expect(adaptedRecursive?.alternatives).toEqual(recursive?.result.alternatives);
+
+    const wireDiscovery = toMotivationEngineDiscoveryV0_2(discovery);
+    expect(wireDiscovery).not.toBeNull();
+    const wire = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_2: wireDiscovery }).motivationDiscoveryV0_2;
+    if (wire?.kind !== "present") throw new Error("neutral Analyze V2 result did not adapt");
+    expect(wire.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result)
+      .toEqual(adaptedRecursive);
+
+    const malformed = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: {
+      ...discovery,
+      albanianLexicalReading: {
+        ...discovery.albanianLexicalReading,
+        recursiveFunctionalEmbryoDiscovery: { ...recursive, result: { winnerClaim: true } },
+      },
+    } }).motivationDiscoveryV0_2;
+    expect(malformed?.kind).toBe("present");
+    if (malformed?.kind !== "present") throw new Error("malformed optional result suppressed valid discovery");
+    expect(malformed.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery).toBeUndefined();
+    expect(malformed.value.exactLexicalSourceStatus).toEqual(adapted.value.exactLexicalSourceStatus);
   });
 });

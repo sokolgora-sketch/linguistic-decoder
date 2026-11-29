@@ -26,6 +26,13 @@ import {
   nativeCognitiveStateToContentSourceInputSchemaV0_1,
   type NativeCognitiveStateToContentSourceInputV0_1,
 } from "@/shared/openInstrument/nativeCognitiveStateToContent.v0_1";
+import {
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  MAX_RECURSIVE_RELATED_FORMS_V0_1,
+  recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
+  recursiveRelatedFormSchemaV0_1,
+  relatedAssertionIsWellFormed,
+} from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 import type { AlbanianSourceLinkedComponentReadingV0_1 } from "@/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
 import { normalizePrinciplesToLabels } from "@/v1/principles.vocab.v0.1";
 import {
@@ -3703,17 +3710,23 @@ function normalizeAnalyzeInputForView(raw: unknown): unknown {
   }
 }
 
-function isolateGeneralizedFunctionalDiscovery(raw: unknown): unknown {
+function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
   if (!isRecord(raw)) return raw;
   let safeRaw = raw;
   for (const field of ["motivationDiscoveryV0_2", "motivationDiscoveryV0_1"] as const) {
     const discovery = raw[field];
     if (!isRecord(discovery) || !isRecord(discovery.albanianLexicalReading)) continue;
-    const { generalizedFunctionalDiscovery: optional, ...reading } = discovery.albanianLexicalReading;
-    if (optional === undefined) continue;
-    let safeOptional: unknown;
-    if (isRecord(optional) && (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
-      const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(optional.input);
+    const {
+      generalizedFunctionalDiscovery: generalizedOptional,
+      recursiveFunctionalEmbryoDiscovery: recursiveOptional,
+      ...reading
+    } = discovery.albanianLexicalReading;
+    if (generalizedOptional === undefined && recursiveOptional === undefined) continue;
+    let safeGeneralized: unknown;
+    let safeRecursive: unknown;
+    if (isRecord(generalizedOptional) &&
+      (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
+      const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(generalizedOptional.input);
       const exactFacts = discovery.exactLexicalSourceFacts;
       if (parsed.success && parsed.data.word === discovery.inputWord && parsed.data.targets.every((target) =>
         target.family !== "Kaikki" || (Array.isArray(exactFacts) && exactFacts.some((fact) => {
@@ -3727,18 +3740,69 @@ function isolateGeneralizedFunctionalDiscovery(raw: unknown): unknown {
         try {
           const result = buildGeneralizedFunctionalDiscoveryV0_1(parsed.data);
           // Replay binds the explanation to the supplied evidence and spans; it does not authenticate the source bytes.
-          if (result && JSON.stringify(result) === JSON.stringify(optional.result)) {
-            safeOptional = { input: parsed.data, result };
+          if (result && JSON.stringify(result) === JSON.stringify(generalizedOptional.result)) {
+            safeGeneralized = { input: parsed.data, result };
           }
         } catch {
           // The optional projection has no authority over existing readings.
         }
       }
     }
+    if (isRecord(recursiveOptional) &&
+      (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
+      const parsed = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse(recursiveOptional.input);
+      const exactFacts = discovery.exactLexicalSourceFacts;
+      const sourceRowsBound = parsed.success && parsed.data.sourceSenses.every((source) => {
+        if (source.family !== "Kaikki") return true;
+        // Component rows follow the existing generalized-discovery boundary: canonical record identity is replayed,
+        // while the exact queried target row is additionally bound to the payload's retained source fact.
+        if (source.form.normalize("NFC").trim().toLocaleLowerCase("sq-AL") !==
+          parsed.data.word.normalize("NFC").trim().toLocaleLowerCase("sq-AL")) return true;
+        if (!Array.isArray(exactFacts)) return false;
+        const matchingFacts = exactFacts.filter((fact) => isRecord(fact) &&
+          fact.sourceRecordId === source.recordId && fact.entryLocator === source.locator &&
+          fact.form === source.form && fact.partOfSpeech === source.partOfSpeech &&
+          Array.isArray(fact.senses));
+        if (matchingFacts.length !== 1) return false;
+        const fact = matchingFacts[0];
+        if (!isRecord(fact)) return false;
+        const factSenses = fact.senses;
+        if (!Array.isArray(factSenses)) return false;
+        const sense = factSenses[source.senseOrdinal];
+        if (!isRecord(sense) || sense.senseId !== source.senseId || !Array.isArray(sense.glosses) ||
+          sense.glosses[source.glossOrdinal] !== source.gloss) return false;
+        const synonyms = Array.isArray(sense.synonyms)
+          ? sense.synonyms.filter((synonym): synonym is string =>
+              typeof synonym === "string" && synonym.length > 0 && synonym.length <= 240)
+          : [];
+        const relatedForms = (Array.isArray(fact.relatedForms) ? fact.relatedForms : []).flatMap((related) => {
+          const parsedRelation = recursiveRelatedFormSchemaV0_1.safeParse(related);
+          return parsedRelation.success && relatedAssertionIsWellFormed(source, parsedRelation.data)
+            ? [parsedRelation.data] : [];
+        });
+        return JSON.stringify(source.synonyms) === JSON.stringify(synonyms) &&
+          JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1));
+      });
+      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound) {
+        try {
+          const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
+          // Replay verifies the client projection against its supplied identity-bound evidence; it does not authenticate source bytes.
+          const supplied = JSON.stringify(recursiveOptional.result);
+          const neutralResult = projectNeutralInterpretationNodeV2(result);
+          if (result && (JSON.stringify(result) === supplied || JSON.stringify(neutralResult) === supplied)) {
+            safeRecursive = { input: parsed.data, result: neutralResult };
+          }
+        } catch {
+          // Malformed recursive reasoning is isolated from the rest of the lexical reading.
+        }
+      }
+    }
     safeRaw = { ...safeRaw, [field]: {
       ...discovery,
       albanianLexicalReading: {
-        ...reading, ...(safeOptional === undefined ? {} : { generalizedFunctionalDiscovery: safeOptional }),
+        ...reading,
+        ...(safeGeneralized === undefined ? {} : { generalizedFunctionalDiscovery: safeGeneralized }),
+        ...(safeRecursive === undefined ? {} : { recursiveFunctionalEmbryoDiscovery: safeRecursive }),
       },
     } };
   }
@@ -3746,7 +3810,7 @@ function isolateGeneralizedFunctionalDiscovery(raw: unknown): unknown {
 }
 
 export function adaptAnalysisToTelemetryVM(raw: unknown): TelemetryViewModel {
-  raw = isolateGeneralizedFunctionalDiscovery(raw);
+  raw = isolateOptionalFunctionalDiscoveries(raw);
   const normalizedInput = normalizeAnalyzeInputForView(raw);
   const rawForView = projectNeutralInterpretationNodeV2(normalizedInput);
   let payload = normalizedInput;

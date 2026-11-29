@@ -41,6 +41,7 @@ export function PrimaryAlbanianReadingCardV0_1({
   const reading = value.albanianLexicalReading;
   const independentComposition = reading?.independentFunctionalComposition;
   const generalized = reading?.generalizedFunctionalDiscovery?.result;
+  const recursiveDiscovery = reading?.recursiveFunctionalEmbryoDiscovery?.result;
   const exactSourceStatus = value.exactLexicalSourceStatus?.status ?? "NOT_EMITTED";
   const records = (value.exactLexicalSourceFacts ?? []).filter((fact) =>
     fact.languageCode === "sq" && sameWord(fact.form, value.inputWord),
@@ -247,6 +248,85 @@ export function PrimaryAlbanianReadingCardV0_1({
             ))}
           </ol>
           {generalized.searchLimitReached ? <p className="mt-2">The search reached its limit. More alternatives may exist.</p> : null}
+        </section>
+      ) : null}
+
+      {recursiveDiscovery?.alternatives.length ? (
+        <section
+          aria-label="Recursive functional development hypotheses"
+          data-testid="primary-albanian-recursive-functional-discovery"
+          className="mt-3 min-w-0 rounded-lg border border-[#5e4b22] bg-[#19140d] p-3 text-sm leading-5 text-[#f0ddb0] [overflow-wrap:anywhere]"
+        >
+          <h3 className="text-base font-semibold text-[#f5e8c8]">How functions may develop through expansion</h3>
+          <p className="mt-1 text-xs text-[#d8bb7a]">
+            These are exploratory functional hypotheses. The user decides among the alternatives.
+          </p>
+          <ol className="mt-2 space-y-3">
+            {recursiveDiscovery.alternatives.map((alternative, index) => (
+              <li key={`${alternative.status}:${index}`} className="min-w-0 rounded border border-[#40361f] p-2">
+                <p className="font-semibold">
+                  {[alternative.steps[0]?.from.surface, ...alternative.steps.map(({ to }) => to.surface)]
+                    .filter((surface): surface is string => Boolean(surface)).join(" → ")}
+                  {alternative.status === "PARTIAL_CHAIN" ? " · partial" : " · complete candidate chain"}
+                </p>
+                <ol className="mt-2 space-y-2">
+                  {alternative.steps.map((step, stepIndex) => (
+                    <li key={`${step.from.start}:${step.to.end}:${stepIndex}`} className="min-w-0 border-l border-[#66502b] pl-2">
+                      <p>
+                        “{step.baseSense.gloss}” → “{step.expandedSense.gloss}”.
+                        {step.senseRelationshipStatus === "UNRESOLVED" ? " Open question: " : " This suggests "}
+                        {step.transformation}.
+                      </p>
+                      {step.addedComponents.map((component, componentIndex) => (
+                        <div key={`${component.span.start}:${component.span.end}:${componentIndex}`} className="mt-1">
+                          {component.contributionHypothesis ? (
+                            <p><span className="font-semibold">Possible contribution · inferred:</span> {component.span.surface} — {component.contributionHypothesis}.</p>
+                          ) : null}
+                          {component.sourceMeaningMatch !== "EXACT_FORM" || !component.contributionHypothesis ? (
+                            <p><span className="font-semibold">{component.span.surface}:</span>{" "}
+                              {component.contributionHypothesis ? "Independent meaning unresolved." : "Functional contribution unresolved."}
+                            </p>
+                          ) : null}
+                        </div>
+                      ))}
+                      <details className="mt-1 text-xs">
+                        <summary className="cursor-pointer">Reasoning trace and source evidence</summary>
+                        <p>{step.explanation}</p>
+                        {step.sourceReferences.map((source, sourceIndex) => (
+                          <p key={`${source.recordId}:${source.senseOrdinal}:${source.glossOrdinal}:${sourceIndex}`}>
+                            Source-reported meaning · {source.family} · {source.form} · {source.gloss} · {source.recordId} · {source.locator}
+                          </p>
+                        ))}
+                        {step.sourceRelationEvidence.map((relation, relationIndex) => (
+                          <p key={`${relation.sourceRecordId}:${relation.sourceAssertionOrdinal}:${relationIndex}`}>
+                            Source relation · {relation.assertionScope.toLocaleLowerCase("en").replaceAll("_", " ")} · {relation.sourceForm} · {relation.relation.toLocaleLowerCase("en").replaceAll("_", " ")} · {relation.targetForm} · {relation.sourceRecordId} · {relation.sourceLocator} · {relation.targetLocator}
+                          </p>
+                        ))}
+                      </details>
+                    </li>
+                  ))}
+                </ol>
+                {alternative.unresolvedTransitions.map((transition, transitionIndex) => (
+                  <p key={`${transition.from.start}:${transition.to.end}:${transitionIndex}`} className="mt-1 text-xs">
+                    Transition {transition.from.surface} → {transition.to.surface} remains unresolved: {transition.reason}
+                  </p>
+                ))}
+                {alternative.wholeWordSenses.length ? (
+                  <details className="mt-2 text-xs">
+                    <summary className="cursor-pointer">Whole-word source meanings</summary>
+                    {alternative.wholeWordSenses.map((source, sourceIndex) => (
+                      <p key={`${source.recordId}:${source.senseOrdinal}:${source.glossOrdinal}:${sourceIndex}`}>
+                        {source.family} · {source.gloss} · {source.recordId} · {source.locator}
+                      </p>
+                    ))}
+                  </details>
+                ) : <p className="mt-2 text-xs">Whole-word source meaning unavailable; this remains a partial hypothesis.</p>}
+              </li>
+            ))}
+          </ol>
+          {recursiveDiscovery.metrics.sourceLimitsReached ? (
+            <p className="mt-2 text-xs">The bounded source or search limit was reached; additional alternatives may exist.</p>
+          ) : null}
         </section>
       ) : null}
 

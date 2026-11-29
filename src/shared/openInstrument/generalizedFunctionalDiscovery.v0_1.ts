@@ -88,6 +88,7 @@ export function planGeneralizedFunctionalDiscoveryV0_1(word: string) {
   ])];
   return {
     splits,
+    boundaries,
     lookups: forms.slice(0, MAX_FORMS),
     capped: forms.length > MAX_FORMS || parts.some(({ smallerCapped }) => smallerCapped),
     writtenVoices: structural.inputVoiceEvents.map(({ voice, sourcePosition }) => ({ voice, position: sourcePosition })),
