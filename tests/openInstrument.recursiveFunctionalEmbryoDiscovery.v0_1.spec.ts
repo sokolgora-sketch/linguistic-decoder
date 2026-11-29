@@ -147,6 +147,70 @@ describe("recursive functional embryo discovery v0.1", () => {
     expect(result?.automaticInterpretationSelection).toBe("DISABLED");
   });
 
+  test.each(["DH", "GJ", "LL", "NJ", "RR", "SH", "TH", "XH", "ZH"])(
+    "keeps %s intact in nested spans, edges and added components",
+    (digraph) => {
+      const word = `ËBA${digraph}ITO`;
+      const planned = planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!;
+      const spans = [...planned.spans, ...planned.edges.flatMap(({ base, expanded }) => [base, expanded])];
+      expect(spans.some(({ surface, start }) => surface === digraph && start === 3)).toBe(true);
+      for (const { start, end, surface } of spans) {
+        expect(start).not.toBe(4);
+        expect(end).not.toBe(4);
+        expect(surface).toBe(word.slice(start, end));
+      }
+      const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(input(word, [
+        sourceSense("ëba", "verb", "to open"),
+        sourceSense(word.toLowerCase(), "verb", "to open across a wide area"),
+      ]));
+      const step = result?.alternatives.flatMap(({ steps }) => steps)
+        .find(({ from, to }) => from.surface === "ËBA" && to.surface === word);
+      expect(step?.addedComponents.map(({ span }) => span)).toEqual([
+        expect.objectContaining({ surface: `${digraph}ITO`, start: 3, end: word.length }),
+      ]);
+    },
+  );
+
+  test.each([
+    {
+      word: "vetëvrasje", base: "vrasje", transformation: "the existing action or event is directed toward its performer",
+      supporting: sourceSense("vetëvrasje", "noun", "suicide", 1),
+      incompatible: sourceSense("vetëvrasje", "noun", "murder of another person, without killing oneself", 2),
+      lexical: [sourceSense("vras", "verb", "to kill"), sourceSense("vrasje", "noun", "killing, murder")],
+    },
+    {
+      word: "kryebashkiak", base: "bashkiak", transformation: "a leadership role is specified within the retained domain",
+      supporting: sourceSense("kryebashkiak", "noun", "mayor, head of a municipality", 1),
+      incompatible: sourceSense("kryebashkiak", "noun", "municipal resident, not the mayor", 2),
+      lexical: [sourceSense("bashki", "noun", "municipality"), sourceSense("bashkiak", "adj", "related to municipalities"),
+        sourceSense("krye", "noun", "head, cranium"), sourceSense("krye", "noun", "leader", 1)],
+    },
+    {
+      word: "duartrokas", base: "trokas", transformation: "an added entity specifies a participant, body part, or means of the action",
+      supporting: sourceSense("duartrokas", "verb", "to strike with hands", 1),
+      incompatible: sourceSense("duartrokas", "verb", "to strike without using hands", 2),
+      lexical: [sourceSense("trokas", "verb", "to strike"), sourceSense("duar", "noun", "plural of dorë"),
+        sourceSense("dorë", "noun", "hands"), sourceSense("dorë", "noun", "batch", 1)],
+    },
+  ])("binds $word transformation to the supporting sense and responds to ablation",
+    ({ word, base, transformation, supporting, incompatible, lexical }) => {
+      const matching = (senses: RecursiveFunctionalSourceSenseV0_1[]) =>
+        buildRecursiveFunctionalEmbryoDiscoveryV0_1(input(word, senses))?.alternatives
+          .flatMap(({ steps }) => steps).filter((step) =>
+            step.from.surface === base && step.to.surface === word && step.transformation === transformation);
+      const positive = matching([...lexical, supporting, incompatible]);
+      expect(positive?.length).toBeGreaterThan(0);
+      expect(positive?.every(({ expandedSense, sourceReferences }) =>
+        expandedSense.senseOrdinal === 1 && !sourceReferences.some(({ gloss }) => gloss === incompatible.gloss))).toBe(true);
+      expect(matching([...lexical, incompatible])).toEqual([]);
+      if (base === "trokas") {
+        expect(positive?.[0]?.sourceReferences.map(({ gloss }) => gloss)).toContain("hands");
+        expect(positive?.[0]?.sourceReferences.map(({ gloss }) => gloss)).not.toContain("batch");
+        expect(matching([...lexical.filter(({ gloss }) => gloss !== "hands"), supporting, incompatible])).toEqual([]);
+      }
+    },
+  );
+
   test("a record-level pointer does not bind incompatible senses", () => {
     const related = {
       form: "hapje",

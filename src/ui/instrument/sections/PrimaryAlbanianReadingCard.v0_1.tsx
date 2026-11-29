@@ -259,7 +259,7 @@ export function PrimaryAlbanianReadingCardV0_1({
         >
           <h3 className="text-base font-semibold text-[#f5e8c8]">How functions may develop through expansion</h3>
           <p className="mt-1 text-xs text-[#d8bb7a]">
-            These are exploratory functional hypotheses. Source senses are reported separately; no single interpretation is selected and the user decides.
+            These are exploratory functional hypotheses. The user decides among the alternatives.
           </p>
           <ol className="mt-2 space-y-3">
             {recursiveDiscovery.alternatives.map((alternative, index) => (
@@ -269,36 +269,30 @@ export function PrimaryAlbanianReadingCardV0_1({
                     .filter((surface): surface is string => Boolean(surface)).join(" → ")}
                   {alternative.status === "PARTIAL_CHAIN" ? " · partial" : " · complete candidate chain"}
                 </p>
-                <p className="mt-1">{alternative.explanation}</p>
                 <ol className="mt-2 space-y-2">
                   {alternative.steps.map((step, stepIndex) => (
                     <li key={`${step.from.start}:${step.to.end}:${stepIndex}`} className="min-w-0 border-l border-[#66502b] pl-2">
-                      <p><span className="font-semibold">Functional contrast · inferred:</span> {step.transformation}</p>
-                      <p>{step.explanation}</p>
+                      <p>
+                        “{step.baseSense.gloss}” → “{step.expandedSense.gloss}”.
+                        {step.senseRelationshipStatus === "UNRESOLVED" ? " Open question: " : " This suggests "}
+                        {step.transformation}.
+                      </p>
                       {step.addedComponents.map((component, componentIndex) => (
                         <div key={`${component.span.start}:${component.span.end}:${componentIndex}`} className="mt-1">
-                          <p><span className="font-semibold">Added written span:</span> {component.span.surface}</p>
-                          {component.sourceMeanings.map((source, sourceIndex) => (
-                            <p key={`${source.recordId}:${source.senseOrdinal}:${source.glossOrdinal}:${sourceIndex}`}>
-                              <span className="font-semibold">
-                                {component.sourceMeaningMatch === "RELATED_AFFIX_FORM"
-                                  ? "Related affix entry · comparative source evidence, not an exact lemma match:"
-                                  : "Source-reported meaning:"}
-                              </span> {source.family} · {source.form} · {source.gloss}
-                            </p>
-                          ))}
                           {component.contributionHypothesis ? (
-                            <p><span className="font-semibold">Possible contribution · inferred:</span> {component.contributionHypothesis}</p>
+                            <p><span className="font-semibold">Possible contribution · inferred:</span> {component.span.surface} — {component.contributionHypothesis}.</p>
                           ) : null}
-                          <p>
-                            <span className="font-semibold">Independent meaning:</span>{" "}
-                            {component.independentMeaning ?? "Unknown/Null; useful reasoning from other available information is retained."}
-                          </p>
+                          {component.sourceMeaningMatch !== "EXACT_FORM" || !component.contributionHypothesis ? (
+                            <p><span className="font-semibold">{component.span.surface}:</span>{" "}
+                              {component.contributionHypothesis ? "Independent meaning unresolved." : "Functional contribution unresolved."}
+                            </p>
+                          ) : null}
                         </div>
                       ))}
                       <details className="mt-1 text-xs">
-                        <summary className="cursor-pointer">Source senses for this transition</summary>
-                        {[step.baseSense, step.expandedSense, ...step.sourceReferences].map((source, sourceIndex) => (
+                        <summary className="cursor-pointer">Reasoning trace and source evidence</summary>
+                        <p>{step.explanation}</p>
+                        {step.sourceReferences.map((source, sourceIndex) => (
                           <p key={`${source.recordId}:${source.senseOrdinal}:${source.glossOrdinal}:${sourceIndex}`}>
                             Source-reported meaning · {source.family} · {source.form} · {source.gloss} · {source.recordId} · {source.locator}
                           </p>

@@ -39,7 +39,10 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  MAX_RECURSIVE_RELATED_FORMS_V0_1,
+  recursiveRelatedFormSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  relatedAssertionIsWellFormed,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalEmbryoDiscoveryV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
@@ -3885,7 +3888,13 @@ function recursiveKaikkiSensesV0_1(
         },
       })),
     }] : []),
-  ));
+  )).map((projected) => ({
+    ...projected,
+    relatedForms: projected.relatedForms.flatMap((related) => {
+      const parsed = recursiveRelatedFormSchemaV0_1.safeParse(related);
+      return parsed.success && relatedAssertionIsWellFormed(projected, parsed.data) ? [parsed.data] : [];
+    }),
+  }));
 }
 
 function recursiveAlbaNetSensesV0_1(
@@ -3944,7 +3953,11 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       if (count >= 24) sourceLimitsReached = true;
       return count < 24;
     });
-    directByForm.set(generalizedFormKeyV0_1(form), bounded);
+    directByForm.set(generalizedFormKeyV0_1(form), bounded.map((sense) => {
+      if (sense.relatedForms.length <= MAX_RECURSIVE_RELATED_FORMS_V0_1) return sense;
+      sourceLimitsReached = true;
+      return { ...sense, relatedForms: sense.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1) };
+    }));
   };
   addForForm(input.word, input.targetFacts);
 
@@ -3964,7 +3977,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   }
 
   const referencedInflections = [...new Set([...directByForm.values()].flat().flatMap((sense) => {
-    const referenced = /\bplural of ([\p{L}-]+)\b/iu.exec(sense.gloss)?.[1];
+    const referenced = /\bplural of ([\p{L}-]+)(?![\p{L}-])/iu.exec(sense.gloss)?.[1];
     return referenced ? [referenced] : [];
   }).map((form) => generalizedFormKeyV0_1(form)))].filter((form) =>
     form !== rootKey && !directByForm.has(form),
@@ -3985,25 +3998,10 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     .flatMap(([, senses]) => senses);
   if (directSenses.length > 256) sourceLimitsReached = true;
   const boundedDirect = directSenses.slice(0, 256);
-  const comparisonLemmas = [...new Set(boundedDirect.flatMap((sense) => [
-    ...generalizedComparisonLemmasV0_1(sense.gloss),
-    ...sense.synonyms.flatMap((synonym) => generalizedComparisonLemmasV0_1(synonym)),
-  ]))].slice(0, MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1);
-  const archivePath = comparisonLemmas.length ? await resolveOewnArchivePathServerOnlyV0_1() : null;
-  let oewnSenses: RecursiveFunctionalSourceSenseV0_1[] = [];
-  if (archivePath) {
-    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(comparisonLemmas, archivePath);
-    oewnSenses = comparisons.senses.map((sense) => ({ ...sense, synonyms: [], relatedForms: [] }));
-    if (comparisons.capped || comparisonLemmas.length >= MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1) {
-      sourceLimitsReached = true;
-    }
-  }
-  if (oewnSenses.length > 128) sourceLimitsReached = true;
-  const sourceSenses = [...boundedDirect, ...oewnSenses.slice(0, 128)];
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
-    sourceSenses,
+    sourceSenses: boundedDirect,
     sourceLimitsReached,
   };
   const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);

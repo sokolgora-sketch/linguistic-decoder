@@ -12,6 +12,7 @@ const MAX_RECURSIVE_SENSES_PER_FORM_V0_1 = 24;
 const MAX_RECURSIVE_EDGES_V0_1 = 4096;
 const MAX_RECURSIVE_SENSE_PAIRS_V0_1 = 640;
 const MAX_RECURSIVE_ALTERNATIVES_V0_1 = 12;
+export const MAX_RECURSIVE_RELATED_FORMS_V0_1 = 24;
 const MAX_SOURCE_GLOSS_LENGTH_V0_1 = 1200;
 
 const text = z.string().min(1).max(MAX_SOURCE_GLOSS_LENGTH_V0_1);
@@ -22,6 +23,12 @@ const sourceRelationAssertionSchema = z.object({
   sourceSenseIdentityStatus: z.enum(["VERIFIED", "UNKNOWN_OR_NULL", "NOT_APPLICABLE"]),
   sourceAssertionOrdinal: z.number().int().nonnegative().max(10000).nullable(),
   reasonCodes: z.array(z.string().max(120)).max(24),
+}).strict();
+export const recursiveRelatedFormSchemaV0_1 = z.object({
+  form: z.string().min(1).max(80),
+  relation: z.enum(["SOURCE_RELATED_FORM", "SOURCE_DERIVED_FORM"]),
+  entryLocator: z.string().min(1).max(640),
+  sourceRelationAssertion: sourceRelationAssertionSchema,
 }).strict();
 const sourceReferenceSchema = z.object({
   family: z.enum(["Kaikki", "AlbaNet", "OEWN"]),
@@ -34,12 +41,7 @@ const sourceReferenceSchema = z.object({
   glossOrdinal: z.number().int().nonnegative().max(1000),
   gloss: text,
   synonyms: z.array(z.string().min(1).max(240)).max(24),
-  relatedForms: z.array(z.object({
-    form: z.string().min(1).max(80),
-    relation: z.enum(["SOURCE_RELATED_FORM", "SOURCE_DERIVED_FORM"]),
-    entryLocator: z.string().min(1).max(640),
-    sourceRelationAssertion: sourceRelationAssertionSchema,
-  }).strict()).max(24),
+  relatedForms: z.array(recursiveRelatedFormSchemaV0_1).max(MAX_RECURSIVE_RELATED_FORMS_V0_1),
 }).strict();
 
 const spanSchema = z.object({
@@ -197,9 +199,10 @@ export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
   const primaryKeys = new Set(primarySpans.map((span) => span.start + ":" + span.end));
   const nestedSpans = new Map<string, RecursiveFunctionalSpanV0_1>();
   for (const range of componentRanges.values()) {
-    const width = range.end - range.start;
-    for (let start = range.start; start < range.end; start++) {
-      for (let end = start + 2; end <= range.end; end++) {
+    const boundaries = generalized.boundaries.filter((point) => point >= range.start && point <= range.end);
+    for (const start of boundaries) {
+      for (const end of boundaries) {
+        if (end - start < 2) continue;
         if (start === range.start && end === range.end) continue;
         const key = start + ":" + end;
         if (primaryKeys.has(key) || nestedSpans.has(key)) continue;
@@ -212,14 +215,15 @@ export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
   const nested = [...nestedSpans.values()].sort((a, b) =>
     (b.end - b.start) - (a.end - a.start) || a.start - b.start || a.end - b.end);
   const allSpans = [...primarySpans, ...nested];
+  const spans = allSpans.slice(0, MAX_RECURSIVE_SPANS_V0_1);
   const wordLength = points.length;
-  const affixAliases = [...new Set(allSpans
+  const affixAliases = [...new Set(spans
     .filter((span) => span.end === wordLength && span.start > 0 &&
       Array.from(span.surface).length >= 2 && Array.from(span.surface).length <= 6)
     .sort((a, b) => Array.from(b.surface).length - Array.from(a.surface).length || a.start - b.start)
     .map(({ surface }) => "-" + normalized(surface)))].slice(0, 8);
-  const primaryForms = [...new Set(primarySpans.map(({ surface }) => normalized(surface)))];
-  const nestedForms = [...new Set(nested.map(({ surface }) => normalized(surface)))];
+  const primaryForms = [...new Set(spans.slice(0, primarySpans.length).map(({ surface }) => normalized(surface)))];
+  const nestedForms = [...new Set(spans.slice(primarySpans.length).map(({ surface }) => normalized(surface)))];
   const reservedPrimaryForms = primaryForms.slice(0, MAX_RECURSIVE_FORMS_V0_1 - affixAliases.length);
   const lookupForms = [...new Set([
     ...reservedPrimaryForms,
@@ -227,7 +231,7 @@ export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
     ...primaryForms.slice(reservedPrimaryForms.length),
     ...nestedForms,
   ])];
-  const edges = allSpans.flatMap((base) => allSpans.flatMap((expanded) => {
+  const edges = spans.flatMap((base) => spans.flatMap((expanded) => {
     const baseLength = base.end - base.start;
     const expandedLength = expanded.end - expanded.start;
     if (baseLength < 2 || expandedLength <= baseLength ||
@@ -245,14 +249,14 @@ export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
   const capped = lookupForms.length > MAX_RECURSIVE_FORMS_V0_1 ||
     allSpans.length > MAX_RECURSIVE_SPANS_V0_1 || edges.length > MAX_RECURSIVE_EDGES_V0_1;
   return {
-    spans: allSpans.slice(0, MAX_RECURSIVE_SPANS_V0_1),
+    spans,
     lookupForms: lookupForms.slice(0, MAX_RECURSIVE_FORMS_V0_1),
     edges: edges.slice(0, MAX_RECURSIVE_EDGES_V0_1),
     capped,
   };
 }
 
-function sourceSenseKey(source: RecursiveFunctionalSourceSenseV0_1) {
+function sourceSenseKey(source: RecursiveFunctionalSourceReferenceV0_1) {
   return [
     source.family, source.recordId, source.locator, source.form, source.senseId,
     source.senseOrdinal, source.glossOrdinal,
@@ -266,11 +270,11 @@ function sameSourceSense(
   return sourceSenseKey(left) === sourceSenseKey(right);
 }
 
-function relatedAssertionIsWellFormed(
+export function relatedAssertionIsWellFormed(
   source: RecursiveFunctionalSourceSenseV0_1,
   related: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number],
 ) {
-  if (related.entryLocator !== "jsonl://word/" + encodeURIComponent(related.form)) return false;
+  if (source.family !== "Kaikki" || related.entryLocator !== "jsonl://word/" + encodeURIComponent(related.form)) return false;
   const assertion = related.sourceRelationAssertion;
   if (assertion.assertionScope === "SOURCE_RECORD") {
     return assertion.sourceSenseId === null && assertion.sourceSenseOrdinal === null &&
@@ -278,7 +282,9 @@ function relatedAssertionIsWellFormed(
       assertion.sourceAssertionOrdinal !== null;
   }
   if (assertion.assertionScope === "SOURCE_SENSE") {
-    return assertion.sourceSenseIdentityStatus === "VERIFIED" &&
+    return (assertion.sourceSenseIdentityStatus === "VERIFIED"
+      ? assertion.sourceSenseId !== null
+      : assertion.sourceSenseIdentityStatus === "UNKNOWN_OR_NULL") &&
       assertion.sourceSenseId === source.senseId &&
       assertion.sourceSenseOrdinal === source.senseOrdinal &&
       assertion.sourceAssertionOrdinal !== null;
@@ -313,6 +319,11 @@ function validReference(source: RecursiveFunctionalSourceSenseV0_1) {
 const stopWords = new Set([
   "a", "an", "and", "as", "at", "be", "being", "by", "for", "from", "in",
   "into", "is", "it", "of", "on", "or", "the", "their", "them", "to", "with",
+  // Grammatical words shared by unrelated AlbaNet definitions.
+  "apo", "ca", "çdo", "duke", "e", "është", "etj", "i", "iu", "ka", "ku", "me",
+  "më", "mos", "nga", "në", "një", "ose", "pa", "për", "prej", "që", "se",
+  "së", "si", "ta", "te", "të", "u", "veç", "diçka", "diçkaje", "dikush",
+  "only", "just", "merely",
 ]);
 
 function stemToken(token: string) {
@@ -361,23 +372,24 @@ function overlapsFunctionalContent(left: string, right: string) {
   return terms(left).some((term) => !functionalFrameTerms.has(term) && rightTerms.has(term));
 }
 
-function sourceContext(source: RecursiveFunctionalSourceSenseV0_1, all: readonly RecursiveFunctionalSourceSenseV0_1[]) {
-  const inflection = /\bplural of ([\p{L}-]+)\b/iu.exec(source.gloss)?.[1];
-  const inflectionMeanings = inflection
-    ? all.filter((candidate) => candidate.family !== "OEWN" && normalized(candidate.form) === normalized(inflection))
-      .map(({ gloss }) => gloss)
-    : [];
-  return [source.gloss, ...source.synonyms, ...inflectionMeanings].join("; ");
+function sourceContext(source: RecursiveFunctionalSourceSenseV0_1) {
+  const words = [source.gloss, ...source.synonyms]
+    // An inflection label describes grammatical form and supplies no lexical predicate.
+    .filter((gloss) => !/^(?:(?:first|second|third)[ -]person|(?:in)?definite [\p{L}/]+ (?:plural|singular) of)\b/iu.test(gloss))
+    .join("; ");
+  // Keep positive clauses and discard the local scope of a negative phrase.
+  return words.replace(/(?:\b(?:not(?![ -]+(?:only|just|merely)\b)|never|no|without)\b|n['’]t\b)[^,.;:]*?(?=[,.;:]|\b(?:but|yet)\b|$)/giu, "");
 }
 
-function sourceContextReferences(
+function inflectionReferences(
   source: RecursiveFunctionalSourceSenseV0_1,
   all: readonly RecursiveFunctionalSourceSenseV0_1[],
 ) {
-  const inflection = /\bplural of ([\p{L}-]+)\b/iu.exec(source.gloss)?.[1];
-  return inflection
-    ? all.filter((candidate) => candidate.family !== "OEWN" && normalized(candidate.form) === normalized(inflection))
-    : [];
+  const lemma = /\bplural of ([\p{L}-]+)(?![\p{L}-])/iu.exec(source.gloss)?.[1];
+  // Inflection records point to a lemma, not a sense. Keep its meanings
+  // separate and cite only a sense that actually supports a comparison.
+  return lemma ? meaningReferences(lemma, all)
+    .filter((sense) => partOfSpeechClass(sense.partOfSpeech) === "noun") : [];
 }
 
 function meaningReferences(
@@ -407,7 +419,8 @@ function relationEvidenceForPair(
     for (const related of owner.relatedForms) {
       if (normalized(related.form) !== normalized(target.form) || !relatedAssertionIsWellFormed(owner, related)) continue;
       const assertion = related.sourceRelationAssertion;
-      if (assertion.assertionScope === "UNKNOWN_OR_NULL") continue;
+      if (assertion.assertionScope === "UNKNOWN_OR_NULL" ||
+        assertion.sourceSenseIdentityStatus === "UNKNOWN_OR_NULL") continue;
       found.push({
         family: "Kaikki",
         sourceForm: owner.form,
@@ -433,15 +446,13 @@ function relevantComponentSenses(
   base: RecursiveFunctionalSourceSenseV0_1,
   expanded: RecursiveFunctionalSourceSenseV0_1,
   transformation: TransformationV0_1,
-  all: readonly RecursiveFunctionalSourceSenseV0_1[],
 ) {
   if (senses.length <= 3) return senses;
-  const context = [sourceContext(base, all), sourceContext(expanded, all), transformation.label,
+  const context = [sourceContext(base), sourceContext(expanded), transformation.label,
     transformation.contribution ?? ""].join(" ");
   const ranked = senses.map((sense, index) => {
-    const gloss = sourceContext(sense, all);
-    const roleSense = /leadership|leader|head|chief|mayor|principal|manager/iu.test(transformation.label) &&
-      /\b(?:leader|head|chief|mayor|principal|manager|important person)\b/iu.test(gloss);
+    const gloss = sourceContext(sense);
+    const roleSense = transformation.supportingSenses.some((support) => sameSourceSense(sense, support));
     const stateSense = /quality|state|property/iu.test(transformation.label) &&
       /\b(?:state|condition|quality|being|ness|hood|ity)\b/iu.test(gloss);
     const score = Number(roleSense || stateSense) * 100 + Number(overlapsFunctionalContent(gloss, context)) * 10;
@@ -469,6 +480,7 @@ function identityIsUnique(senses: readonly RecursiveFunctionalSourceSenseV0_1[])
 }
 
 function addedSpans(
+  points: readonly string[],
   base: RecursiveFunctionalSpanV0_1,
   expanded: RecursiveFunctionalSpanV0_1,
   allSpans: readonly RecursiveFunctionalSpanV0_1[],
@@ -477,9 +489,9 @@ function addedSpans(
     { start: expanded.start, end: base.start },
     { start: base.end, end: expanded.end },
   ].filter(({ start, end }) => end > start);
-  return candidates.flatMap(({ start, end }) => {
+  return candidates.map(({ start, end }) => {
     const exact = allSpans.find((span) => span.start === start && span.end === end);
-    return exact ? [exact] : [];
+    return exact ?? { surface: points.slice(start, end).join(""), start, end, reductionIds: [] };
   });
 }
 
@@ -503,38 +515,26 @@ function inferTransformation(
   base: RecursiveFunctionalSourceSenseV0_1,
   expanded: RecursiveFunctionalSourceSenseV0_1,
   added: readonly RecursiveFunctionalSourceSenseV0_1[],
-  rootSenses: readonly RecursiveFunctionalSourceSenseV0_1[],
   all: readonly RecursiveFunctionalSourceSenseV0_1[],
   relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[],
   expandsToWholeWord: boolean,
 ) : TransformationV0_1 | null {
-  if (/\b(?:not|never|without|no)\b/iu.test(base.gloss) ||
-    /\b(?:not|never|without|no)\b/iu.test(expanded.gloss)) return null;
-  const baseText = sourceContext(base, all);
-  const expandedText = sourceContext(expanded, all);
-  const wholeText = rootSenses.map((sense) => sourceContext(sense, all)).join("; ");
-  const addedText = added.map((sense) => sourceContext(sense, all)).join("; ");
-  const supportingSenses = [...new Map([
-    ...[base, expanded, ...added, ...rootSenses].flatMap((sense) => sourceContextReferences(sense, all)),
-  ].map((sense) => [sourceSenseKey(sense), sense] as const)).values()];
+  const baseText = sourceContext(base);
+  const expandedText = sourceContext(expanded);
   const basePos = partOfSpeechClass(base.partOfSpeech);
   const expandedPos = partOfSpeechClass(expanded.partOfSpeech);
   const contentOverlap = overlapsFunctionalContent(baseText, expandedText);
-  const wholeIsSelfDirected = /\b(?:self[- ]?directed|oneself|itself|himself|herself|themselves|suicid\w*)\b/iu.test(wholeText);
-  const baseHasActionThatCanBeRedirected = /\b(?:kill|murder)\w*\b/iu.test(baseText + " " + expandedText);
   const evidence = (label: string, contribution: string | null,
-    relationshipStatus: TransformationV0_1["relationshipStatus"] = "SUPPORTED_EXPLORATORY"): TransformationV0_1 => ({
-      label, contribution, supportingSenses, relationEvidence, relationshipStatus,
-    });
-  if (expandsToWholeWord && wholeIsSelfDirected && baseHasActionThatCanBeRedirected &&
-    (basePos === "verb" || basePos === "noun" || expandedPos === "noun")) {
-    return {
-      label: "the existing action or event is directed toward its performer",
-      contribution: "the added written component may redirect the action toward its performer; its independent meaning is unresolved",
-      supportingSenses,
-      relationEvidence,
-      relationshipStatus: "SUPPORTED_EXPLORATORY",
-    };
+    relationshipStatus: TransformationV0_1["relationshipStatus"] = "SUPPORTED_EXPLORATORY",
+    supportingSenses: readonly RecursiveFunctionalSourceSenseV0_1[] = [],
+  ): TransformationV0_1 => ({ label, contribution, supportingSenses, relationEvidence, relationshipStatus });
+  const selfDirected = /\b(?:self[- ]?directed|oneself|itself|himself|herself|themselves|suicid\w*)\b/iu;
+  const lethalAction = /\b(?:kill|murder)\w*\b/iu;
+  if (expandsToWholeWord && selfDirected.test(expandedText) && lethalAction.test(baseText) &&
+    (lethalAction.test(expandedText) || /\bsuicid\w*\b/iu.test(expandedText)) &&
+    (basePos === "verb" || basePos === "noun")) {
+    return evidence("the existing action or event is directed toward its performer",
+      "the added written component may redirect the action toward its performer");
   }
 
   const relatedPointer = relationEvidence.length > 0;
@@ -558,16 +558,13 @@ function inferTransformation(
       "the added component may express relation to the retained domain");
   }
 
-  const leadershipTerm = ["head", "leader", "chief", "mayor", "principal", "manager"];
-  const addedLeadership = hasTerm(addedText, leadershipTerm);
-  const wholeLeadership = hasTerm(wholeText, leadershipTerm);
+  const leadershipRole = /\b(?:leader|chief|mayor|principal|manager|head of|(?:most )?important person)\b/iu;
+  const leaderSense = added.find((sense) => leadershipRole.test(sourceContext(sense)));
   if (basePos === "adj" && expandedPos === "noun" &&
-    addedLeadership && wholeLeadership && overlapsFunctionalContent(baseText, wholeText)) {
-    const leaderSense = added.find((sense) => hasTerm(sourceContext(sense, all), leadershipTerm));
+    leaderSense && leadershipRole.test(expandedText) && contentOverlap) {
     return evidence("a leadership role is specified within the retained domain",
-      leaderSense
-        ? "the source entry includes “" + leaderSense.gloss + "”, which may specify the person leading the retained domain"
-        : "the added component may specify leadership within the retained domain");
+      "the added component may specify leadership within the retained domain",
+      "SUPPORTED_EXPLORATORY", [leaderSense]);
   }
 
   const releaseFrame = /\b(?:from|out of)\b[^.;]{0,100}\b(?:state|closed|folded|covered|shut|contained)\b/iu.test(baseText) ||
@@ -579,24 +576,30 @@ function inferTransformation(
       "the added component may broaden the action's scope in this context");
   }
 
-  const stateContribution = /\b(?:state of being|condition|quality|abstract state)\b/iu.test(expandedText + " " + addedText);
+  const stateFrame = /\b(?:state of being|condition|quality|abstract state)\b/iu;
+  const suffixMeaning = added.find((sense) => stateFrame.test(sourceContext(sense)));
   if (basePos === "adj" && expandedPos === "noun" &&
-    (stateContribution || contentOverlap)) {
-    const suffixMeaning = added.find((sense) => /\b(?:state|condition|quality|being)\b/iu.test(sense.gloss));
+    (contentOverlap || stateFrame.test(expandedText))) {
     return evidence("a quality is expressed as a state, condition, or property",
-      suffixMeaning
-        ? "the related affix entry supports exploring a state or property reading here"
-        : "the added component may express the retained quality as a state or property");
+      "the added component may express the retained quality as a state or property",
+      "SUPPORTED_EXPLORATORY", suffixMeaning ? [suffixMeaning] : []);
   }
 
-  const addedMeaningTerms = terms(addedText);
-  const bodyOrTool = /\b(?:by|with|using|through)\b/iu.test(wholeText) ||
-    addedMeaningTerms.some((term) => terms(wholeText).includes(term));
-  const sameAction = overlapsFunctionalContent(baseText, wholeText);
-  if (added.length > 0 && added.some(({ partOfSpeech }) => partOfSpeechClass(partOfSpeech) === "noun") &&
-    expandedPos === "verb" && bodyOrTool && sameAction) {
-    return evidence("an added entity specifies a participant, body part, or means of the action",
-      "the added component may specify what participates in or enables the action");
+  const nounAdditions = added.filter((sense) => partOfSpeechClass(sense.partOfSpeech) === "noun");
+  if (basePos === "verb" && expandedPos === "verb" && contentOverlap) {
+    const meansPhrases = [...expandedText.matchAll(/\b(?:by|with|using|through)\s+([^,.;:]+)/giu)]
+      .map(([, phrase]) => phrase ?? "");
+    // Bind the means construction to a compatible noun sense in this target
+    // sense. A preposition or an unrelated noun elsewhere is insufficient.
+    for (const component of nounAdditions) {
+      const evidenceSense = [component, ...inflectionReferences(component, all)].find((sense) =>
+        meansPhrases.some((phrase) => overlapsFunctionalContent(sourceContext(sense), phrase)));
+      if (evidenceSense) {
+        return evidence("an added entity specifies a participant, body part, or means of the action",
+          "the added component may specify what participates in or enables the action",
+          "SUPPORTED_EXPLORATORY", [component, evidenceSense]);
+      }
+    }
   }
 
   const sameFunction = contentOverlap && (basePos === expandedPos || relatedPointer);
@@ -665,7 +668,7 @@ function explanationFor(
     relation + certainty + (addition ? " " + addition + "." : "");
 }
 
-function sourceSensePairKey(base: RecursiveFunctionalSourceSenseV0_1, expanded: RecursiveFunctionalSourceSenseV0_1) {
+function sourceSensePairKey(base: RecursiveFunctionalSourceReferenceV0_1, expanded: RecursiveFunctionalSourceReferenceV0_1) {
   return sourceSenseKey(base) + "->" + sourceSenseKey(expanded);
 }
 
@@ -706,7 +709,8 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const edgeSteps: RecursiveFunctionalEmbryoStepV0_1[] = [];
   const edgeStepKeys = new Set<string>();
   let searchCapped = plan.capped;
-  const rootEnd = Array.from(input.word.normalize("NFC")).length;
+  const points = Array.from(input.word.normalize("NFC"));
+  const rootEnd = points.length;
   const prioritizedEdges = plan.edges.map((edge) => {
     const baseCount = meaningReferences(edge.base.surface, allSenses).length;
     const expandedCount = meaningReferences(edge.expanded.surface, allSenses).length;
@@ -722,7 +726,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   for (const { edge } of prioritizedEdges) {
     const baseSenses = meaningReferences(edge.base.surface, allSenses);
     const expandedSenses = meaningReferences(edge.expanded.surface, allSenses);
-    const additions = addedSpans(edge.base, edge.expanded, input.spans);
+    const additions = addedSpans(points, edge.base, edge.expanded, input.spans);
     const addedComponents = additions.map((span) => componentMeanings(span, allSenses));
     const addedSenses = addedComponents.map(({ senses }) => senses);
     for (const base of baseSenses) for (const expanded of expandedSenses) {
@@ -734,12 +738,14 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       const relationEvidence = relationEvidenceForPair(base, expanded);
       const expandsToWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
       const transformation = inferTransformation(base, expanded, addedSenses.flat(),
-        meaningReferences(input.word, allSenses), allSenses, relationEvidence, expandsToWholeWord);
+        allSenses, relationEvidence, expandsToWholeWord);
       if (!transformation) continue;
       const displayedAddedSenses = addedSenses.map((senses) => relevantComponentSenses(
-        senses, base, expanded, transformation, allSenses,
+        senses, base, expanded, transformation,
       ));
-      const contributionIndex = additions.length === 1
+      const supportedIndex = addedSenses.findIndex((senses) =>
+        senses.some((sense) => transformation.supportingSenses.some((support) => sameSourceSense(sense, support))));
+      const contributionIndex = supportedIndex >= 0 ? supportedIndex : additions.length === 1
         ? 0
         : transformation.label.includes("directed toward its performer")
           ? additions.findIndex((span, index) => span.start < edge.base.start &&
@@ -763,8 +769,6 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       });
       const used = [...new Map([
         base, expanded, ...displayedAddedSenses.flat(), ...transformation.supportingSenses,
-        ...sourceContextReferences(base, allSenses), ...sourceContextReferences(expanded, allSenses),
-        ...meaningReferences(input.word, allSenses).flatMap((sense) => sourceContextReferences(sense, allSenses)),
       ].map((sense) => [sourceSenseKey(sense), sense] as const)).values()];
       edgeSteps.push({
         from: edge.base,
@@ -791,53 +795,61 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     end === Array.from(input.word.normalize("NFC")).length);
   if (!rootSpan) return null;
   const wholeWordSenses = meaningReferences(rootSpan.surface, allSenses);
+  const isSpecific = (step: RecursiveFunctionalEmbryoStepV0_1) =>
+    step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" &&
+    step.transformation !== "a functional contribution is retained across the expansion";
+  const orderedSteps = [...edgeSteps].sort((a, b) => Number(isSpecific(b)) - Number(isSpecific(a)));
   const completeKeys = new Set<string>();
   const alternatives: RecursiveFunctionalEmbryoAlternativeV0_1[] = [];
-  for (const first of edgeSteps) for (const second of edgeSteps) {
-    if (first.senseRelationshipStatus !== "SUPPORTED_EXPLORATORY" ||
-      second.senseRelationshipStatus !== "SUPPORTED_EXPLORATORY") continue;
-    if (first.to.start !== second.from.start || first.to.end !== second.from.end ||
-      normalized(first.to.surface) !== normalized(second.from.surface) ||
-      second.to.start !== rootSpan.start || second.to.end !== rootSpan.end) continue;
-    const firstIntermediate = input.sourceSenses.find((sense) =>
-      sourceSenseKey(sense) === sourceSenseKey(first.expandedSense as RecursiveFunctionalSourceSenseV0_1));
-    const secondIntermediate = input.sourceSenses.find((sense) =>
-      sourceSenseKey(sense) === sourceSenseKey(second.baseSense as RecursiveFunctionalSourceSenseV0_1));
-    if (!firstIntermediate || !secondIntermediate || !sameSourceSense(firstIntermediate, secondIntermediate)) continue;
-    if (!senseRestrictionMatches(first.expandedSense, second.expandedSense)) continue;
-    const key = sourceSensePairKey(first.baseSense as RecursiveFunctionalSourceSenseV0_1,
-      first.expandedSense as RecursiveFunctionalSourceSenseV0_1) + "->" +
-      sourceSensePairKey(second.baseSense as RecursiveFunctionalSourceSenseV0_1,
-        second.expandedSense as RecursiveFunctionalSourceSenseV0_1) + "|" + spanKey(first.from) + ":" + spanKey(second.to);
-    if (completeKeys.has(key)) continue;
-    completeKeys.add(key);
-    const steps = [first, second];
-    alternatives.push({
-      status: "COMPLETE_CHAIN",
-      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
-      steps,
-      wholeWordSenses: refs([second.expandedSense as RecursiveFunctionalSourceSenseV0_1]),
-      explanation: steps[0]!.explanation + " " + steps[1]!.explanation +
-        " Together these source-meaning contrasts provide an exploratory chain for “" +
-        input.word + "”" + (wholeWordSenses.length
-          ? "; its whole-word source meaning includes “" + wholeWordSenses.slice(0, 2).map(({ gloss }) => gloss).join("” or “") + "”."
-          : "; the whole-word source meaning remains unavailable.") +
-        " The functional relationship is generated reasoning, not source-reported morphology.",
-      unresolvedTransitions: [],
-      unresolvedComponents: steps.flatMap((step) => step.addedComponents)
-        .filter(({ sourceMeaningMatch }) => sourceMeaningMatch !== "EXACT_FORM")
-        .map(({ span }) => ({ span, meaning: null })),
-    });
-    if (alternatives.length >= MAX_RECURSIVE_ALTERNATIVES_V0_1) break;
+  const firstSteps = orderedSteps.filter((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY");
+  const lastSteps = firstSteps.filter(({ to }) => to.start === rootSpan.start && to.end === rootSpan.end);
+  completeSearch: for (const specificity of [2, 1, 0]) {
+    for (const first of firstSteps) for (const second of lastSteps) {
+      if (Number(isSpecific(first)) + Number(isSpecific(second)) !== specificity) continue;
+      if (first.to.start !== second.from.start || first.to.end !== second.from.end ||
+        normalized(first.to.surface) !== normalized(second.from.surface)) continue;
+      if (sourceSenseKey(first.expandedSense) !== sourceSenseKey(second.baseSense)) continue;
+      if (!senseRestrictionMatches(first.expandedSense, second.expandedSense)) continue;
+      const key = sourceSensePairKey(first.baseSense,
+        first.expandedSense) + "->" +
+        sourceSensePairKey(second.baseSense,
+          second.expandedSense) + "|" + spanKey(first.from) + ":" + spanKey(second.to);
+      if (completeKeys.has(key)) continue;
+      if (alternatives.length >= MAX_RECURSIVE_ALTERNATIVES_V0_1) {
+        searchCapped = true;
+        break completeSearch;
+      }
+      completeKeys.add(key);
+      const steps = [first, second];
+      alternatives.push({
+        status: "COMPLETE_CHAIN",
+        claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        steps,
+        wholeWordSenses: [second.expandedSense],
+        explanation: steps[0]!.explanation + " " + steps[1]!.explanation +
+          " Together these source-meaning contrasts provide an exploratory chain for “" +
+          input.word + "”. The bound whole-word source sense is “" + second.expandedSense.gloss + "”." +
+          " The functional relationship is generated reasoning, not source-reported morphology.",
+        unresolvedTransitions: [],
+        unresolvedComponents: steps.flatMap((step) => step.addedComponents)
+          .filter(({ sourceMeaningMatch }) => sourceMeaningMatch !== "EXACT_FORM")
+          .map(({ span }) => ({ span, meaning: null })),
+      });
+    }
   }
-
   const usedStepKeys = new Set(alternatives.flatMap(({ steps }) => steps.map((step) =>
-    sourceSensePairKey(step.baseSense as RecursiveFunctionalSourceSenseV0_1,
-      step.expandedSense as RecursiveFunctionalSourceSenseV0_1) + "|" + spanKey(step.from) + "|" + spanKey(step.to),
+    sourceSensePairKey(step.baseSense,
+      step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to),
   )));
-  for (const step of edgeSteps) {
-    const key = sourceSensePairKey(step.baseSense as RecursiveFunctionalSourceSenseV0_1,
-      step.expandedSense as RecursiveFunctionalSourceSenseV0_1) + "|" + spanKey(step.from) + "|" + spanKey(step.to);
+  const chainIntermediates = new Set(alternatives.map(({ steps }) => spanKey(steps[0]!.to)));
+  const partialScore = (step: RecursiveFunctionalEmbryoStepV0_1) =>
+    Number(chainIntermediates.has(spanKey(step.from)) || chainIntermediates.has(spanKey(step.to))) * 4 +
+    Number(isSpecific(step)) * 2 +
+    Number(step.baseSense.family === step.expandedSense.family);
+  const orderedPartials = [...orderedSteps].sort((a, b) => partialScore(b) - partialScore(a));
+  for (const step of orderedPartials) {
+    const key = sourceSensePairKey(step.baseSense,
+      step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to);
     if (usedStepKeys.has(key)) continue;
     const reachesWholeWord = step.to.start === rootSpan.start && step.to.end === rootSpan.end;
     const unresolvedTransitions = reachesWholeWord ? [] : [{
@@ -847,12 +859,16 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
         ? "No whole-word source sense is available to compare with this intermediate sense."
         : "No compatible second transition was established for this exact intermediate source sense.",
     }];
+    if (alternatives.length >= MAX_RECURSIVE_ALTERNATIVES_V0_1) {
+      searchCapped = true;
+      break;
+    }
     alternatives.push({
       status: "PARTIAL_CHAIN",
       claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
       steps: [step],
       wholeWordSenses: reachesWholeWord
-        ? refs([step.expandedSense as RecursiveFunctionalSourceSenseV0_1])
+        ? [step.expandedSense]
         : refs(wholeWordSenses),
       explanation: step.explanation + (unresolvedTransitions.length
         ? " The next transition to “" + input.word + "” remains unresolved."
@@ -862,13 +878,10 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
         sourceMeaningMatch !== "EXACT_FORM")
         .map(({ span }) => ({ span, meaning: null })),
     });
-    if (alternatives.length >= MAX_RECURSIVE_ALTERNATIVES_V0_1) {
-      searchCapped = true;
-      break;
-    }
   }
   const sorted = alternatives.sort((a, b) =>
     Number(b.status === "COMPLETE_CHAIN") - Number(a.status === "COMPLETE_CHAIN") ||
+    b.steps.filter(isSpecific).length - a.steps.filter(isSpecific).length ||
     a.steps[0]!.from.start - b.steps[0]!.from.start ||
     a.steps[0]!.from.end - b.steps[0]!.from.end ||
     a.steps.map(({ baseSense }) => baseSense.recordId + ":" + baseSense.senseOrdinal + ":" + baseSense.glossOrdinal).join("|")

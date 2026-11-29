@@ -556,6 +556,10 @@ it("renders recursive functional steps, source senses, and unresolved component 
   expect(section).toHaveTextContent("vend → vendos → vendosje");
   expect(section).toHaveTextContent("Possible contribution · inferred");
   expect(section).toHaveTextContent("Source-reported meaning");
-  expect(section).toHaveTextContent("Unknown/Null; useful reasoning from other available information is retained.");
-  expect(section).toHaveTextContent("no single interpretation is selected and the user decides");
+  expect(section).toHaveTextContent("Independent meaning unresolved.");
+  expect(section).toHaveTextContent("The user decides among the alternatives.");
+  const disclosure = screen.getAllByText("Reasoning trace and source evidence")[0]?.closest("details");
+  expect(disclosure).not.toHaveAttribute("open");
+  expect(disclosure).toHaveTextContent("jsonl://word/vend/match/0");
+  expect(section.querySelector("li > ol > li > p")).toHaveTextContent("a location or destination becomes a role in the action.");
 });

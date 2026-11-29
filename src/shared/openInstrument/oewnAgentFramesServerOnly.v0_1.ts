@@ -181,11 +181,11 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
         if (!initial || !/^[a-z]+(?:[ -][a-z]+){0,2}$/u.test(lemma)) return [];
         const entry = await lexicalEntry(lemma, initial);
         if (!entry) return [];
-        const byPos = (["n", "v"] as const).map((pos) =>
+        const senses = (["n", "v"] as const).flatMap((pos) =>
           (entry[pos]?.sense ?? []).map((sense, senseOrdinal) => ({ ...sense, lemma, senseOrdinal, pos })),
         );
-        if (byPos.some((senses) => senses.length > 4)) capped = true;
-        return byPos.flatMap((senses) => senses.slice(0, 4));
+        if (senses.length > 8) capped = true;
+        return senses.slice(0, 8);
       }));
       const results: GeneralizedSourceSenseV0_1[] = [];
       // Load one category at a time per request. Keep the legacy lookups and

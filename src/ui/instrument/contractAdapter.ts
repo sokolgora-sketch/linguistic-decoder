@@ -28,7 +28,10 @@ import {
 } from "@/shared/openInstrument/nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  MAX_RECURSIVE_RELATED_FORMS_V0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
+  recursiveRelatedFormSchemaV0_1,
+  relatedAssertionIsWellFormed,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 import type { AlbanianSourceLinkedComponentReadingV0_1 } from "@/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
 import { normalizePrinciplesToLabels } from "@/v1/principles.vocab.v0.1";
@@ -3773,45 +3776,21 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
               typeof synonym === "string" && synonym.length > 0 && synonym.length <= 240)
           : [];
         const relatedForms = (Array.isArray(fact.relatedForms) ? fact.relatedForms : []).flatMap((related) => {
-          if (!isRecord(related) || typeof related.form !== "string" ||
-            (related.relation !== "SOURCE_RELATED_FORM" && related.relation !== "SOURCE_DERIVED_FORM") ||
-            typeof related.entryLocator !== "string" || !isRecord(related.sourceRelationAssertion)) return [];
-          const assertion = related.sourceRelationAssertion;
-          if (!Array.isArray(assertion.reasonCodes) || !assertion.reasonCodes.every((code) =>
-            typeof code === "string" && code.length <= 120)) return [];
-          const normalizedAssertion = {
-            assertionScope: assertion.assertionScope,
-            sourceSenseId: assertion.sourceSenseId,
-            sourceSenseOrdinal: assertion.sourceSenseOrdinal,
-            sourceSenseIdentityStatus: assertion.sourceSenseIdentityStatus,
-            sourceAssertionOrdinal: assertion.sourceAssertionOrdinal,
-            reasonCodes: assertion.reasonCodes,
-          };
-          const recordScoped = assertion.assertionScope === "SOURCE_RECORD" &&
-            assertion.sourceSenseId === null && assertion.sourceSenseOrdinal === null &&
-            assertion.sourceSenseIdentityStatus === "NOT_APPLICABLE" &&
-            Number.isInteger(assertion.sourceAssertionOrdinal);
-          const senseScoped = assertion.assertionScope === "SOURCE_SENSE" &&
-            assertion.sourceSenseIdentityStatus === "VERIFIED" &&
-            assertion.sourceSenseOrdinal === source.senseOrdinal && assertion.sourceSenseId === source.senseId &&
-            Number.isInteger(assertion.sourceAssertionOrdinal);
-          const unknown = assertion.assertionScope === "UNKNOWN_OR_NULL" &&
-            assertion.sourceSenseIdentityStatus === "UNKNOWN_OR_NULL" &&
-            assertion.sourceSenseId === null && assertion.sourceSenseOrdinal === null;
-          return recordScoped || senseScoped || unknown
-            ? [{ form: related.form, relation: related.relation, entryLocator: related.entryLocator,
-                sourceRelationAssertion: normalizedAssertion }]
-            : [];
+          const parsedRelation = recursiveRelatedFormSchemaV0_1.safeParse(related);
+          return parsedRelation.success && relatedAssertionIsWellFormed(source, parsedRelation.data)
+            ? [parsedRelation.data] : [];
         });
         return JSON.stringify(source.synonyms) === JSON.stringify(synonyms) &&
-          JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms);
+          JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1));
       });
       if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound) {
         try {
           const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
           // Replay verifies the client projection against its supplied identity-bound evidence; it does not authenticate source bytes.
-          if (result && JSON.stringify(result) === JSON.stringify(recursiveOptional.result)) {
-            safeRecursive = { input: parsed.data, result };
+          const supplied = JSON.stringify(recursiveOptional.result);
+          const neutralResult = projectNeutralInterpretationNodeV2(result);
+          if (result && (JSON.stringify(result) === supplied || JSON.stringify(neutralResult) === supplied)) {
+            safeRecursive = { input: parsed.data, result: neutralResult };
           }
         } catch {
           // Malformed recursive reasoning is isolated from the rest of the lexical reading.
