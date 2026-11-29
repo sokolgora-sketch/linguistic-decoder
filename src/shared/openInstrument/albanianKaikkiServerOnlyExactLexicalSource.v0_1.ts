@@ -282,6 +282,10 @@ export type AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1 = Readonly<{
   providerId: typeof ALBANIAN_KAIKKI_SERVER_ONLY_EXACT_LEXICAL_SOURCE_PROVIDER_ID_V0_1;
   runtimeBoundary: "SERVER_ONLY";
   query: (query: unknown) => Promise<AlbanianKaikkiExactLexicalSourceLookupResultV0_1>;
+  findExpansionPairs?: (unit: string, position: "prefix" | "suffix") => Promise<readonly Readonly<{
+    base: string;
+    expanded: string;
+  }>[]>;
   queryWithMetrics: (
     query: unknown,
   ) => Promise<Readonly<{
@@ -338,6 +342,54 @@ const productionSourceIdentityV0_1: SourceIdentityV0_1 = Object.freeze({
 
 const sourceIndexPromisesV0_1 = new Map<string, Promise<SourceIndexStateV0_1>>();
 const sourceIndexInitializationCountsV0_1 = new Map<string, number>();
+
+// Both arrays reuse keys from the verified exact index. They are built once on demand.
+type ExpansionKeyOrder = { prefix?: string[]; suffix?: string[] };
+const expansionKeyOrders = new WeakMap<SourceIndexStateV0_1, ExpansionKeyOrder>();
+const MAX_EXPANSION_KEYS_EXAMINED = 64;
+const MAX_EXPANSION_PAIRS = 12;
+
+function compareExpansionKey(left: string, right: string, position: "prefix" | "suffix", partial = false) {
+  const length = Math.min(left.length, right.length);
+  for (let i = 0; i < length; i++) {
+    const a = left.charCodeAt(position === "prefix" ? i : left.length - i - 1);
+    const b = right.charCodeAt(position === "prefix" ? i : right.length - i - 1);
+    if (a !== b) return a - b;
+  }
+  return partial && left.length >= right.length ? 0 : left.length - right.length;
+}
+
+function findExpansionPairs(index: SourceIndexStateV0_1, unit: string, position: "prefix" | "suffix") {
+  if (!/^\p{L}{1,6}$/u.test(unit)) return [];
+  const orders = expansionKeyOrders.get(index) ?? {};
+  expansionKeyOrders.set(index, orders);
+  const keys = orders[position] ??= [...index.byLookupKey.keys()]
+    .filter((key) => /^\p{L}{3,24}$/u.test(key))
+    .sort((a, b) => compareExpansionKey(a, b, position));
+  const bound = (upper: boolean) => {
+    let low = 0;
+    let high = keys.length;
+    while (low < high) {
+      const mid = low + Math.floor((high - low) / 2);
+      const comparison = compareExpansionKey(keys[mid]!, unit, position, true);
+      if (comparison < 0 || (upper && comparison === 0)) low = mid + 1;
+      else high = mid;
+    }
+    return low;
+  };
+  const start = bound(false);
+  const size = bound(true) - start;
+  const count = Math.min(size, MAX_EXPANSION_KEYS_EXAMINED);
+  const pairs: { base: string; expanded: string }[] = [];
+  for (let i = 0; i < count; i++) {
+    const expanded = keys[start + Math.floor(i * size / count)]!;
+    const base = position === "prefix" ? expanded.slice(unit.length) : expanded.slice(0, -unit.length);
+    if (base.length >= 2 && index.byLookupKey.has(base)) pairs.push({ base, expanded });
+  }
+  // Sample the full matched range before capping, so its first subfamily cannot fill the result.
+  return pairs.length <= MAX_EXPANSION_PAIRS ? pairs : Array.from({ length: MAX_EXPANSION_PAIRS }, (_, i) =>
+    pairs[Math.floor(i * pairs.length / MAX_EXPANSION_PAIRS)]!);
+}
 
 type RawRecordV0_1 = Readonly<Record<string, unknown>>;
 
@@ -958,6 +1010,12 @@ function indexedProviderV0_1(
     runtimeBoundary: "SERVER_ONLY" as const,
     query: async (query: unknown) => (await queryWithMetrics(query)).result,
     queryWithMetrics,
+    async findExpansionPairs(unit: string, position: "prefix" | "suffix") {
+      const index = await getSourceIndexV0_1(sourcePath, sourceIdentity, diagnosticContext);
+      if (!sameSourceFileFingerprintV0_1(index.sourceFileFingerprint,
+        sourceFileFingerprintV0_1(await stat(sourcePath)))) return [];
+      return findExpansionPairs(index, lookupKeyV0_1(unit), position);
+    },
   });
 }
 

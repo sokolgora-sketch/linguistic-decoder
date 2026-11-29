@@ -251,7 +251,7 @@ export function PrimaryAlbanianReadingCardV0_1({
         </section>
       ) : null}
 
-      {recursiveDiscovery?.alternatives.length ? (
+      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length) ? (
         <section
           aria-label="Recursive functional development hypotheses"
           data-testid="primary-albanian-recursive-functional-discovery"
@@ -261,6 +261,39 @@ export function PrimaryAlbanianReadingCardV0_1({
           <p className="mt-1 text-xs text-[#d8bb7a]">
             These are exploratory functional hypotheses. The user decides among the alternatives.
           </p>
+          {recursiveDiscovery.contributionInvestigations?.length ? (
+            <ul data-testid="primary-albanian-functional-contributions" className="mt-2 space-y-2">
+              {recursiveDiscovery.contributionInvestigations.map((candidate, index) => (
+                <li key={`${candidate.unit.start}:${candidate.unit.end}:${index}`} className="min-w-0 rounded border border-[#40361f] p-2">
+                  <p className="font-semibold">{candidate.unit.surface} · Possible functional contribution</p>
+                  <p>{candidate.explanation}</p>
+                  <p className="mt-1 text-xs">
+                    {candidate.observedTargetContrast ? "The target has a compatible source meaning." :
+                      "The proposed development remains open for comparison."} Independent meaning unresolved.
+                  </p>
+                  <details className="mt-1 text-xs">
+                    <summary className="cursor-pointer">Compare source meanings and alternatives</summary>
+                    {candidate.supportingComparisons.map(({ base, expanded, functionalChange }, comparisonIndex) => (
+                      <p key={`support:${comparisonIndex}`}>
+                        {base.form} “{base.gloss}” → {expanded.form} “{expanded.gloss}”. {functionalChange}. {base.locator} · {expanded.locator}
+                      </p>
+                    ))}
+                    {candidate.competingComparisons.map(({ base, expanded, functionalChange }, comparisonIndex) => (
+                      <p key={`competing:${comparisonIndex}`}>
+                        Other possible use: {base.form} “{base.gloss}” → {expanded.form} “{expanded.gloss}”. {functionalChange}. {base.locator} · {expanded.locator}
+                      </p>
+                    ))}
+                    {candidate.targetComparisons.map(({ sense, compatibility }, senseIndex) => (
+                      <p key={`target:${senseIndex}`}>
+                        Target sense · {compatibility.toLocaleLowerCase("en")} · “{sense.gloss}” · {sense.family} · {sense.locator}
+                      </p>
+                    ))}
+                    <p>Base source · {candidate.baseMeaning.family} · {candidate.baseMeaning.locator}</p>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          ) : null}
           <ol className="mt-2 space-y-3">
             {recursiveDiscovery.alternatives.map((alternative, index) => (
               <li key={`${alternative.status}:${index}`} className="min-w-0 rounded border border-[#40361f] p-2">

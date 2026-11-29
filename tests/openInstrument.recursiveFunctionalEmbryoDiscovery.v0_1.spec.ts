@@ -1,6 +1,7 @@
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveContributionUnitsV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
@@ -36,6 +37,57 @@ function input(word: string, sourceSenses: RecursiveFunctionalSourceSenseV0_1[])
 }
 
 describe("recursive functional embryo discovery v0.1", () => {
+  test("keeps the PU span and source sense without treating Albanian grammatical overlap as retained function", () => {
+    const value = input("PUNËTOR", [
+      sourceSense("pu", "noun", "metal radioaktiv dhe mineral"),
+      sourceSense("punë", "noun", "veprimtari dhe profesion"),
+      sourceSense("punëtor", "noun", "njeri në një profesion", 0),
+      sourceSense("punëtor", "noun", "koloni insektesh", 1),
+    ]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value);
+    expect(value.spans).toContainEqual(expect.objectContaining({ surface: "PU", start: 0, end: 2 }));
+    expect(result?.alternatives.flatMap(({ steps }) => steps)).not.toContainEqual(expect.objectContaining({
+      from: expect.objectContaining({ surface: "PU" }),
+    }));
+    expect(result?.alternatives.flatMap(({ steps }) => steps)).toContainEqual(expect.objectContaining({
+      from: expect.objectContaining({ surface: "PUNË" }),
+      expandedSense: expect.objectContaining({ gloss: "njeri në një profesion" }),
+    }));
+    expect(result?.wholeWordSenses.map(({ gloss }) => gloss)).toContain("koloni insektesh");
+  });
+
+  test("derives an event contribution from distinct families and applies it before comparing the target senses", () => {
+    const value = input("VENDOSJE", [sourceSense("vendos", "verb", "to decide")]);
+    const unit = planRecursiveContributionUnitsV0_1(value.word, value.spans, value.sourceSenses)
+      .find(({ unit }) => unit.surface === "JE")!.unit;
+    const pair = (base: string, baseGloss: string, expandedGloss: string) => ({
+      base: [sourceSense(base, "verb", baseGloss)],
+      expanded: [sourceSense(base + "je", "noun", expandedGloss)],
+    });
+    const hapPair = pair("hap", "to open", "opening");
+    hapPair.expanded.push(sourceSense("hapje", "verb", "to spread across a wide area", 1));
+    const familyComparisons = [{ unit, pairs: [
+      hapPair,
+      pair("përhap", "to spread", "spreading"),
+      pair("vras", "to wound", "wounding"),
+    ] }];
+    const withEvidence = { ...value, familyComparisons };
+    const unresolved = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withEvidence)?.contributionInvestigations?.[0];
+    expect(unresolved?.explanation).toContain("an event, process, or result of the action “to decide”");
+    expect(unresolved?.supportingComparisons.map(({ base }) => base.form)).toEqual(["hap", "vras"]);
+    expect(unresolved?.competingComparisons.map(({ expanded }) => expanded.gloss)).toContain("to spread across a wide area");
+    expect(unresolved?.independentMeaning).toBeNull();
+    expect(unresolved?.targetComparisons).toEqual([]);
+    const observed = buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...withEvidence, sourceSenses: [...value.sourceSenses,
+      sourceSense("vendosje", "noun", "decision"), sourceSense("vendosje", "adj", "unrelated adjective", 1),
+    ] })?.contributionInvestigations?.[0];
+    expect(observed?.targetComparisons.map(({ compatibility }) => compatibility)).toEqual(["UNRESOLVED", "CONFLICTING"]);
+    expect(observed?.explanation).toBe(unresolved?.explanation);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)?.contributionInvestigations).toBeUndefined();
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, familyComparisons: [
+      { unit, pairs: [pair("vendos", "to place", "placement")] },
+    ] })).toBeNull();
+  });
   test("joins two transitions only through the same intermediate sense and keeps alternatives", () => {
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(input("vetëvrasje", [
       sourceSense("vras", "verb", "to kill"),

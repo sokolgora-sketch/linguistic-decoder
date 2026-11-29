@@ -39,7 +39,9 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  MAX_RECURSIVE_FAMILY_PAIRS_V0_1,
   MAX_RECURSIVE_RELATED_FORMS_V0_1,
+  planRecursiveContributionUnitsV0_1,
   recursiveRelatedFormSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   relatedAssertionIsWellFormed,
@@ -3919,6 +3921,45 @@ function recursiveAlbaNetSensesV0_1(
   );
 }
 
+async function collectRecursiveFamilyComparisons(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1,
+): Promise<NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["familyComparisons"]>> {
+  const retrieve = provider.findExpansionPairs;
+  if (!retrieve) return [];
+  const groups: NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["familyComparisons"]> = [];
+  const root = generalizedFormKeyV0_1(input.word);
+  for (const { base, unit, position } of planRecursiveContributionUnitsV0_1(input.word, input.spans, input.sourceSenses)) {
+    const baseKey = generalizedFormKeyV0_1(base.surface);
+    const unitKey = generalizedFormKeyV0_1(unit.surface);
+    const candidates = await retrieve(unitKey, position).catch(() => []);
+    const eligible = candidates.filter(({ base: otherBase, expanded }) => {
+      if (expanded === root || otherBase.startsWith(baseKey) || otherBase.endsWith(baseKey) ||
+        baseKey.startsWith(otherBase) || baseKey.endsWith(otherBase)) return false;
+      const boundary = Array.from(position === "prefix" ? unitKey : otherBase).length;
+      return planGeneralizedFunctionalDiscoveryV0_1(expanded)?.boundaries.includes(boundary);
+    }).slice(0, MAX_RECURSIVE_FAMILY_PAIRS_V0_1);
+    const sensesFor = async (form: string) => {
+      const lookup = await provider.queryWithMetrics(form).catch(() => null);
+      if (!lookup || lookup.result.status !== "MATCHES_FOUND" ||
+        lookup.metrics.indexedLookupBytesRead > MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1) return [];
+      return recursiveKaikkiSensesV0_1(form, lookup.result.facts)
+        .filter((sense) => /^(?:verb|noun|adj|adjective)$/u.test(sense.partOfSpeech ?? ""))
+        .slice(0, 4).map((sense) => ({
+          ...sense, synonyms: sense.synonyms.slice(0, 24),
+          relatedForms: sense.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1),
+        }));
+    };
+    const pairs = [];
+    for (const candidate of eligible) {
+      const [base, expanded] = await Promise.all([sensesFor(candidate.base), sensesFor(candidate.expanded)]);
+      if (base.length && expanded.length) pairs.push({ base, expanded });
+    }
+    if (pairs.length) groups.push({ unit, pairs });
+  }
+  return groups;
+}
+
 async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   word: string;
   targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
@@ -4004,6 +4045,13 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     sourceSenses: boundedDirect,
     sourceLimitsReached,
   };
+  const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
+    await collectRecursiveFamilyComparisons(recursiveInput, input.provider);
+  if (familyComparisons.length) {
+    const withComparisons = { ...recursiveInput, familyComparisons };
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons);
+    if (result?.contributionInvestigations?.length) return { input: withComparisons, result };
+  }
   const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
   return result ? { input: recursiveInput, result } : undefined;
 }

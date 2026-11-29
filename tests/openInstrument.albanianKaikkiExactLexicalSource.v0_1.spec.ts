@@ -4810,6 +4810,23 @@ describe("real Albanian exact lexical source integration v0.1", () => {
     });
   });
 
+  it("finds prefix and suffix expansions through independently indexed forms", async () => {
+    const records = ["hap", "hapje", "përhap", "përhapje", "vras", "vrasje", "askundje"].map((word) => ({
+      word, lang_code: "sq" as const, pos: "noun", senses: [{ glosses: [word] }], sounds: [],
+    }));
+    await withSyntheticSourceFileV0_1(records, async ({ provider }) => {
+      expect(await provider.findExpansionPairs?.("JE", "suffix")).toEqual([
+        { base: "hap", expanded: "hapje" }, { base: "përhap", expanded: "përhapje" },
+        { base: "vras", expanded: "vrasje" },
+      ]);
+      expect(await provider.findExpansionPairs?.("për", "prefix")).toEqual([
+        { base: "hap", expanded: "përhap" }, { base: "hapje", expanded: "përhapje" },
+      ]);
+      expect(await provider.findExpansionPairs?.(".*", "suffix")).toEqual([]);
+      expect((await provider.queryWithMetrics("hapje")).metrics.indexInitializationCount).toBe(1);
+    });
+  });
+
   it("preserves Ë, ë, and Y lookup identity and returns explicit Null for a miss", async () => {
     await withSyntheticSourceFileV0_1(indexedFixtureRecordsV0_1, async ({ provider }) => {
       const decomposedDrite = await provider.query("DRIT" + "E\u0308");

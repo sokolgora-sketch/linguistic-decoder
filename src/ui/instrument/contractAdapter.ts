@@ -3783,7 +3783,11 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         return JSON.stringify(source.synonyms) === JSON.stringify(synonyms) &&
           JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1));
       });
-      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound) {
+      // Cross-family comparisons here are Kaikki lookups. Their form, span and sense identities
+      // are checked by the same deterministic replay as the local transitions.
+      const comparisonSourcesBound = parsed.success && (parsed.data.familyComparisons ?? []).every(({ pairs }) =>
+        pairs.every(({ base, expanded }) => [...base, ...expanded].every(({ family }) => family === "Kaikki")));
+      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound && comparisonSourcesBound) {
         try {
           const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
           // Replay verifies the client projection against its supplied identity-bound evidence; it does not authenticate source bytes.
