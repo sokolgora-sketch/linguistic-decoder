@@ -1,11 +1,14 @@
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  buildIntegratedFunctionalReasoningV0_1,
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
+import { buildGeneralizedFunctionalDiscoveryV0_1 } from "../src/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
+import { buildIndependentFunctionalCompositionV0_1, type IndependentCompositionInputV0_1 } from "../src/shared/openInstrument/independentFunctionalComposition.v0_1";
 
 function sourceSense(
   form: string,
@@ -38,6 +41,156 @@ function input(word: string, sourceSenses: RecursiveFunctionalSourceSenseV0_1[])
 }
 
 describe("recursive functional embryo discovery v0.1", () => {
+  test("connects compatible generalized evidence to an exact recursive target sense without selecting a winner", () => {
+    const general = {
+      word: "RIPUNOJ",
+      targets: [
+        { family: "Kaikki" as const, form: "ripunoj", gloss: "work again", partOfSpeech: "verb", senseId: null,
+          senseOrdinal: 0, glossOrdinal: 0, recordId: "kaikki-albanian-jsonl:word=ripunoj:ordinal=0", locator: "jsonl://word/ripunoj/match/0" },
+        { family: "Kaikki" as const, form: "ripunoj", gloss: "not to work again", partOfSpeech: "verb", senseId: null,
+          senseOrdinal: 1, glossOrdinal: 0, recordId: "kaikki-albanian-jsonl:word=ripunoj:ordinal=0", locator: "jsonl://word/ripunoj/match/0" },
+      ],
+      comparisons: [], sourceLimitsReached: false,
+      components: [
+        { family: "Kaikki" as const, form: "ri-", gloss: "denotes repetition. re-, again", partOfSpeech: "prefix", senseId: null,
+          senseOrdinal: 0, glossOrdinal: 0, recordId: "kaikki-albanian-jsonl:word=ri-:ordinal=0", locator: "jsonl://word/ri-/match/0" },
+        { family: "Kaikki" as const, form: "punoj", gloss: "to work", partOfSpeech: "verb", senseId: null,
+          senseOrdinal: 0, glossOrdinal: 0, recordId: "kaikki-albanian-jsonl:word=punoj:ordinal=0", locator: "jsonl://word/punoj/match/0" },
+        { family: "Kaikki" as const, form: "puno", gloss: "to work", partOfSpeech: "verb", senseId: null,
+          senseOrdinal: 0, glossOrdinal: 0, recordId: "kaikki-albanian-jsonl:word=puno:ordinal=0", locator: "jsonl://word/puno/match/0" },
+      ],
+    };
+    const generalized = buildGeneralizedFunctionalDiscoveryV0_1(general)!;
+    const recursiveInput = input("RIPUNOJ", [...general.components, ...general.targets].map((source) => ({
+      ...source, family: "Kaikki" as const, synonyms: [], relatedForms: [],
+    })));
+    expect(recursiveInput.spans).toContainEqual(generalized.alternatives[0]?.components[0]?.span);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput)!;
+    const integrated = buildIntegratedFunctionalReasoningV0_1(recursiveInput, recursive, {
+      generalized: { input: general, result: generalized },
+    });
+
+    expect(generalized.alternatives[0]?.result).toBe("work again");
+    expect(generalized.alternatives[0]?.targetComparisons.map(({ status }) => status)).toEqual(["compatible", "conflicting"]);
+    expect(integrated.connections).toHaveLength(1);
+    expect(integrated.connections[0]).toMatchObject({
+      operation: "GENERALIZED_FUNCTIONAL_DISCOVERY",
+      functionalBridgeStatus: "COMPATIBLE",
+      target: { form: "ripunoj", gloss: "work again", senseOrdinal: 0 },
+    });
+    expect(integrated.connections[0]?.components).toContainEqual(expect.objectContaining({
+      span: expect.objectContaining({ surface: "RI", start: 0, end: 2 }),
+      sourceForm: "ri-",
+      sourceMeaning: "denotes repetition. re-, again",
+    }));
+    expect(integrated.connections[0]?.explanation).toContain("work again");
+    expect(integrated.connections[0]?.claimStatus).toBe("EXPLORATORY_FUNCTIONAL_HYPOTHESIS");
+    expect(integrated.smallerUnitInvestigations).toContainEqual(expect.objectContaining({
+      span: expect.objectContaining({ surface: "RI" }),
+      evidenceScope: "SOURCE_REPORTED_COMPONENT",
+      minimality: "SMALLER_THAN_WHOLE_WORD; MINIMALITY_UNRESOLVED",
+    }));
+    expect(integrated.noSingleWinner).toBe(true);
+    expect(integrated.userDecisionPosture).toBe("user_decides");
+    expect(integrated.automaticInterpretationSelection).toBe("DISABLED");
+
+    const corrupted = buildIntegratedFunctionalReasoningV0_1(recursiveInput, recursive, {
+      generalized: { input: general, result: { ...generalized, alternatives: [] } },
+    });
+    expect(corrupted.connections).toEqual([]);
+
+    const compatibleAlternative = generalized.alternatives.find((alternative) =>
+      alternative.targetComparisons.some(({ status }) => status === "compatible"));
+    const requiredComponents = compatibleAlternative?.components.filter((component) => component !== null) ?? [];
+    expect(requiredComponents).toHaveLength(2);
+    const missingSource = requiredComponents[1]!.source;
+    const missingBindingInput = {
+      ...recursiveInput,
+      sourceSenses: recursiveInput.sourceSenses.filter((source) =>
+        !(source.family === missingSource.family && source.form === missingSource.form &&
+          source.partOfSpeech === missingSource.partOfSpeech && source.recordId === missingSource.recordId &&
+          source.locator === missingSource.locator && source.senseId === missingSource.senseId &&
+          source.senseOrdinal === missingSource.senseOrdinal && source.glossOrdinal === missingSource.glossOrdinal &&
+          source.gloss === missingSource.gloss)),
+    };
+    const partialJoin = buildIntegratedFunctionalReasoningV0_1(missingBindingInput, recursive, {
+      generalized: { input: general, result: generalized },
+    });
+    const partialConnections = partialJoin.connections.filter((connection) =>
+      connection.operation === "GENERALIZED_FUNCTIONAL_DISCOVERY" && connection.target.gloss === "work again");
+    expect(partialConnections.length).toBeGreaterThan(0);
+    expect(partialConnections.every((connection) => connection.functionalBridgeStatus === "UNRESOLVED")).toBe(true);
+    expect(partialConnections[0]).toMatchObject({ action: null, interaction: null, changedState: null });
+    expect(partialConnections[0]?.components.some(({ sourceReference }) => sourceReference === null)).toBe(true);
+    expect(partialConnections[0]?.alternatives.join(" ")).toContain("exact binding");
+  });
+
+  test("keeps a joint operation partial when a required written component span is unavailable", () => {
+    const target = {
+      form: "abcd", partOfSpeech: "noun" as const,
+      sourceRecordId: "kaikki-albanian-jsonl:word=abcd:ordinal=0", entryLocator: "jsonl://word/abcd/match/0",
+      senses: [{ senseId: "abcd-0", glosses: ["collaboration"] }],
+    };
+    const operationInput: IndependentCompositionInputV0_1 = {
+      inputForm: "ABCD",
+      target,
+      lexicalRecords: [
+        { form: "ab", partOfSpeech: "adv", sourceRecordId: "kaikki-albanian-jsonl:word=ab:ordinal=0",
+          entryLocator: "jsonl://word/ab/match/0", senses: [{ senseId: "ab-0", glosses: ["together", "jointly"] }] },
+        { form: "cd", partOfSpeech: "noun", sourceRecordId: "kaikki-albanian-jsonl:word=cd:ordinal=0",
+          entryLocator: "jsonl://word/cd/match/0", senses: [{ senseId: "cd-0", glosses: ["work"] }] },
+      ],
+      comparisons: [{ lemma: "collaboration", senseId: "collaboration%1:04:01::", synsetId: "01207646-n",
+        definition: "act of working jointly" }],
+    };
+    const operation = buildIndependentFunctionalCompositionV0_1(operationInput)!;
+    expect(operation.alternatives).toHaveLength(2);
+    const value = input("ABCD", [sourceSense("abcd", "noun", "collaboration")]);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const operations = { independentComposition: operation, independentCompositionInput: operationInput };
+    const complete = buildIntegratedFunctionalReasoningV0_1(value, recursive, operations);
+    expect(complete.connections).toHaveLength(2);
+    expect(complete.connections[0]).toMatchObject({
+      operation: "JOINT_PARTICIPATION", functionalBridgeStatus: "COMPATIBLE",
+    });
+
+    const missingActivitySpan = { ...value, spans: value.spans.filter(({ surface }) => surface !== "CD") };
+    const partial = buildIntegratedFunctionalReasoningV0_1(missingActivitySpan, recursive, operations);
+    expect(operation.alternatives).toHaveLength(2);
+    expect(partial.connections).toHaveLength(1);
+    expect(partial.connections.every((connection) => connection.functionalBridgeStatus === "UNRESOLVED")).toBe(true);
+    expect(partial.connections[0]).toMatchObject({
+      operation: "JOINT_PARTICIPATION", functionalBridgeStatus: "UNRESOLVED",
+      action: null, interaction: null, changedState: null,
+    });
+    expect(partial.connections[0]?.components).toHaveLength(2);
+    expect(partial.connections[0]?.components.every(({ sourceReference }) => sourceReference !== null)).toBe(true);
+    expect(partial.connections[0]?.components.map(({ role }) => role)).toEqual(["joint modifier", "joint modifier"]);
+    expect(partial.connections[0]?.alternatives.join(" ")).toContain("shared activity");
+  });
+
+  test.each([
+    ["clap one's hands or shout after performances", "to hit, strike, clap, tap", "hand", "object of the action"],
+    ["cut with a blade", "to cut", "blade", "means used in the action"],
+  ])("binds the action and noun in a single target definition clause: %s", (definition, verb, noun, role) => {
+    const value = input("DUARTROKAS", [
+      sourceSense("duar", "noun", "indefinite nominative/accusative plural of dorë"),
+      sourceSense("dorë", "noun", noun), sourceSense("dorë", "noun", "ability", 1),
+      sourceSense("trokas", "verb", verb), sourceSense("trokas", "verb", "to approach", 1),
+      sourceSense("duartrokas", "verb", "to applaud"),
+    ]);
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const frame = { family: "OEWN" as const, form: "applaud", partOfSpeech: "verb", senseId: "applaud%2:32:00::",
+      recordId: "00000001-v", locator: "oewn:2025:00000001-v#applaud%2:32:00::", senseOrdinal: 0, glossOrdinal: 0 };
+    const compare = (gloss: string) => buildIntegratedFunctionalReasoningV0_1(value, result, { predicateFrames: [{ ...frame, gloss }] });
+    const connections = compare(definition).connections;
+    expect(connections).toHaveLength(1);
+    expect(connections[0]).toMatchObject({ operation: "PREDICATE_ARGUMENT_COMPOSITION",
+      components: [{ sourceMeaning: verb }, { role, sourceForm: "dorë", span: { surface: "DUAR" }, sourceMeaning: noun }] });
+    expect(compare("approach the gate or lift a " + noun).connections).toEqual([]);
+    expect(compare("never " + definition).connections).toEqual([]);
+  });
+
   test("keeps the PU span and source sense without treating Albanian grammatical overlap as retained function", () => {
     const value = input("PUNËTOR", [
       sourceSense("pu", "noun", "metal radioaktiv dhe mineral"),

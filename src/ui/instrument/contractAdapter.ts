@@ -28,6 +28,7 @@ import {
 } from "@/shared/openInstrument/nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  buildIntegratedFunctionalReasoningV0_1, predicateFramesSchemaV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
   MAX_RECURSIVE_RELATED_FORMS_V0_1,
@@ -3757,10 +3758,14 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
     const optionalVoiceEvidence = isRecord(recursiveOptional) ? recursiveOptional.voiceEvidence : undefined;
     const optionalVoiceTruncation = isRecord(recursiveOptional) && isRecord(recursiveOptional.result)
       ? recursiveOptional.result.voiceInvestigationsTruncated : undefined;
+    const optionalIntegrated = isRecord(recursiveOptional) && isRecord(recursiveOptional.result)
+      ? recursiveOptional.result.integratedFunctionalReasoning : undefined;
     if (isRecord(recursiveOptional) && isRecord(recursiveOptional.result)) {
-      const { voiceInvestigations: ignoredVoice, voiceInvestigationsTruncated: ignoredTruncation, ...coreResult } = recursiveOptional.result;
+      const { voiceInvestigations: ignoredVoice, voiceInvestigationsTruncated: ignoredTruncation,
+        integratedFunctionalReasoning: ignoredIntegrated, ...coreResult } = recursiveOptional.result;
       void ignoredVoice;
       void ignoredTruncation;
+      void ignoredIntegrated;
       recursiveOptional.result = coreResult;
     }
     if (isRecord(recursiveOptional) && isRecord(recursiveOptional.input) && isRecord(recursiveOptional.result) &&
@@ -3860,6 +3865,40 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             result: { ...safeRecursive.result, voiceInvestigations: expected.investigations,
               voiceInvestigationsTruncated: expected.truncated },
           };
+        }
+      }
+    }
+    if (isRecord(safeRecursive) && isRecord(safeRecursive.result) && optionalIntegrated !== undefined) {
+      const parsed = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse(safeRecursive.input);
+      if (parsed.success && parsed.data.word === discovery.inputWord) {
+        try {
+          const recursiveResult = safeRecursive.result as unknown as Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[1];
+          const frames = predicateFramesSchemaV0_1.safeParse(isRecord(recursiveOptional) ? recursiveOptional.predicateFrames : undefined);
+          const expected = buildIntegratedFunctionalReasoningV0_1(parsed.data, recursiveResult, {
+            predicateFrames: frames.success ? frames.data : undefined,
+            generalized: safeGeneralized,
+            independentComposition: reading.independentFunctionalComposition,
+            independentCompositionInput: reading.independentFunctionalCompositionInput,
+            nativeDomainToAgent: reading.nativeDomainToAgent,
+            nativeDomainToAgentSourceDerivedInput: reading.nativeDomainToAgentSourceDerivedInput,
+            nativeDomainToAgentComponentReading: reading.sourceLinkedComponentReading,
+            nativeCognitiveStateToContent: reading.nativeCognitiveStateToContent,
+            nativeCognitiveStateToContentSourceInput: reading.nativeCognitiveStateToContentSourceInput,
+            nativeSeparativeEventToState: reading.nativeSeparativeEventToState,
+            nativeSeparativeEventToStateInput: reading.nativeSeparativeEventToStateInput,
+          });
+          const sameIntegrated = JSON.stringify(expected) === JSON.stringify(optionalIntegrated) ||
+            JSON.stringify(projectNeutralInterpretationNodeV2(expected)) === JSON.stringify(optionalIntegrated);
+          if (sameIntegrated) safeRecursive = {
+            ...safeRecursive,
+            ...(frames.success ? { predicateFrames: frames.data } : {}),
+            result: {
+              ...safeRecursive.result,
+              integratedFunctionalReasoning: projectNeutralInterpretationNodeV2(expected),
+            },
+          };
+        } catch {
+          // Invalid optional integration is isolated from the rest of the lexical reading.
         }
       }
     }

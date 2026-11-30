@@ -42,6 +42,7 @@ export function PrimaryAlbanianReadingCardV0_1({
   const independentComposition = reading?.independentFunctionalComposition;
   const generalized = reading?.generalizedFunctionalDiscovery?.result;
   const recursiveDiscovery = reading?.recursiveFunctionalEmbryoDiscovery?.result;
+  const integratedReasoning = recursiveDiscovery?.integratedFunctionalReasoning;
   const recursiveVoiceEvidence = (reading?.recursiveFunctionalEmbryoDiscovery as NonNullable<typeof reading>["recursiveFunctionalEmbryoDiscovery"] & {
     voiceEvidence?: readonly Readonly<{ sourceRecordId: string; soundIndex: number; rawIpa: string | null;
       status: "SUPPORTED" | "NULL"; voicePath: readonly string[]; reasonCodes: readonly string[] }>[];
@@ -255,7 +256,9 @@ export function PrimaryAlbanianReadingCardV0_1({
         </section>
       ) : null}
 
-      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length || recursiveDiscovery.voiceInvestigations?.length) ? (
+      {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length ||
+        recursiveDiscovery.voiceInvestigations?.length || integratedReasoning?.connections.length ||
+        integratedReasoning?.smallerUnitInvestigations.length) ? (
         <section
           aria-label="Recursive functional development hypotheses"
           data-testid="primary-albanian-recursive-functional-discovery"
@@ -265,6 +268,56 @@ export function PrimaryAlbanianReadingCardV0_1({
           <p className="mt-1 text-xs text-[#d8bb7a]">
             These are exploratory functional hypotheses. The user decides among the alternatives.
           </p>
+          {integratedReasoning?.connections.length ? (
+            <div data-testid="primary-albanian-integrated-functional-reasoning" className="mt-3 space-y-2">
+              <h4 className="font-semibold text-[#f5e8c8]">Connected component functions and whole-word meanings</h4>
+              {integratedReasoning.connections.map((connection, index) => (
+                <article key={`${connection.operation}:${connection.target.recordId}:${connection.target.senseOrdinal}:${connection.target.glossOrdinal}:${index}`}
+                  className="min-w-0 rounded border border-[#514126] bg-[#211a10] p-2">
+                  <p className="font-semibold">{connection.target.form} · “{connection.target.gloss}”</p>
+                  <p className="mt-1">{connection.explanation}</p>
+                  <ul className="mt-1 space-y-1 text-xs">
+                    {connection.components.map((component, componentIndex) => (
+                      <li key={`${component.span.start}:${component.span.end}:${component.sourceReference?.recordId ?? component.evidenceReference ?? "unbound"}:${componentIndex}`}>
+                        {component.sourceReference ? "Source-reported component" : "Exploratory functional candidate"} · written span “{component.span.surface}” ({component.span.start}–{component.span.end}) · {component.sourceReference ? `source form “${component.sourceForm}” · “${component.sourceMeaning}” · ` : ""}{component.role}.
+                        {component.contributionHypothesis ? ` Functional inference: ${component.contributionHypothesis}` : " Contribution remains unresolved."}
+                        {component.sourceReference ? <span> Source identity: {component.sourceReference.recordId} · {component.sourceReference.locator} · sense {component.sourceReference.senseOrdinal + 1}, gloss {component.sourceReference.glossOrdinal + 1}.</span> :
+                          <span> Evidence reference: {component.evidenceReference ?? "Unknown"}.</span>}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs">Recursive comparison: {connection.recursiveRelationship.toLocaleLowerCase("en").replaceAll("_", " ")}.</p>
+                  {connection.voiceHypotheses.length ? (
+                    <details className="mt-1 text-xs"><summary className="cursor-pointer">Contextual Voice hypotheses</summary>
+                      {connection.voiceHypotheses.map((candidate, voiceIndex) => (
+                        <p key={`${candidate.voice}:${candidate.sourcePosition}:${voiceIndex}`}>{candidate.voice} at written position {candidate.sourcePosition + 1}: {candidate.explanation}</p>
+                      ))}
+                    </details>
+                  ) : null}
+                  <details className="mt-1 text-xs"><summary className="cursor-pointer">Alternatives and comparison evidence</summary>
+                    {connection.alternatives.map((alternative, alternativeIndex) => <p key={alternativeIndex}>{alternative}</p>)}
+                  </details>
+                </article>
+              ))}
+            </div>
+          ) : null}
+          {integratedReasoning?.smallerUnitInvestigations.length ? (
+            <details data-testid="primary-albanian-smaller-functional-units" className="mt-3 min-w-0 [overflow-wrap:anywhere]">
+              <summary className="cursor-pointer font-semibold">Smaller functional unit investigations</summary>
+              <ul className="mt-2 space-y-2 text-xs">
+                {integratedReasoning.smallerUnitInvestigations.map((candidate, index) => (
+                  <li key={`${candidate.span.start}:${candidate.span.end}:${candidate.role}:${index}`}>
+                    <p><span className="font-semibold">“{candidate.span.surface}”</span> · {candidate.role} · {candidate.evidenceScope.toLocaleLowerCase("en").replaceAll("_", " ")}.</p>
+                    {candidate.sourceReference ? <p>Source form “{candidate.sourceForm}” reports “{candidate.sourceMeaning ?? "Unknown"}”.</p> : <p>Independent source meaning: Unknown or unresolved.</p>}
+                    {candidate.evidenceReference ? <p>Evidence reference: {candidate.evidenceReference}.</p> : null}
+                    <p>{candidate.contributionHypothesis ?? "A functional contribution has not been resolved."}</p>
+                    {candidate.alternatives.map((alternative, alternativeIndex) => <p key={alternativeIndex}>{alternative}</p>)}
+                    <p>Smaller than the whole word; minimality is unresolved.</p>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
           {recursiveDiscovery.contributionInvestigations?.length ? (
             <ul data-testid="primary-albanian-functional-contributions" className="mt-2 space-y-2">
               {recursiveDiscovery.contributionInvestigations.map((candidate, index) => (

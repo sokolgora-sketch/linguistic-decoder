@@ -39,6 +39,7 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
   type RecursiveVoiceEvidenceV0_1,
@@ -355,6 +356,7 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
     input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
     result: RecursiveFunctionalEmbryoDiscoveryV0_1;
     voiceEvidence?: RecursiveVoiceEvidenceV0_1;
+    predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
   }>;
   sourceLinkedComparison?: AlbanianSourceLinkedComparisonV0_1 | null;
   /** Additive product bridge; this never upgrades source evidence into morphology or proof. */
@@ -3975,6 +3977,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
   result: RecursiveFunctionalEmbryoDiscoveryV0_1;
   voiceEvidence?: RecursiveVoiceEvidenceV0_1;
+    predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
 }> | undefined> {
   if (input.sourceStatus.status === "NOT_QUERIED") return undefined;
   const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
@@ -4290,9 +4293,18 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     if (contextualRecursive) {
       const voiceInvestigation = investigateRecursiveVoicesV0_1(
         contextualRecursive.input, contextualRecursive.result, contextualVoiceEvidence);
-      contextualRecursive = { ...contextualRecursive, result: { ...contextualRecursive.result,
+      const contextualResult = { ...contextualRecursive.result,
         voiceInvestigations: voiceInvestigation.investigations,
-        voiceInvestigationsTruncated: voiceInvestigation.truncated } };
+        voiceInvestigationsTruncated: voiceInvestigation.truncated };
+      const integratedFunctionalReasoning = buildIntegratedFunctionalReasoningV0_1(
+        contextualRecursive.input, contextualResult, {
+          generalized: generalizedDiscovery,
+          nativeSeparativeEventToState,
+          nativeSeparativeEventToStateInput,
+        });
+      contextualRecursive = { ...contextualRecursive, result: {
+        ...contextualResult, integratedFunctionalReasoning,
+      } };
       recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
     }
     return Object.freeze({
@@ -4477,26 +4489,6 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         primaryAnalyses: input.analyses,
         provider: input.provider,
       });
-  if (contextualRecursive) {
-    const componentEvidence = sourceLinkedComponentReading?.components.flatMap((component) =>
-      component.pronunciationVariants.map((variant) => ({
-        sourceRecordId: component.sourceRecordId, soundIndex: variant.soundIndex,
-        rawIpa: variant.rawIpa, status: variant.status, voicePath: variant.voicePath, reasonCodes: variant.reasonCodes,
-      })));
-    const parsed = recursiveVoiceEvidenceSchemaV0_1.safeParse([
-      ...(contextualRecursive.voiceEvidence ?? []), ...(componentEvidence ?? []),
-    ].slice(0, 24));
-    const fallback = recursiveVoiceEvidenceSchemaV0_1.safeParse(contextualRecursive.voiceEvidence ?? []);
-    const availableEvidence = parsed.success ? parsed : fallback;
-    if (availableEvidence.success) {
-      const voiceInvestigation = investigateRecursiveVoicesV0_1(
-        contextualRecursive.input, contextualRecursive.result, availableEvidence.data);
-      contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence.data,
-        result: { ...contextualRecursive.result, voiceInvestigations: voiceInvestigation.investigations,
-          voiceInvestigationsTruncated: voiceInvestigation.truncated } };
-      recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
-    }
-  }
   const independentFunctionalCompositionInput = oewnArchivePath &&
     input.sourceStatus.status === "MATCHES_FOUND" && hasValidUniqueAlbanianSourceRecordIdV0_1(primary, input.facts)
     ? await discoverIndependentCompositionInput({ word: input.word, primary, provider: input.provider, oewnArchivePath })
@@ -4546,6 +4538,47 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         ),
       )
     : null;
+  if (contextualRecursive) {
+    const componentEvidence = sourceLinkedComponentReading?.components.flatMap((component) =>
+      component.pronunciationVariants.map((variant) => ({
+        sourceRecordId: component.sourceRecordId, soundIndex: variant.soundIndex,
+        rawIpa: variant.rawIpa, status: variant.status, voicePath: variant.voicePath, reasonCodes: variant.reasonCodes,
+      })));
+    const parsed = recursiveVoiceEvidenceSchemaV0_1.safeParse([
+      ...(contextualRecursive.voiceEvidence ?? []), ...(componentEvidence ?? []),
+    ].slice(0, 24));
+    const fallback = recursiveVoiceEvidenceSchemaV0_1.safeParse(contextualRecursive.voiceEvidence ?? []);
+    const availableEvidence = parsed.success ? parsed.data : fallback.success ? fallback.data : null;
+    if (availableEvidence) {
+      const voiceInvestigation = investigateRecursiveVoicesV0_1(
+        contextualRecursive.input, contextualRecursive.result, availableEvidence);
+      const voiceResult = { ...contextualRecursive.result, voiceInvestigations: voiceInvestigation.investigations,
+        voiceInvestigationsTruncated: voiceInvestigation.truncated };
+      const lemmas = predicateComparisonLemmasV0_1(voiceResult);
+      const predicateFrames = oewnArchivePath && lemmas.length
+        ? (await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, oewnArchivePath)).senses
+          .filter((sense) => sense.partOfSpeech === "verb")
+        : [];
+      const integratedFunctionalReasoning = buildIntegratedFunctionalReasoningV0_1(
+        contextualRecursive.input, voiceResult, {
+          predicateFrames,
+          generalized: generalizedDiscovery,
+          independentComposition: independentFunctionalComposition ?? undefined,
+          independentCompositionInput: independentFunctionalCompositionInput,
+          nativeDomainToAgent,
+          nativeDomainToAgentSourceDerivedInput,
+          nativeDomainToAgentComponentReading: sourceLinkedComponentReading,
+          nativeCognitiveStateToContent,
+          nativeCognitiveStateToContentSourceInput,
+          nativeSeparativeEventToState,
+          nativeSeparativeEventToStateInput,
+        });
+      contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence, ...(predicateFrames.length ? { predicateFrames } : {}), result: {
+        ...voiceResult, integratedFunctionalReasoning,
+      } };
+      recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
+    }
+  }
   const targetRoleFunctionalBridge = input.sourceStatus.status === "MATCHES_FOUND"
     ? buildTargetRoleAgentFunctionalBridgeV0_1({
         targetFact: primary,
