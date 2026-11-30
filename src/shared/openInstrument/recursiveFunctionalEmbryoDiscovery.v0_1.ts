@@ -1670,6 +1670,9 @@ type IntegratedConnectionDraftV0_1 = Readonly<{
   operationExplanation: string;
   alternatives: readonly string[];
   agentFrameIdentities?: readonly string[];
+  requiredComponentRoles?: readonly string[];
+  boundComponentRoles?: readonly string[];
+  unboundComponentRoles?: readonly string[];
 }>;
 
 const exactSourceReference = (source: RecursiveFunctionalSourceSenseV0_1): RecursiveFunctionalSourceReferenceV0_1 => ({
@@ -1827,6 +1830,22 @@ export function buildIntegratedFunctionalReasoningV0_1(
     if (!wholeSense(draft.target) || !draft.components.length ||
       draft.components.some(({ span }) => !input.spans.some((candidate) => sameIntegratedStructure(candidate, span)) ||
         span.end - span.start >= Array.from(input.word.normalize("NFC")).length)) return;
+    const boundRoles = new Set(draft.boundComponentRoles ?? draft.components
+      .filter(({ sourceReference }) => sourceReference !== null).map(({ role }) => role));
+    const missingRoles = (draft.requiredComponentRoles ?? []).filter((role) => !boundRoles.has(role));
+    if (missingRoles.length) {
+      const unboundRoles = [...new Set([...(draft.unboundComponentRoles ?? []), ...missingRoles])].join(", ");
+      drafts.push({
+        ...draft,
+        functionalBridgeStatus: "UNRESOLVED",
+        action: null,
+        interaction: null,
+        changedState: null,
+        operationExplanation: `This integrated ${draft.operation} reading remains partial because required component bindings are unresolved for ${unboundRoles}.`,
+        alternatives: [...draft.alternatives, `An exact binding for ${unboundRoles} remains unresolved.`],
+      });
+      return;
+    }
     drafts.push(draft);
   };
 
@@ -1934,14 +1953,19 @@ export function buildIntegratedFunctionalReasoningV0_1(
               return target ? [target] : [];
             }) ?? [];
             const components: IntegratedComponentDraftV0_1[] = [];
+            const unboundComponentRoles: string[] = [];
+            const boundComponentRoles: string[] = [];
             for (const item of [
               { evidence: alternative.modifier, role: "joint modifier", contribution: alternative.modifier.record.senses[alternative.modifier.senseOrdinal]?.glosses.join(" / ") ?? null },
               { evidence: alternative.activity, role: "shared activity", contribution: alternative.activity.record.senses[alternative.activity.senseOrdinal]?.glosses.join(" / ") ?? null },
             ]) {
               const sense = item.evidence.record.senses[item.evidence.senseOrdinal];
               const span = sourceSpan(input, item.evidence.surface);
-              if (!sense || !span) continue;
-              if (span.start !== item.evidence.start || span.end !== item.evidence.end) continue;
+              if (!sense || !span || span.start !== item.evidence.start || span.end !== item.evidence.end) {
+                unboundComponentRoles.push(item.role);
+                continue;
+              }
+              const beforeBinding = components.length;
               for (const [glossOrdinal, gloss] of sense.glosses.entries()) {
                 const record = item.evidence.record;
                 const sourceReference = { family: "Kaikki" as const, form: record.form, partOfSpeech: record.partOfSpeech,
@@ -1951,6 +1975,8 @@ export function buildIntegratedFunctionalReasoningV0_1(
                   sourceMeaning: sourceReference.gloss, evidenceReference: null,
                   contributionHypothesis: item.contribution });
               }
+              if (components.length === beforeBinding) unboundComponentRoles.push(item.role);
+              else boundComponentRoles.push(item.role);
             }
             for (const target of targetRefs) addDraft({
               operation: "JOINT_PARTICIPATION", functionalBridgeStatus: "COMPATIBLE", target, components,
@@ -1959,6 +1985,9 @@ export function buildIntegratedFunctionalReasoningV0_1(
               changedState: target.gloss,
               operationExplanation: alternative.explanation,
               alternatives: alternative.unresolved.map(({ surface }) => `The remaining span “${surface}” has no assigned function.`),
+              requiredComponentRoles: ["joint modifier", "shared activity"],
+              boundComponentRoles,
+              unboundComponentRoles,
             });
           }
         }
@@ -1989,18 +2018,32 @@ export function buildIntegratedFunctionalReasoningV0_1(
               })();
               if (!target) continue;
               const components: IntegratedComponentDraftV0_1[] = [];
-              for (const component of alternative.components) {
-                if (!component) continue;
+              const unboundComponentRoles: string[] = [];
+              const boundComponentRoles: string[] = [];
+              for (const [componentIndex, component] of alternative.components.entries()) {
+                if (!component) {
+                  unboundComponentRoles.push(`component ${componentIndex + 1}`);
+                  continue;
+                }
                 const source = component.source;
                 const refMatches = input.sourceSenses.filter((row) => row.family === source.family &&
                   row.form === source.form && row.partOfSpeech === source.partOfSpeech && row.recordId === source.recordId &&
                   row.locator === source.locator && row.senseId === source.senseId && row.senseOrdinal === source.senseOrdinal &&
                   row.glossOrdinal === source.glossOrdinal && row.gloss === source.gloss);
-                if (refMatches.length !== 1 || !input.spans.some((span) => sameIntegratedStructure(span, component.span))) continue;
+                const spanBound = input.spans.some((span) => sameIntegratedStructure(span, component.span));
+                if (refMatches.length !== 1 || !spanBound) {
+                  unboundComponentRoles.push(component.contribution ?? `component ${componentIndex + 1}`);
+                  if (spanBound) components.push({ span: { ...component.span, reductionIds: [...component.span.reductionIds] },
+                    role: component.contribution ?? "component function", sourceForm: component.span.surface,
+                    sourceReference: null, sourceMeaning: null, evidenceReference: null,
+                    contributionHypothesis: component.contribution });
+                  continue;
+                }
                 components.push({ span: { ...component.span, reductionIds: [...component.span.reductionIds] },
                   role: component.contribution ?? "component function", sourceForm: source.form,
                   sourceReference: exactSourceReference(refMatches[0]!), sourceMeaning: source.gloss, evidenceReference: null,
                   contributionHypothesis: component.contribution });
+                boundComponentRoles.push(`component ${componentIndex + 1}`);
               }
               const statusAlternative = targetComparison.status;
               if (statusAlternative === "conflicting") continue;
@@ -2013,6 +2056,9 @@ export function buildIntegratedFunctionalReasoningV0_1(
                 operationExplanation: targetComparison.semanticBridge ?? alternative.result,
                 alternatives: [statusAlternative === "compatible" ? "The target comparison is compatible in this projection." :
                   `The target comparison remains ${statusAlternative}.`],
+                requiredComponentRoles: ["component 1", "component 2"],
+                boundComponentRoles,
+                unboundComponentRoles,
               });
             }
           }
@@ -2063,7 +2109,8 @@ export function buildIntegratedFunctionalReasoningV0_1(
     if (!smaller.has(key)) smaller.set(key, candidate);
   };
 
-  for (const { agentFrameIdentities, ...rawDraft } of drafts) {
+  for (const { agentFrameIdentities, requiredComponentRoles: _requiredComponentRoles,
+    boundComponentRoles: _boundComponentRoles, unboundComponentRoles: _unboundComponentRoles, ...rawDraft } of drafts) {
     const draft = { ...rawDraft, components: [...rawDraft.components] };
     // A parallel family supports the ending only for the exact base/target
     // sense pair and the same agent frame used by this operation.

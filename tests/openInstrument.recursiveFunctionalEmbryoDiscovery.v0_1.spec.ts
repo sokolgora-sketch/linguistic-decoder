@@ -8,6 +8,7 @@ import {
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 import { buildGeneralizedFunctionalDiscoveryV0_1 } from "../src/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
+import { buildIndependentFunctionalCompositionV0_1, type IndependentCompositionInputV0_1 } from "../src/shared/openInstrument/independentFunctionalComposition.v0_1";
 
 function sourceSense(
   form: string,
@@ -97,6 +98,75 @@ describe("recursive functional embryo discovery v0.1", () => {
       generalized: { input: general, result: { ...generalized, alternatives: [] } },
     });
     expect(corrupted.connections).toEqual([]);
+
+    const compatibleAlternative = generalized.alternatives.find((alternative) =>
+      alternative.targetComparisons.some(({ status }) => status === "compatible"));
+    const requiredComponents = compatibleAlternative?.components.filter((component) => component !== null) ?? [];
+    expect(requiredComponents).toHaveLength(2);
+    const missingSource = requiredComponents[1]!.source;
+    const missingBindingInput = {
+      ...recursiveInput,
+      sourceSenses: recursiveInput.sourceSenses.filter((source) =>
+        !(source.family === missingSource.family && source.form === missingSource.form &&
+          source.partOfSpeech === missingSource.partOfSpeech && source.recordId === missingSource.recordId &&
+          source.locator === missingSource.locator && source.senseId === missingSource.senseId &&
+          source.senseOrdinal === missingSource.senseOrdinal && source.glossOrdinal === missingSource.glossOrdinal &&
+          source.gloss === missingSource.gloss)),
+    };
+    const partialJoin = buildIntegratedFunctionalReasoningV0_1(missingBindingInput, recursive, {
+      generalized: { input: general, result: generalized },
+    });
+    const partialConnections = partialJoin.connections.filter((connection) =>
+      connection.operation === "GENERALIZED_FUNCTIONAL_DISCOVERY" && connection.target.gloss === "work again");
+    expect(partialConnections.length).toBeGreaterThan(0);
+    expect(partialConnections.every((connection) => connection.functionalBridgeStatus === "UNRESOLVED")).toBe(true);
+    expect(partialConnections[0]).toMatchObject({ action: null, interaction: null, changedState: null });
+    expect(partialConnections[0]?.components.some(({ sourceReference }) => sourceReference === null)).toBe(true);
+    expect(partialConnections[0]?.alternatives.join(" ")).toContain("exact binding");
+  });
+
+  test("keeps a joint operation partial when a required written component span is unavailable", () => {
+    const target = {
+      form: "abcd", partOfSpeech: "noun" as const,
+      sourceRecordId: "kaikki-albanian-jsonl:word=abcd:ordinal=0", entryLocator: "jsonl://word/abcd/match/0",
+      senses: [{ senseId: "abcd-0", glosses: ["collaboration"] }],
+    };
+    const operationInput: IndependentCompositionInputV0_1 = {
+      inputForm: "ABCD",
+      target,
+      lexicalRecords: [
+        { form: "ab", partOfSpeech: "adv", sourceRecordId: "kaikki-albanian-jsonl:word=ab:ordinal=0",
+          entryLocator: "jsonl://word/ab/match/0", senses: [{ senseId: "ab-0", glosses: ["together", "jointly"] }] },
+        { form: "cd", partOfSpeech: "noun", sourceRecordId: "kaikki-albanian-jsonl:word=cd:ordinal=0",
+          entryLocator: "jsonl://word/cd/match/0", senses: [{ senseId: "cd-0", glosses: ["work"] }] },
+      ],
+      comparisons: [{ lemma: "collaboration", senseId: "collaboration%1:04:01::", synsetId: "01207646-n",
+        definition: "act of working jointly" }],
+    };
+    const operation = buildIndependentFunctionalCompositionV0_1(operationInput)!;
+    expect(operation.alternatives).toHaveLength(2);
+    const value = input("ABCD", [sourceSense("abcd", "noun", "collaboration")]);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const operations = { independentComposition: operation, independentCompositionInput: operationInput };
+    const complete = buildIntegratedFunctionalReasoningV0_1(value, recursive, operations);
+    expect(complete.connections).toHaveLength(2);
+    expect(complete.connections[0]).toMatchObject({
+      operation: "JOINT_PARTICIPATION", functionalBridgeStatus: "COMPATIBLE",
+    });
+
+    const missingActivitySpan = { ...value, spans: value.spans.filter(({ surface }) => surface !== "CD") };
+    const partial = buildIntegratedFunctionalReasoningV0_1(missingActivitySpan, recursive, operations);
+    expect(operation.alternatives).toHaveLength(2);
+    expect(partial.connections).toHaveLength(1);
+    expect(partial.connections.every((connection) => connection.functionalBridgeStatus === "UNRESOLVED")).toBe(true);
+    expect(partial.connections[0]).toMatchObject({
+      operation: "JOINT_PARTICIPATION", functionalBridgeStatus: "UNRESOLVED",
+      action: null, interaction: null, changedState: null,
+    });
+    expect(partial.connections[0]?.components).toHaveLength(2);
+    expect(partial.connections[0]?.components.every(({ sourceReference }) => sourceReference !== null)).toBe(true);
+    expect(partial.connections[0]?.components.map(({ role }) => role)).toEqual(["joint modifier", "joint modifier"]);
+    expect(partial.connections[0]?.alternatives.join(" ")).toContain("shared activity");
   });
 
   test.each([
