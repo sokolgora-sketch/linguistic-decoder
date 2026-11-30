@@ -4271,6 +4271,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     : [undefined, undefined];
   const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
   let contextualRecursive = recursiveDiscovery;
+  let contextualVoiceEvidence: ReturnType<typeof recursiveVoiceEvidenceSchemaV0_1.parse> = [];
   if (recursiveDiscovery) {
     const parsed = recursiveVoiceEvidenceSchemaV0_1.safeParse(input.analyses.slice(0, 24).map((analysis) => ({
       sourceRecordId: analysis.sourceRecordId, soundIndex: analysis.soundIndex,
@@ -4278,16 +4279,22 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       reasonCodes: analysis.reasonCodes,
     })));
     const voiceEvidence = parsed.success ? parsed.data : [];
-    const voiceInvestigation = investigateRecursiveVoicesV0_1(recursiveDiscovery.input, recursiveDiscovery.result, voiceEvidence);
-    contextualRecursive = { ...recursiveDiscovery, voiceEvidence, result: { ...recursiveDiscovery.result,
-      voiceInvestigations: voiceInvestigation.investigations,
-      voiceInvestigationsTruncated: voiceInvestigation.truncated } };
+    contextualVoiceEvidence = voiceEvidence;
+    contextualRecursive = { ...recursiveDiscovery, voiceEvidence };
   }
   let recursiveFields = contextualRecursive
     ? { recursiveFunctionalEmbryoDiscovery: contextualRecursive }
     : {};
 
   if (!primary) {
+    if (contextualRecursive) {
+      const voiceInvestigation = investigateRecursiveVoicesV0_1(
+        contextualRecursive.input, contextualRecursive.result, contextualVoiceEvidence);
+      contextualRecursive = { ...contextualRecursive, result: { ...contextualRecursive.result,
+        voiceInvestigations: voiceInvestigation.investigations,
+        voiceInvestigationsTruncated: voiceInvestigation.truncated } };
+      recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
+    }
     return Object.freeze({
       status: "NULL",
       ...generalizedFields,
@@ -4470,19 +4477,21 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         primaryAnalyses: input.analyses,
         provider: input.provider,
       });
-  if (contextualRecursive && sourceLinkedComponentReading) {
-    const componentEvidence = sourceLinkedComponentReading.components.flatMap((component) =>
+  if (contextualRecursive) {
+    const componentEvidence = sourceLinkedComponentReading?.components.flatMap((component) =>
       component.pronunciationVariants.map((variant) => ({
         sourceRecordId: component.sourceRecordId, soundIndex: variant.soundIndex,
         rawIpa: variant.rawIpa, status: variant.status, voicePath: variant.voicePath, reasonCodes: variant.reasonCodes,
       })));
     const parsed = recursiveVoiceEvidenceSchemaV0_1.safeParse([
-      ...(contextualRecursive.voiceEvidence ?? []), ...componentEvidence,
+      ...(contextualRecursive.voiceEvidence ?? []), ...(componentEvidence ?? []),
     ].slice(0, 24));
-    if (parsed.success) {
+    const fallback = recursiveVoiceEvidenceSchemaV0_1.safeParse(contextualRecursive.voiceEvidence ?? []);
+    const availableEvidence = parsed.success ? parsed : fallback;
+    if (availableEvidence.success) {
       const voiceInvestigation = investigateRecursiveVoicesV0_1(
-        contextualRecursive.input, contextualRecursive.result, parsed.data);
-      contextualRecursive = { ...contextualRecursive, voiceEvidence: parsed.data,
+        contextualRecursive.input, contextualRecursive.result, availableEvidence.data);
+      contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence.data,
         result: { ...contextualRecursive.result, voiceInvestigations: voiceInvestigation.investigations,
           voiceInvestigationsTruncated: voiceInvestigation.truncated } };
       recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
