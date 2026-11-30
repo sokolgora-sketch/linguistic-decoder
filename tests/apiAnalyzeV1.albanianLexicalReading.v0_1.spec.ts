@@ -621,7 +621,16 @@ describe("analyze-v1 Albanian lexical reading reachability", () => {
     const recursive = discovery.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
     expect(recursive.result).toMatchObject({ status: "SUPPORTED", alternatives: [], wholeWordSenses: [],
       contributionInvestigations: [expect.objectContaining({ independentMeaning: null, applicability: "SPECULATIVE_ANALOGY" })] });
-    const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+    const targetEvidence = discovery.sourceIpaSevenVoiceAnalyses.slice(0, 24).map((analysis: any) => ({
+      sourceRecordId: analysis.sourceRecordId, soundIndex: analysis.soundIndex,
+      rawIpa: analysis.rawIpa, status: analysis.status, voicePath: analysis.voicePath,
+      reasonCodes: analysis.reasonCodes,
+    }));
+    expect(recursive.voiceEvidence).toEqual(targetEvidence);
+    const vm = adaptAnalysisToTelemetryVM(payload);
+    expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.voiceInvestigations)
+      .toEqual(recursive.result.voiceInvestigations);
+    const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
     expect(html).toContain("primary-albanian-functional-contributions");
     expect(html).toContain("primary-albanian-contextual-voices");
     expect(recursive.result.voiceInvestigations.some((c: { relation: string }) => c.relation === "ADDED")).toBe(true);
