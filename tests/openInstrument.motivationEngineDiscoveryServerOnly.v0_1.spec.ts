@@ -27,6 +27,7 @@ import {
   type EnglishKaikkiServerOnlyExactIndexProviderV0_1,
 } from "@/shared/openInstrument/englishKaikkiServerOnlyExactIndexProvider.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
+import { projectNeutralInterpretationNodeV2 } from "@/shared/analyzeWordResult.v2.contract";
 
 const FIXTURE_ROOT = resolve(
   "tests/fixtures/openInstrument/englishKaikkiDeterministicIndexProvider.v0_1",
@@ -441,6 +442,22 @@ describe("generalized functional discovery independent of whole-word source avai
     });
     expect(adaptedRecursive?.alternatives).toEqual(recursive?.result.alternatives);
     expect(adaptedRecursive?.voiceInvestigations?.length).toBeGreaterThan(0);
+    expect(recursive?.result.integratedFunctionalReasoning).toMatchObject({
+      schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
+      inputForm: word,
+      noSingleWinner: true,
+      userDecisionPosture: "user_decides",
+      automaticInterpretationSelection: "DISABLED",
+    });
+    expect(adaptedRecursive?.integratedFunctionalReasoning)
+      .toEqual(projectNeutralInterpretationNodeV2(recursive?.result.integratedFunctionalReasoning));
+    expect(adaptedRecursive?.integratedFunctionalReasoning).toMatchObject({
+      interpretationDecisionPolicy: {
+        multipleInterpretationsMayCoexist: true,
+        automaticInterpretationSelection: "DISABLED",
+        interpretationDecisionAuthority: "USER_DECIDES",
+      },
+    });
     const corrupted = JSON.parse(JSON.stringify(discovery)) as typeof discovery;
     const corruptedResult = corrupted.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery!.result;
     Object.assign(corruptedResult, { voiceInvestigations: [{ explanation: "forged authority" }] });
@@ -448,6 +465,17 @@ describe("generalized functional discovery independent of whole-word source avai
     if (isolated?.kind !== "present") throw new Error("optional Voice corruption suppressed lexical reading");
     expect(isolated.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toEqual(recursive?.result.alternatives);
     expect(isolated.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.voiceInvestigations).toBeUndefined();
+
+    const corruptedIntegration = JSON.parse(JSON.stringify(discovery)) as typeof discovery;
+    Object.assign(corruptedIntegration.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery!.result, {
+      integratedFunctionalReasoning: { status: "SUPPORTED", connections: [{ fabricatedWinner: true }] },
+    });
+    const isolatedIntegration = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: corruptedIntegration }).motivationDiscoveryV0_2;
+    if (isolatedIntegration?.kind !== "present") throw new Error("optional integration corruption suppressed lexical reading");
+    expect(isolatedIntegration.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.alternatives)
+      .toEqual(recursive?.result.alternatives);
+    expect(isolatedIntegration.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning)
+      .toBeUndefined();
 
 
     const wireDiscovery = toMotivationEngineDiscoveryV0_2(discovery);

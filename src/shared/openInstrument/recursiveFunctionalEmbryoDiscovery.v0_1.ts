@@ -2,11 +2,35 @@ import { analyzeStructuralInputV0_2 } from "../structuralHypothesisDiscovery.v0_
 import { getSevenVoiceDoctrineFunctionalProfileV0_1, type DoctrineFunctionalProfileDatumV0_1 } from "./doctrineFunctionalProfile.v0_1";
 import type { SevenVoiceKey } from "../sevenVoiceOrderedViews.v0.1";
 import { z } from "zod";
+import { INTERPRETATION_DECISION_POLICY_V0_1 } from "./interpretationDecisionPolicy.v0_1";
 import {
   ALBANET_SOURCE_FAMILY_ID_V0_1,
   ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1,
 } from "./albanetSourceIdentity.v0_1";
-import { planGeneralizedFunctionalDiscoveryV0_1 } from "./generalizedFunctionalDiscovery.v0_1";
+import {
+  buildGeneralizedFunctionalDiscoveryV0_1,
+  generalizedDiscoveryInputSchemaV0_1, generalizedComparisonLemmasV0_1, generalizedSourceSenseSchemaV0_1,
+  planGeneralizedFunctionalDiscoveryV0_1, type GeneralizedSourceSenseV0_1,
+} from "./generalizedFunctionalDiscovery.v0_1";
+import {
+  buildIndependentFunctionalCompositionV0_1,
+  independentCompositionInputSchemaV0_1,
+} from "./independentFunctionalComposition.v0_1";
+import {
+  buildNativeDomainToAgentV0_1,
+  nativeDomainToAgentReadingSchemaV0_1,
+  nativeDomainToAgentSourceDerivedInputSchemaV0_1,
+} from "./albanianNativeDomainToAgent.v0_1";
+import {
+  buildNativeCognitiveStateToContentV0_1,
+  nativeCognitiveStateToContentReadingSchemaV0_1,
+  nativeCognitiveStateToContentSourceInputSchemaV0_1,
+} from "./nativeCognitiveStateToContent.v0_1";
+import {
+  buildNativeSeparativeEventToStateV0_1,
+  nativeSeparativeEventToStateInputSchemaV0_1,
+  nativeSeparativeEventToStateReadingSchemaV0_1,
+} from "./nativeSeparativeEventToState.v0_1";
 import { matchDomainToAgentFramesV0_1, oewnAgentFrameSchemaV0_1,
   type OewnAgentFrameV0_1 } from "./albanianNativeDomainToAgent.v0_1";
 
@@ -175,6 +199,69 @@ export type RecursiveFunctionalEmbryoAlternativeV0_1 = Readonly<{
   }>[];
 }>;
 
+export type IntegratedFunctionalEvidenceOperationV0_1 =
+  | "PREDICATE_ARGUMENT_COMPOSITION"
+  | "DOMAIN_TO_AGENT_ROLE"
+  | "COGNITIVE_STATE_TO_CONTENT"
+  | "JOINT_PARTICIPATION"
+  | "SEPARATIVE_EVENT_TO_STATE"
+  | "GENERALIZED_FUNCTIONAL_DISCOVERY";
+
+export type IntegratedFunctionalSmallerUnitV0_1 = Readonly<{
+  span: RecursiveFunctionalSpanV0_1;
+  role: string;
+  sourceForm: string | null;
+  sourceMeaning: string | null;
+  sourceReference: RecursiveFunctionalSourceReferenceV0_1 | null;
+  evidenceReference?: string | null;
+  contributionHypothesis: string | null;
+  evidenceScope: "SOURCE_REPORTED_COMPONENT" | "FUNCTIONAL_INFERENCE" | "CONTEXTUAL_VOICE_HYPOTHESIS";
+  minimality: "SMALLER_THAN_WHOLE_WORD; MINIMALITY_UNRESOLVED";
+  alternatives: readonly string[];
+}>;
+
+export type IntegratedFunctionalConnectionV0_1 = Readonly<{
+  operation: IntegratedFunctionalEvidenceOperationV0_1;
+  functionalBridgeStatus: "COMPATIBLE" | "UNRESOLVED";
+  target: RecursiveFunctionalSourceReferenceV0_1;
+  components: readonly Readonly<{
+    span: RecursiveFunctionalSpanV0_1;
+    role: string;
+    sourceForm: string;
+    sourceMeaning: string | null;
+    sourceReference: RecursiveFunctionalSourceReferenceV0_1 | null;
+    evidenceReference: string | null;
+    contributionHypothesis: string | null;
+  }>[];
+  action: string | null;
+  interaction: string | null;
+  changedState: string | null;
+  operationExplanation: string;
+  recursiveRelationship: "STEP_AND_TARGET_SENSE_CONNECTED" | "TARGET_SENSE_SHARED" | "NO_RECURSIVE_TARGET_MATCH";
+  recursiveExplanations: readonly string[];
+  voiceHypotheses: readonly Readonly<{
+    voice: SevenVoiceKey;
+    sourcePosition: number;
+    explanation: string;
+  }>[];
+  explanation: string;
+  alternatives: readonly string[];
+  claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS";
+}>;
+
+export type IntegratedFunctionalReasoningV0_1 = Readonly<{
+  schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1";
+  inputForm: string;
+  status: "SUPPORTED" | "NULL";
+  connections: readonly IntegratedFunctionalConnectionV0_1[];
+  smallerUnitInvestigations: readonly IntegratedFunctionalSmallerUnitV0_1[];
+  noSingleWinner: true;
+  userDecisionPosture: "user_decides";
+  interpretationDecisionPolicy: typeof INTERPRETATION_DECISION_POLICY_V0_1;
+  automaticInterpretationSelection: "DISABLED";
+  reasonCodes: readonly string[];
+}>;
+
 export type RecursiveFunctionalEmbryoDiscoveryV0_1 = Readonly<{
   schemaVersion: "open-instrument.recursive-functional-embryo-discovery.v0_1";
   inputForm: string;
@@ -184,6 +271,7 @@ export type RecursiveFunctionalEmbryoDiscoveryV0_1 = Readonly<{
   contributionInvestigations?: readonly ContributionInvestigation[];
   voiceInvestigations?: readonly ContextualVoiceInvestigationV0_1[];
   voiceInvestigationsTruncated?: boolean;
+  integratedFunctionalReasoning?: IntegratedFunctionalReasoningV0_1;
   metrics: Readonly<{
     structuralSpans: number;
     candidateEdges: number;
@@ -345,7 +433,7 @@ export function relatedAssertionIsWellFormed(
     assertion.sourceSenseId === null && assertion.sourceSenseOrdinal === null;
 }
 
-function validReference(source: RecursiveFunctionalSourceSenseV0_1) {
+function validReference(source: RecursiveFunctionalSourceReferenceV0_1) {
   const quoted = encodeURIComponent(source.form);
   if (source.family === "Kaikki") {
     const prefix = "kaikki-albanian-jsonl:word=" + quoted + ":ordinal=";
@@ -1545,4 +1633,539 @@ export function investigateRecursiveVoicesV0_1(
     return left < right ? -1 : left > right ? 1 : 0;
   });
   return { investigations: sorted.slice(0, 48), truncated: contextLimitReached || sorted.length > 48 };
+}
+
+type IntegratedOperationBundleV0_1 = Readonly<{
+  predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
+  generalized?: unknown;
+  independentComposition?: unknown;
+  independentCompositionInput?: unknown;
+  nativeDomainToAgent?: unknown;
+  nativeDomainToAgentSourceDerivedInput?: unknown;
+  nativeDomainToAgentComponentReading?: unknown;
+  nativeCognitiveStateToContent?: unknown;
+  nativeCognitiveStateToContentSourceInput?: unknown;
+  nativeSeparativeEventToState?: unknown;
+  nativeSeparativeEventToStateInput?: unknown;
+}>;
+
+type IntegratedComponentDraftV0_1 = Readonly<{
+  span: RecursiveFunctionalSpanV0_1;
+  role: string;
+  sourceForm: string;
+  sourceReference: RecursiveFunctionalSourceReferenceV0_1 | null;
+  sourceMeaning: string | null;
+  evidenceReference: string | null;
+  contributionHypothesis: string | null;
+}>;
+
+type IntegratedConnectionDraftV0_1 = Readonly<{
+  operation: IntegratedFunctionalEvidenceOperationV0_1;
+  functionalBridgeStatus: "COMPATIBLE" | "UNRESOLVED";
+  target: RecursiveFunctionalSourceReferenceV0_1;
+  components: readonly IntegratedComponentDraftV0_1[];
+  action: string | null;
+  interaction: string | null;
+  changedState: string | null;
+  operationExplanation: string;
+  alternatives: readonly string[];
+  agentFrameIdentities?: readonly string[];
+}>;
+
+const exactSourceReference = (source: RecursiveFunctionalSourceSenseV0_1): RecursiveFunctionalSourceReferenceV0_1 => ({
+  family: source.family,
+  form: source.form,
+  partOfSpeech: source.partOfSpeech,
+  recordId: source.recordId,
+  locator: source.locator,
+  senseId: source.senseId,
+  senseOrdinal: source.senseOrdinal,
+  glossOrdinal: source.glossOrdinal,
+  gloss: source.gloss,
+});
+
+const sourceIdentity = (source: RecursiveFunctionalSourceReferenceV0_1) => JSON.stringify([
+  source.family, source.form, source.partOfSpeech, source.recordId, source.locator,
+  source.senseId, source.senseOrdinal, source.glossOrdinal, source.gloss,
+]);
+
+function operationSenseMatches(
+  source: RecursiveFunctionalSourceSenseV0_1,
+  record: Readonly<{ form: string; sourceRecordId: string; entryLocator: string; senseId: string | null }>,
+  gloss: string,
+) {
+  return source.family === "Kaikki" && source.form === record.form &&
+    source.recordId === record.sourceRecordId && source.locator === record.entryLocator &&
+    source.senseId === record.senseId && source.gloss === gloss;
+}
+
+function uniqueOperationSense(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  record: Readonly<{ form: string; sourceRecordId: string; entryLocator: string; senseId: string | null }>,
+  gloss: string,
+) {
+  const matches = input.sourceSenses.filter((source) => operationSenseMatches(source, record, gloss));
+  return matches.length === 1 ? exactSourceReference(matches[0]!) : null;
+}
+
+function uniqueIndexedOperationSense(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  record: Readonly<{ form: string; sourceRecordId: string; entryLocator: string }>,
+  senseId: string | null,
+  senseOrdinal: number,
+  glossOrdinal: number,
+  gloss: string,
+) {
+  const matches = input.sourceSenses.filter((source) => source.family === "Kaikki" &&
+    source.form === record.form && source.recordId === record.sourceRecordId &&
+    source.locator === record.entryLocator && source.senseId === senseId &&
+    source.senseOrdinal === senseOrdinal && source.glossOrdinal === glossOrdinal && source.gloss === gloss);
+  return matches.length === 1 ? exactSourceReference(matches[0]!) : null;
+}
+
+function sourceSpan(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1, surface: string) {
+  const points = Array.from(input.word.normalize("NFC"));
+  const matches = input.spans.filter((span) =>
+    normalized(span.surface) === normalized(surface) &&
+    points.slice(span.start, span.end).join("") === span.surface.normalize("NFC"),
+  );
+  return matches.length === 1 ? matches[0]! : null;
+}
+
+function operationFrameIdentity(frame: Readonly<{ senseId: string; lemma: string; synsetId: string; definition: string }>) {
+  return JSON.stringify([frame.senseId, frame.lemma, frame.synsetId, frame.definition]);
+}
+
+function stableValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableValue);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).filter(([, member]) => member !== undefined)
+      .sort(([left], [right]) => left.localeCompare(right, "en"))
+      .map(([key, member]) => [key, stableValue(member)]));
+  }
+  return value;
+}
+
+function sameIntegratedStructure(left: unknown, right: unknown) {
+  return JSON.stringify(stableValue(left)) === JSON.stringify(stableValue(right));
+}
+
+// Probe definitions only for an already observed verb-to-verb expansion with a
+// complementary noun. Both the lookup and client replay use the same steps.
+function predicateSteps(recursive: RecursiveFunctionalEmbryoDiscoveryV0_1) {
+  return recursive.alternatives.flatMap(({ steps }) => steps.filter((step) =>
+    step.to.surface === recursive.inputForm && step.baseSense.family === "Kaikki" &&
+    step.expandedSense.family === "Kaikki" && step.baseSense.partOfSpeech === "verb" &&
+    step.expandedSense.partOfSpeech === "verb" && step.addedComponents.length === 1 &&
+    step.addedComponents[0]?.sourceMeanings.some((s) => s.family === "Kaikki" && s.partOfSpeech === "noun"),
+  ));
+}
+
+export function predicateComparisonLemmasV0_1(recursive: RecursiveFunctionalEmbryoDiscoveryV0_1) {
+  return [...new Set(predicateSteps(recursive).flatMap((s) => generalizedComparisonLemmasV0_1(s.expandedSense.gloss)))].slice(0, 4);
+}
+
+export const predicateFramesSchemaV0_1 = z.array(generalizedSourceSenseSchemaV0_1).max(32)
+  .refine((rows) => rows.every((s) => s.family === "OEWN" && s.partOfSpeech === "verb" &&
+    validReference(s)) &&
+    new Set(rows.map(sourceIdentity)).size === rows.length);
+
+// A comparison definition can distinguish what an action acts on or uses.
+// Bind the initial affirmative clause only: a second disjunct may describe
+// an entirely different way to perform the same whole-word action.
+function predicateCompositions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1, frames: readonly GeneralizedSourceSenseV0_1[]) {
+  const drafts: IntegratedConnectionDraftV0_1[] = [];
+  for (const step of predicateSteps(recursive)) {
+    const noun = step.addedComponents[0]!;
+    const targets = generalizedComparisonLemmasV0_1(step.expandedSense.gloss);
+    const verbs = generalizedComparisonLemmasV0_1(step.baseSense.gloss);
+    for (const frame of frames.filter((f) => targets.includes(f.form))) {
+      const clause = frame.gloss.split(/[,;.]|\s+(?:or|and|but|to)\s+/iu, 1)[0]!.trim();
+      const match = /^([a-z]+)\s+(?:(with|using)\s+)?(?:(?:one['’]s|the|a|an|some)\s+)?([a-z]+)$/iu.exec(clause);
+      if (!match || !verbs.includes(match[1]!.toLowerCase())) continue;
+      const role = match[2] ? "means used in the action" : "object of the action";
+      for (const written of noun.sourceMeanings) {
+        if (written.family !== "Kaikki" || written.partOfSpeech !== "noun" ||
+          normalized(written.form) !== normalized(noun.span.surface)) continue;
+        const row = input.sourceSenses.find((s) => sourceIdentity(s) === sourceIdentity(written));
+        if (!row) continue;
+        for (const meaning of [row, ...inflectionReferences(row, input.sourceSenses)]) {
+          if (meaning.family !== "Kaikki" || !meaning.gloss.split(/[,;]/u).some((g) =>
+            stemToken(g.trim().replace(/^(?:a|an|the) /iu, "")) === stemToken(match[3]!))) continue;
+          const inflection = meaning === row ? "" : ` via “${row.form}” (“${row.gloss}” · ${row.locator})`;
+          const explanation = `In “${input.word}”, “${step.from.surface}” supplies the action “${match[1]}”. “${noun.span.surface}” supplies its ${role === "object of the action" ? "object" : "means"}, “${meaning.gloss}”${inflection}. Together they specify “${clause}”, one way to realize the target sense “${step.expandedSense.gloss}”.`;
+          drafts.push({
+            operation: "PREDICATE_ARGUMENT_COMPOSITION", target: step.expandedSense, functionalBridgeStatus: "COMPATIBLE",
+            components: [
+              { span: step.from, role: "action", sourceForm: step.baseSense.form, sourceReference: step.baseSense,
+                sourceMeaning: step.baseSense.gloss, contributionHypothesis: match[1]!, evidenceReference: frame.locator },
+              { span: noun.span, role, sourceForm: meaning.form, sourceReference: exactSourceReference(meaning),
+                sourceMeaning: meaning.gloss, contributionHypothesis: clause, evidenceReference: frame.locator },
+            ],
+            action: match[1]!, interaction: clause, changedState: null, operationExplanation: explanation,
+            alternatives: [`OEWN comparison “${frame.form}”: “${frame.gloss}” (${frame.locator}).`],
+          });
+        }
+      }
+    }
+  }
+  return drafts;
+}
+
+/** Replays sibling operations, then joins only exact component and whole-word sense identities. */
+export function buildIntegratedFunctionalReasoningV0_1(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  operations: IntegratedOperationBundleV0_1,
+): IntegratedFunctionalReasoningV0_1 {
+  const drafts: IntegratedConnectionDraftV0_1[] = [];
+  const wholeSense = (reference: RecursiveFunctionalSourceReferenceV0_1) =>
+    normalized(reference.form) === normalized(input.word) &&
+    input.sourceSenses.filter((source) => sourceIdentity(source) === sourceIdentity(reference)).length === 1;
+  const addDraft = (draft: IntegratedConnectionDraftV0_1) => {
+    if (!wholeSense(draft.target) || !draft.components.length ||
+      draft.components.some(({ span }) => !input.spans.some((candidate) => sameIntegratedStructure(candidate, span)) ||
+        span.end - span.start >= Array.from(input.word.normalize("NFC")).length)) return;
+    drafts.push(draft);
+  };
+
+  const frames = predicateFramesSchemaV0_1.safeParse(operations.predicateFrames);
+  if (frames.success) predicateCompositions(input, recursive, frames.data).forEach(addDraft);
+
+  if (operations.nativeDomainToAgent !== undefined) {
+    const parsed = nativeDomainToAgentReadingSchemaV0_1.safeParse(operations.nativeDomainToAgent);
+    const derived = operations.nativeDomainToAgentSourceDerivedInput === undefined
+      ? undefined : nativeDomainToAgentSourceDerivedInputSchemaV0_1.safeParse(operations.nativeDomainToAgentSourceDerivedInput);
+    if (parsed.success && (derived === undefined || derived.success)) {
+      try {
+        const frames = [...new Map(parsed.data.alternatives.flatMap(({ frames }) => frames)
+          .map(({ matchedTerms, ...frame }) => [operationFrameIdentity(frame), frame] as const)).values()];
+        const expected = buildNativeDomainToAgentV0_1(parsed.data.inputForm,
+          operations.nativeDomainToAgentComponentReading as Parameters<typeof buildNativeDomainToAgentV0_1>[1] ?? null,
+          frames,
+          derived?.success
+            ? derived.data as unknown as Parameters<typeof buildNativeDomainToAgentV0_1>[3]
+            : undefined,
+        );
+        if (expected && sameIntegratedStructure(expected, parsed.data) &&
+          normalized(parsed.data.inputForm) === normalized(input.word)) {
+          for (const alternative of expected.alternatives) {
+            const targetRefs = alternative.target.glosses.map((gloss) =>
+              uniqueOperationSense(input, alternative.target, gloss)).filter((row): row is RecursiveFunctionalSourceReferenceV0_1 => row !== null);
+            const component = sourceSpan(input, alternative.base.form);
+            if (!component) continue;
+            const baseRefs = alternative.base.glosses.map((gloss) =>
+              uniqueOperationSense(input, alternative.base, gloss)).filter((row): row is RecursiveFunctionalSourceReferenceV0_1 => row !== null);
+            for (const target of targetRefs) for (const base of baseRefs) {
+              addDraft({
+                operation: "DOMAIN_TO_AGENT_ROLE", functionalBridgeStatus: "COMPATIBLE", target,
+                components: [{ span: component, role: "domain or activity", sourceForm: alternative.base.form,
+                  sourceReference: base, sourceMeaning: base.gloss, evidenceReference: null,
+                  contributionHypothesis: `“${base.gloss}” supplies the activity or domain of the person named by “${target.gloss}”.` }],
+                action: null,
+                agentFrameIdentities: alternative.frames.map(operationFrameIdentity),
+                interaction: "A domain or activity is related to the person named by the whole-word sense.",
+                changedState: null,
+                operationExplanation: alternative.explanation,
+                alternatives: alternative.frames.map((frame) => `OEWN “${frame.lemma}”: “${frame.definition}” (${frame.synsetId}, ${frame.senseId}).`),
+              });
+            }
+          }
+        }
+      } catch {
+        // Invalid optional operation evidence remains available only through its independent contract.
+      }
+    }
+  }
+
+  if (operations.nativeCognitiveStateToContent !== undefined) {
+    const parsed = nativeCognitiveStateToContentReadingSchemaV0_1.safeParse(operations.nativeCognitiveStateToContent);
+    const sourceInput = operations.nativeCognitiveStateToContentSourceInput === undefined
+      ? undefined : nativeCognitiveStateToContentSourceInputSchemaV0_1.safeParse(operations.nativeCognitiveStateToContentSourceInput);
+    if (parsed.success && sourceInput?.success) {
+      try {
+        const frames = [...new Map(parsed.data.alternatives.map(({ frame }) =>
+          [operationFrameIdentity(frame), frame] as const)).values()];
+        const expected = buildNativeCognitiveStateToContentV0_1(parsed.data.inputForm,
+          sourceInput.data as unknown as Parameters<typeof buildNativeCognitiveStateToContentV0_1>[1], frames);
+        if (expected && sameIntegratedStructure(expected, parsed.data) &&
+          normalized(parsed.data.inputForm) === normalized(input.word)) {
+          for (const alternative of expected.alternatives) {
+            const targetRefs = alternative.target.glosses.map((gloss) =>
+              uniqueOperationSense(input, alternative.target, gloss)).filter((row): row is RecursiveFunctionalSourceReferenceV0_1 => row !== null);
+            const component = sourceSpan(input, alternative.base.form);
+            if (!component) continue;
+            const baseRefs = alternative.base.glosses.map((gloss) =>
+              uniqueOperationSense(input, alternative.base, gloss)).filter((row): row is RecursiveFunctionalSourceReferenceV0_1 => row !== null);
+            for (const target of targetRefs) for (const base of baseRefs) {
+              addDraft({
+                operation: "COGNITIVE_STATE_TO_CONTENT", functionalBridgeStatus: "COMPATIBLE", target,
+                components: [{ span: component, role: "cognitive state", sourceForm: alternative.base.form,
+                  sourceReference: base, sourceMeaning: base.gloss, evidenceReference: null,
+                  contributionHypothesis: alternative.stateOfKnowing.text }],
+                action: alternative.frame.definition,
+                interaction: `${alternative.stateOfKnowing.text}; ${alternative.knownContent.text}`,
+                changedState: alternative.knownContent.text,
+                operationExplanation: alternative.explanation,
+                alternatives: alternative.unresolved,
+              });
+            }
+          }
+        }
+      } catch {
+        // Invalid optional operation evidence remains available only through its independent contract.
+      }
+    }
+  }
+
+  if (operations.independentComposition !== undefined || operations.independentCompositionInput !== undefined) {
+    const parsed = independentCompositionInputSchemaV0_1.safeParse(operations.independentCompositionInput);
+    if (parsed.success) {
+      try {
+        const expected = buildIndependentFunctionalCompositionV0_1(parsed.data);
+        if (expected && sameIntegratedStructure(expected, operations.independentComposition) &&
+          normalized(expected.inputForm) === normalized(input.word)) {
+          for (const alternative of expected.alternatives) {
+            const targetSense = parsed.data.target.senses[alternative.targetSenseOrdinal];
+            const targetRefs = targetSense?.glosses.flatMap((gloss, glossOrdinal) => {
+              const target = uniqueIndexedOperationSense(input, parsed.data.target, targetSense.senseId,
+                alternative.targetSenseOrdinal, glossOrdinal, gloss);
+              return target ? [target] : [];
+            }) ?? [];
+            const components: IntegratedComponentDraftV0_1[] = [];
+            for (const item of [
+              { evidence: alternative.modifier, role: "joint modifier", contribution: alternative.modifier.record.senses[alternative.modifier.senseOrdinal]?.glosses.join(" / ") ?? null },
+              { evidence: alternative.activity, role: "shared activity", contribution: alternative.activity.record.senses[alternative.activity.senseOrdinal]?.glosses.join(" / ") ?? null },
+            ]) {
+              const sense = item.evidence.record.senses[item.evidence.senseOrdinal];
+              const span = sourceSpan(input, item.evidence.surface);
+              if (!sense || !span) continue;
+              if (span.start !== item.evidence.start || span.end !== item.evidence.end) continue;
+              for (const [glossOrdinal, gloss] of sense.glosses.entries()) {
+                const record = item.evidence.record;
+                const sourceReference = { family: "Kaikki" as const, form: record.form, partOfSpeech: record.partOfSpeech,
+                  recordId: record.sourceRecordId, locator: record.entryLocator, senseId: sense.senseId,
+                  senseOrdinal: item.evidence.senseOrdinal, glossOrdinal, gloss };
+                components.push({ span, role: item.role, sourceForm: item.evidence.record.form, sourceReference,
+                  sourceMeaning: sourceReference.gloss, evidenceReference: null,
+                  contributionHypothesis: item.contribution });
+              }
+            }
+            for (const target of targetRefs) addDraft({
+              operation: "JOINT_PARTICIPATION", functionalBridgeStatus: "COMPATIBLE", target, components,
+              action: alternative.activity.record.senses[alternative.activity.senseOrdinal]?.glosses.join(" / ") ?? null,
+              interaction: alternative.explanation,
+              changedState: target.gloss,
+              operationExplanation: alternative.explanation,
+              alternatives: alternative.unresolved.map(({ surface }) => `The remaining span “${surface}” has no assigned function.`),
+            });
+          }
+        }
+      } catch {
+        // Invalid optional operation evidence remains available only through its independent contract.
+      }
+    }
+  }
+
+  if (operations.generalized !== undefined) {
+    const wrapper = operations.generalized;
+    if (wrapper && typeof wrapper === "object" && "input" in wrapper && "result" in wrapper) {
+      const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(wrapper.input);
+      if (parsed.success) {
+        try {
+          const expected = buildGeneralizedFunctionalDiscoveryV0_1(parsed.data);
+          const supplied = (wrapper as { result: unknown }).result;
+          if (expected && sameIntegratedStructure(expected, supplied) &&
+            normalized(expected.inputForm) === normalized(input.word)) {
+            for (const alternative of expected.alternatives) for (const targetComparison of alternative.targetComparisons) {
+              const target = (() => {
+                const ref = targetComparison.target;
+                const matches = input.sourceSenses.filter((source) => source.family === ref.family &&
+                  source.form === ref.form && source.partOfSpeech === ref.partOfSpeech && source.recordId === ref.recordId && source.locator === ref.locator &&
+                  source.senseId === ref.senseId && source.senseOrdinal === ref.senseOrdinal &&
+                  source.glossOrdinal === ref.glossOrdinal && source.gloss === ref.gloss);
+                return matches.length === 1 ? exactSourceReference(matches[0]!) : null;
+              })();
+              if (!target) continue;
+              const components: IntegratedComponentDraftV0_1[] = [];
+              for (const component of alternative.components) {
+                if (!component) continue;
+                const source = component.source;
+                const refMatches = input.sourceSenses.filter((row) => row.family === source.family &&
+                  row.form === source.form && row.partOfSpeech === source.partOfSpeech && row.recordId === source.recordId &&
+                  row.locator === source.locator && row.senseId === source.senseId && row.senseOrdinal === source.senseOrdinal &&
+                  row.glossOrdinal === source.glossOrdinal && row.gloss === source.gloss);
+                if (refMatches.length !== 1 || !input.spans.some((span) => sameIntegratedStructure(span, component.span))) continue;
+                components.push({ span: { ...component.span, reductionIds: [...component.span.reductionIds] },
+                  role: component.contribution ?? "component function", sourceForm: source.form,
+                  sourceReference: exactSourceReference(refMatches[0]!), sourceMeaning: source.gloss, evidenceReference: null,
+                  contributionHypothesis: component.contribution });
+              }
+              const statusAlternative = targetComparison.status;
+              if (statusAlternative === "conflicting") continue;
+              addDraft({
+                operation: "GENERALIZED_FUNCTIONAL_DISCOVERY",
+                functionalBridgeStatus: statusAlternative === "compatible" ? "COMPATIBLE" : "UNRESOLVED", target, components,
+                action: alternative.functionalStatement,
+                interaction: alternative.result,
+                changedState: targetComparison.semanticBridge,
+                operationExplanation: targetComparison.semanticBridge ?? alternative.result,
+                alternatives: [statusAlternative === "compatible" ? "The target comparison is compatible in this projection." :
+                  `The target comparison remains ${statusAlternative}.`],
+              });
+            }
+          }
+        } catch {
+          // Invalid optional operation evidence remains available only through its independent contract.
+        }
+      }
+    }
+  }
+
+  if (operations.nativeSeparativeEventToState !== undefined || operations.nativeSeparativeEventToStateInput !== undefined) {
+    const parsedInput = nativeSeparativeEventToStateInputSchemaV0_1.safeParse(operations.nativeSeparativeEventToStateInput);
+    const parsedResult = nativeSeparativeEventToStateReadingSchemaV0_1.safeParse(operations.nativeSeparativeEventToState);
+    if (parsedInput.success && parsedResult.success) {
+      const expected = buildNativeSeparativeEventToStateV0_1(parsedInput.data);
+      if (expected && sameIntegratedStructure(expected, parsedResult.data) &&
+        normalized(expected.inputForm) === normalized(input.word)) {
+        for (const alternative of expected.alternatives) {
+          const targetMatches = input.sourceSenses.filter((source) => source.family === "AlbaNet" &&
+            source.form === alternative.target.lemma && source.recordId === alternative.target.sourceRecordId &&
+            source.locator === alternative.target.entryLocator && source.senseId === alternative.target.synsetId &&
+            alternative.target.definitions.includes(source.gloss));
+          if (targetMatches.length !== 1 || !alternative.functionalEmbryo) continue;
+          const span = sourceSpan(input, alternative.functionalEmbryo.form);
+          if (!span) continue;
+          const target = exactSourceReference(targetMatches[0]!);
+          addDraft({
+            operation: "SEPARATIVE_EVENT_TO_STATE", functionalBridgeStatus: "COMPATIBLE", target,
+            components: [{ span, role: "separative functional candidate", sourceForm: alternative.functionalEmbryo.form,
+              sourceReference: null, sourceMeaning: alternative.functionalEmbryo.lexicalFunction,
+              evidenceReference: `${alternative.functionalEmbryo.sourceId} · ${alternative.functionalEmbryo.citationId} · ${alternative.functionalEmbryo.locator}`,
+              contributionHypothesis: alternative.action.text }],
+            action: alternative.action.text,
+            interaction: alternative.explanation,
+            changedState: alternative.changedState.text,
+            operationExplanation: alternative.explanation ?? "The event-to-state relation remains unresolved.",
+            alternatives: [alternative.patient.description.text ?? "The affected entity remains unresolved."],
+          });
+        }
+      }
+    }
+  }
+
+  const connections: IntegratedFunctionalConnectionV0_1[] = [];
+  const smaller = new Map<string, IntegratedFunctionalSmallerUnitV0_1>();
+  const addSmaller = (candidate: IntegratedFunctionalSmallerUnitV0_1) => {
+    const key = JSON.stringify([candidate.span, candidate.role, candidate.sourceReference, candidate.contributionHypothesis]);
+    if (!smaller.has(key)) smaller.set(key, candidate);
+  };
+
+  for (const { agentFrameIdentities, ...rawDraft } of drafts) {
+    const draft = { ...rawDraft, components: [...rawDraft.components] };
+    // A parallel family supports the ending only for the exact base/target
+    // sense pair and the same agent frame used by this operation.
+    if (draft.operation === "DOMAIN_TO_AGENT_ROLE") {
+      for (const candidate of recursive.contributionInvestigations ?? []) {
+        const contrast = candidate.observedTargetContrast;
+        if (candidate.applicability !== "CONTEXT_SUPPORTED" || !contrast ||
+          sourceIdentity(contrast.expanded) !== sourceIdentity(draft.target) ||
+          !contrast.agentFrames?.some((frame) => agentFrameIdentities?.includes(operationFrameIdentity(frame))) ||
+          !draft.components.some((c) => c.sourceReference && sourceIdentity(c.sourceReference) === sourceIdentity(contrast.base) &&
+            spanKey(c.span) === spanKey(candidate.base)) || !candidate.supportingComparisons.length) continue;
+        draft.components.push({ span: candidate.unit, role: "possible marker of a human role", sourceForm: candidate.unit.surface,
+          sourceMeaning: null, sourceReference: null, evidenceReference: candidate.supportingComparisons[0]!.expanded.locator,
+          contributionHypothesis: candidate.explanation });
+        draft.operationExplanation += " " + candidate.explanation;
+      }
+    }
+    const componentIdentities = new Set(draft.components.flatMap(({ sourceReference }) =>
+      sourceReference ? [sourceIdentity(sourceReference)] : []));
+    const matchingSteps = recursive.alternatives.flatMap((alternative) => alternative.steps.filter((step) =>
+      sourceIdentity(step.expandedSense) === sourceIdentity(draft.target)));
+    const stepAndComponentMatch = matchingSteps.some((step) => draft.components.some((component) =>
+      component.sourceReference && spanKey(component.span) === spanKey(step.from) &&
+      sourceIdentity(component.sourceReference) === sourceIdentity(step.baseSense)));
+    const recursiveRelationship = stepAndComponentMatch
+      ? "STEP_AND_TARGET_SENSE_CONNECTED" as const
+      : recursive.wholeWordSenses.some((sense) => sourceIdentity(sense) === sourceIdentity(draft.target))
+        ? "TARGET_SENSE_SHARED" as const : "NO_RECURSIVE_TARGET_MATCH" as const;
+    const recursiveExplanations = recursive.alternatives.filter((alternative) =>
+      alternative.steps.some((step) => sourceIdentity(step.expandedSense) === sourceIdentity(draft.target) &&
+        componentIdentities.has(sourceIdentity(step.baseSense))),
+    ).map(({ explanation }) => explanation);
+    const voices = (recursive.voiceInvestigations ?? []).filter((voice) =>
+      voice.individualContribution === "CONTEXTUAL_HYPOTHESIS" && voice.property &&
+      voice.sourceReferences.some((source) => sourceIdentity(source) === sourceIdentity(draft.target)) &&
+      voice.sourceReferences.some((source) => componentIdentities.has(sourceIdentity(source))) &&
+      draft.components.some(({ span }) => voice.event.sourcePosition >= span.start && voice.event.sourcePosition < span.end));
+    const voiceHypotheses = voices.map(({ event, explanation }) =>
+      ({ voice: event.voice, sourcePosition: event.sourcePosition, explanation }));
+    const explanation = draft.operationExplanation;
+    connections.push({
+      ...draft,
+      recursiveRelationship,
+      recursiveExplanations,
+      voiceHypotheses,
+      explanation,
+      alternatives: [...draft.alternatives, ...recursiveExplanations].slice(0, 12),
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    });
+    for (const component of draft.components) addSmaller({
+      span: component.span,
+      role: component.role,
+      sourceForm: component.sourceForm,
+      sourceMeaning: component.sourceMeaning,
+      sourceReference: component.sourceReference,
+      evidenceReference: component.evidenceReference,
+      contributionHypothesis: component.contributionHypothesis,
+      evidenceScope: component.sourceReference ? "SOURCE_REPORTED_COMPONENT" : "FUNCTIONAL_INFERENCE",
+      minimality: "SMALLER_THAN_WHOLE_WORD; MINIMALITY_UNRESOLVED",
+      alternatives: ["The written span is smaller than the target; no claim that it is the smallest meaningful unit is established."],
+    });
+    for (const investigation of voices) {
+      const { voice, sourcePosition } = investigation.event;
+      const span = input.spans.find((s) => s.start === sourcePosition && s.end === sourcePosition + 1) ??
+        { start: sourcePosition, end: sourcePosition + 1, surface: Array.from(input.word.normalize("NFC"))[sourcePosition]!, reductionIds: [] };
+      addSmaller({ span, role: `contextual ${voice} Voice`, sourceForm: null, sourceMeaning: null,
+        sourceReference: null, evidenceReference: investigation.property!.sourceRefs[0]?.locator ?? null,
+        contributionHypothesis: investigation.explanation, evidenceScope: "CONTEXTUAL_VOICE_HYPOTHESIS",
+        minimality: "SMALLER_THAN_WHOLE_WORD; MINIMALITY_UNRESOLVED", alternatives: investigation.alternatives,
+      });
+    }
+  }
+
+  for (const candidate of recursive.contributionInvestigations ?? []) addSmaller({
+    span: candidate.unit, role: "recursive functional contribution candidate", sourceForm: null,
+    sourceMeaning: null, sourceReference: null,
+    contributionHypothesis: candidate.contribution,
+    evidenceScope: "FUNCTIONAL_INFERENCE",
+    minimality: "SMALLER_THAN_WHOLE_WORD; MINIMALITY_UNRESOLVED",
+    alternatives: [candidate.explanation, "An independent meaning for this smaller written unit remains unknown or unresolved."],
+  });
+
+  const orderedConnections = [...new Map(connections.map((connection) => [JSON.stringify(connection), connection])).values()]
+    .sort((left, right) => {
+      const a = JSON.stringify(left);
+      const b = JSON.stringify(right);
+      return a < b ? -1 : a > b ? 1 : 0;
+    }).slice(0, 24);
+  const smallerUnitInvestigations = [...smaller.values()].sort((left, right) =>
+    left.span.start - right.span.start || left.span.end - right.span.end ||
+    left.role.localeCompare(right.role, "en"),
+  ).slice(0, 48);
+  return {
+    schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
+    inputForm: input.word,
+    status: orderedConnections.length || smallerUnitInvestigations.length ? "SUPPORTED" : "NULL",
+    connections: orderedConnections,
+    smallerUnitInvestigations,
+    noSingleWinner: true,
+    userDecisionPosture: "user_decides",
+    interpretationDecisionPolicy: INTERPRETATION_DECISION_POLICY_V0_1,
+    automaticInterpretationSelection: "DISABLED",
+    reasonCodes: orderedConnections.length ? [] : ["NO_EXACT_OPERATION_TO_RECURSIVE_SENSE_CONNECTION"],
+  };
 }
