@@ -316,11 +316,40 @@ describe("generalized functional discovery independent of whole-word source avai
     language: "Albanian", languageCode: "sq", attestationTruth: "fact",
     sourceStatus: "observed_external_snapshot",
     pronunciationAuthority: ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
-    sourceRecordId: `kaikki-albanian-jsonl:word=${form}:ordinal=0`,
-    entryLocator: `jsonl://word/${form}/match/0`,
+    sourceRecordId: `kaikki-albanian-jsonl:word=${encodeURIComponent(form)}:ordinal=0`,
+    entryLocator: `jsonl://word/${encodeURIComponent(form)}/match/0`,
     senses: [{ senseId: null, glosses: [gloss], categories: [] }],
     ipaObservations: [],
     sourceSnapshot: { sourceFamilyId: "synthetic", sourceUrl: "synthetic://fixture", sha256: "0".repeat(64), bytes: 1 },
+  });
+
+  it("resolves a component inflection and proposes an interaction without a target record", async () => {
+    const word = "DUARTROKAS";
+    const source = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+      facts: [fact("duar", "noun", "indefinite nominative/accusative plural of dorë", 0),
+        fact("dorë", "noun", "hand", 1), fact("trokas", "verb", "to hit, strike, clap, tap", 2)],
+    });
+    const queryWithMetrics = jest.fn(source.queryWithMetrics);
+    const { discovery } = await buildMotivationEngineDiscoveryServerOnlyV0_1({
+      word, inputLanguage: "sq", inputProfile: "albanian",
+      analysis: await analysisFor(word, "albanian"), heart: buildHeartInstrumentV1(word),
+      provider: unavailableProvider(), albanetSourceAdapter: null, lexinSourceAdapter: null,
+      albanianLexicalSourceProvider: { ...source, queryWithMetrics },
+    });
+    const generalized = discovery.albanianLexicalReading.generalizedFunctionalDiscovery;
+    expect(discovery.exactLexicalSourceFacts).toEqual([]);
+    expect(queryWithMetrics.mock.calls.filter(([form]) => form === "dorë")).toHaveLength(1);
+    expect(generalized?.input).toMatchObject({ targets: [], comparisons: [], componentLemmas: [
+      { form: "dorë", gloss: "hand" },
+    ] });
+    expect(generalized?.result.alternatives).toContainEqual(expect.objectContaining({
+      targetComparisons: [], direction: { from: 0, to: 1 },
+      result: "bring the hands together in a strike, possibly producing a sound as they meet",
+      spans: [expect.objectContaining({ surface: "DUAR" }), expect.objectContaining({ surface: "TROKAS" })],
+    }));
+    const adapted = adaptAnalysisToTelemetryVM({ motivationDiscoveryV0_1: discovery }).motivationDiscoveryV0_2;
+    expect(adapted?.kind === "present" && adapted.value.albanianLexicalReading?.generalizedFunctionalDiscovery?.result)
+      .toEqual(generalized?.result);
   });
 
   it.each([true, false])("retains the source Null with repetition evidence present: %s", async (withPrefix) => {
