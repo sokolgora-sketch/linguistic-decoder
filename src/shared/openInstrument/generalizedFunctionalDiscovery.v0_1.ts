@@ -28,6 +28,7 @@ export type GeneralizedSourceSenseV0_1 = z.infer<typeof generalizedSourceSenseSc
 export const generalizedDiscoveryInputSchemaV0_1 = z.object({
   word: z.string().min(4).max(24),
   components: z.array(generalizedSourceSenseSchemaV0_1).max(MAX_FORMS * MAX_GENERALIZED_SENSES_PER_FORM_V0_1),
+  componentLemmas: z.array(generalizedSourceSenseSchemaV0_1).max(8 * MAX_GENERALIZED_SENSES_PER_FORM_V0_1).optional(),
   targets: z.array(generalizedSourceSenseSchemaV0_1).max(MAX_GENERALIZED_SENSES_PER_FORM_V0_1),
   comparisons: z.array(generalizedSourceSenseSchemaV0_1).max(MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1 * 8),
   sourceLimitsReached: z.boolean(),
@@ -125,6 +126,17 @@ function sourceKey(s: GeneralizedSourceSenseV0_1) {
   return [s.family, s.recordId, s.senseId, s.senseOrdinal, s.glossOrdinal].join("|");
 }
 
+function validUnique(rows: readonly GeneralizedSourceSenseV0_1[]) {
+  return rows.every(validReference) && new Set(rows.map(sourceKey)).size === rows.length;
+}
+
+// The written plural attests a link to a form. Its noun senses remain separate.
+export function generalizedPluralLemmaV0_1(source: GeneralizedSourceSenseV0_1) {
+  if (source.family !== "Kaikki" || source.partOfSpeech !== "noun") return null;
+  const lemma = /^(?:(?:in)?definite )?(?:(?:nominative|accusative|dative|ablative|genitive)(?:\/(?:nominative|accusative|dative|ablative|genitive))* )?plural of ([\p{L}-]+)$/iu.exec(source.gloss.trim())?.[1];
+  return lemma ? generalizedFormKeyV0_1(lemma) : null;
+}
+
 function cuePolarity(text: string, cue: RegExp) {
   // Scope a negator to nearby words before the cue. Punctuation and conjunctions
   // end that scope, and additive phrases such as "not only" affirm the cue.
@@ -197,7 +209,25 @@ function predicateFor(source: GeneralizedSourceSenseV0_1) {
   return phrase ? { kind, concept, phrase } as const : null;
 }
 
-type ResolvedComponent = Readonly<{ span: Span; source: GeneralizedSourceSenseV0_1; contribution: string }>;
+// Read compact lexical senses only. A collocation such as "strike a bargain"
+// does not independently license a physical impact, even though it contains "strike".
+const contactVerbs = /^(?:hit|strike|clap|tap|knock|beat|bang)$/iu;
+function contactAction(source: GeneralizedSourceSenseV0_1) {
+  if (source.family !== "Kaikki" || source.partOfSpeech !== "verb" ||
+    /\b(?:never|not|without|no)\b/iu.test(source.gloss)) return null;
+  return source.gloss.split(/[,;]/u).map((term) => term.trim().replace(/^to\s+/iu, ""))
+    .find((term) => contactVerbs.test(term))?.toLowerCase() ?? null;
+}
+
+// A movable physical participant can deliver an impact. When several such
+// participants are present they can also be brought into mutual contact.
+function contactParticipant(source: GeneralizedSourceSenseV0_1) {
+  if (source.family !== "Kaikki" || source.partOfSpeech !== "noun") return null;
+  const term = /^(?:an? |the )?(hand|palm|stick|stone|hammer|mallet|drumstick|pebble)(s?)$/iu.exec(source.gloss.trim());
+  return term ? { noun: term[1]!.toLowerCase(), plural: Boolean(term[2]) } : null;
+}
+
+type ResolvedComponent = Readonly<{ span: Span; source: GeneralizedSourceSenseV0_1; inflectionSource?: GeneralizedSourceSenseV0_1; contribution: string }>;
 type Interaction = Readonly<{
   components: readonly [ResolvedComponent | null, ResolvedComponent | null];
   spans: readonly [Span, Span];
@@ -209,15 +239,40 @@ type Interaction = Readonly<{
   result: string;
 }>;
 
-function compose(split: Split, sources: readonly [GeneralizedSourceSenseV0_1, GeneralizedSourceSenseV0_1]) {
+type ComponentReading = Readonly<{ source: GeneralizedSourceSenseV0_1; inflectionSource?: GeneralizedSourceSenseV0_1 }>;
+
+function compose(split: Split, readings: readonly [ComponentReading, ComponentReading]) {
   return ([0, 1] as const).flatMap((from): Interaction[] => {
     const to = from === 0 ? 1 : 0;
-    const modifier = sources[from];
-    const head = sources[to];
+    const modifier = readings[from].source;
+    const head = readings[to].source;
+    const components = (operand: string, action: string): [ResolvedComponent, ResolvedComponent] => {
+      const resolved = (i: 0 | 1) => ({ ...readings[i], span: split[i].span, contribution: i === from ? operand : action });
+      return [resolved(0), resolved(1)];
+    };
+    const contact = contactAction(head);
+    const participant = contactParticipant(modifier);
+    const interactions: Interaction[] = [];
+    if (participant && contact) {
+      const plural = participant.plural || Boolean(readings[from].inflectionSource);
+      const term = participant.noun + (plural ? "s" : "");
+      const external = `strike another surface with ${plural ? "the" : "a"} ${term}, possibly producing a sound at contact`;
+      const mutual = `bring the ${term} together in a strike, possibly producing a sound as they meet`;
+      const interpretations = [
+        ...(plural ? [{ feature: "mutual impact", result: mutual }] : []),
+        { feature: "impact against another surface", result: external },
+      ];
+      for (const { feature, result } of interpretations) interactions.push({
+        components: components(term, contact), spans: [split[0].span, split[1].span],
+        direction: { from, to }, feature, roleTerm: participant.noun, predicateConcept: "impact",
+        functionalStatement: `“${split[from].span.surface}” supplies ${plural ? "multiple movable participants" : "a movable participant"} (${term}). “${split[to].span.surface}” supplies the contact action (${contact}). One possible development is to ${result}.`,
+        result,
+      });
+    }
     const qualifier = qualifierFor(modifier);
     const role = roleFor(modifier);
     const predicate = predicateFor(head);
-    if (!predicate) return [];
+    if (!predicate) return interactions;
     const canUseMeans = predicate.kind === "action" && (
       predicate.concept === "write" || predicate.concept === "build" ||
       /\b(cut|draw|carry|hold|shape|carve|work|make|paint|sew|using an? instrument)\b/iu.test(head.gloss)
@@ -225,18 +280,14 @@ function compose(split: Split, sources: readonly [GeneralizedSourceSenseV0_1, Ge
     const feature = qualifier && predicate.kind === "action" ? qualifier.feature
       : role?.feature === "means" && canUseMeans ? role.feature
       : role?.feature === "material" && predicate.kind === "entity" ? role.feature : null;
-    if (!feature) return [];
+    if (!feature) return interactions;
     const contribution = qualifier?.feature === feature ? qualifier.feature : role?.term;
-    if (!contribution) return [];
+    if (!contribution) return interactions;
     const result = qualifier?.feature === feature ? `${predicate.phrase} ${qualifier.result}`
       : feature === "means" ? `${predicate.phrase} by ${contribution}`
       : `${predicate.phrase} using ${contribution} as a material`;
-    const resolved = (i: 0 | 1) => ({
-      span: split[i].span, source: sources[i],
-      contribution: i === from ? contribution : predicate.phrase,
-    });
-    return [{
-      components: [resolved(0), resolved(1)], spans: [split[0].span, split[1].span],
+    return [...interactions, {
+      components: components(contribution, predicate.phrase), spans: [split[0].span, split[1].span],
       direction: { from, to }, feature, roleTerm: qualifier?.feature === feature ? null : contribution, predicateConcept: predicate.concept,
       functionalStatement: `“${split[from].span.surface}” contributes ${contribution} to “${split[to].span.surface}” (${predicate.phrase}), suggesting ${result}.`,
       result,
@@ -245,7 +296,7 @@ function compose(split: Split, sources: readonly [GeneralizedSourceSenseV0_1, Ge
 }
 
 function usableLocalContribution(source: GeneralizedSourceSenseV0_1) {
-  return qualifierFor(source)?.feature ?? roleFor(source)?.feature ?? predicateFor(source)?.phrase ?? null;
+  return qualifierFor(source)?.feature ?? roleFor(source)?.feature ?? predicateFor(source)?.phrase ?? contactParticipant(source)?.noun ?? null;
 }
 
 function sameLocalFunction(outer: GeneralizedSourceSenseV0_1, inner: GeneralizedSourceSenseV0_1) {
@@ -266,6 +317,20 @@ const comparisonFeatures: Readonly<Record<string, RegExp>> = {
 };
 
 function assessClauseFit(interaction: Interaction, text: string) {
+  if (interaction.predicateConcept === "impact" && interaction.roleTerm) {
+    const noun = interaction.roleTerm; // selected from the closed physical-participant vocabulary
+    const det = "(?:(?:one['’]s|your|their|the|a|an|both|two) )?";
+    const participant = det + noun + "s?\\b";
+    const blows = "(?:strike|hit|tap|beat|knock|bang)";
+    const mutual = blows + " " + det + noun + "s (?:together|against each other)";
+    const clap = noun === "hand" || noun === "palm" ? "|(?:clap|clapping) " + det + noun + "s\\b" : "";
+    const surface = "(?:surface|door|wall|ground|drum|table|object|something)";
+    const external = blows + " (?:" + det + surface + " )?(?:with|using) " + participant;
+    const positive = new RegExp("\\b(?:" + (interaction.feature === "mutual impact" ? mutual + clap : external) + ")", "iu");
+    const polarity = cuePolarity(text, positive);
+    if (polarity === "negated") return "conflicting" as const;
+    return polarity === "affirmed" ? "compatible" as const : "unresolved" as const;
+  }
   const topic = conceptFor(text);
   const featureCue = comparisonFeatures[interaction.feature];
   const featurePolarity = featureCue ? cuePolarity(text, featureCue) : null;
@@ -300,7 +365,8 @@ function assessClauseFit(interaction: Interaction, text: string) {
 }
 
 function assessFit(interaction: Interaction, text: string) {
-  const findings = text.split(/[;.!?]/u).map((clause) => assessClauseFit(interaction, clause));
+  const clauses = interaction.predicateConcept === "impact" ? text.split(/[;.!?,]|\s+(?:or|but)\s+/iu) : text.split(/[;.!?]/u);
+  const findings = clauses.map((clause) => assessClauseFit(interaction, clause));
   const compatible = findings.includes("compatible");
   const conflicting = findings.includes("conflicting");
   return compatible === conflicting ? "unresolved" : compatible ? "compatible" : "conflicting";
@@ -329,24 +395,45 @@ function compareTargets(interaction: Interaction, targets: readonly GeneralizedS
   });
 }
 
-export function buildGeneralizedFunctionalDiscoveryV0_1(input: GeneralizedDiscoveryInputV0_1) {
+type ComponentInput = Pick<GeneralizedDiscoveryInputV0_1, "word" | "components" | "componentLemmas" | "sourceLimitsReached">;
+
+// A direct reference to the whole word can leak its definition into component
+// proposals. Keep other source-backed component references available.
+function independentComponentSense(source: GeneralizedSourceSenseV0_1, word: string) {
+  const glossTokens: readonly string[] = generalizedFormKeyV0_1(source.gloss).match(/[\p{L}]+/gu) ?? [];
+  return !glossTokens.includes(word);
+}
+
+export function proposeGeneralizedFunctionalDiscoveryV0_1(input: ComponentInput) {
   const plan = planGeneralizedFunctionalDiscoveryV0_1(input.word);
   if (!plan) return null;
-  const key = generalizedFormKeyV0_1(input.word);
-  const validUnique = (rows: readonly GeneralizedSourceSenseV0_1[]) =>
-    rows.every(validReference) && new Set(rows.map(sourceKey)).size === rows.length;
-  if (![input.components, input.targets, input.comparisons].every(validUnique) ||
-    input.components.some((source) => source.family === "OEWN" ||
-      !plan.lookups.includes(generalizedFormKeyV0_1(source.form))) ||
-    input.targets.some((source) => source.family === "OEWN" || generalizedFormKeyV0_1(source.form) !== key) ||
-    input.comparisons.some((source) => source.family !== "OEWN" ||
-      !input.targets.some(({ gloss }) => generalizedComparisonLemmasV0_1(gloss).includes(source.form)))) return null;
+  const wordKey = generalizedFormKeyV0_1(input.word);
+  if (!validUnique(input.components) || input.components.some((source) => source.family === "OEWN" ||
+    !plan.lookups.includes(generalizedFormKeyV0_1(source.form)))) return null;
+  const direct = input.components.filter((source) => independentComponentSense(source, wordKey));
+  const componentLemmas = input.componentLemmas ?? [];
+  const referencedLemmas = new Set(direct.map(generalizedPluralLemmaV0_1));
+  if (!validUnique(componentLemmas) || componentLemmas.some((source) => source.family !== "Kaikki" ||
+    source.partOfSpeech !== "noun" || generalizedFormKeyV0_1(source.form) === wordKey ||
+    !referencedLemmas.has(generalizedFormKeyV0_1(source.form)))) return null;
 
-  const indexed = new Map<string, GeneralizedSourceSenseV0_1[]>();
-  for (const source of input.components) {
+  const indexed = new Map<string, ComponentReading[]>();
+  for (const source of direct) {
     const key = generalizedFormKeyV0_1(source.form);
     const rows = indexed.get(key) ?? [];
-    rows.push(source);
+    rows.push({ source });
+    const lemma = generalizedPluralLemmaV0_1(source);
+    if (lemma) {
+      // A referenced base may already be a planned span. Prefer that exact
+      // record and avoid requiring a duplicate auxiliary lookup.
+      for (const base of [...direct, ...componentLemmas]) {
+        if (base.family === "Kaikki" && base.partOfSpeech === "noun" && generalizedFormKeyV0_1(base.form) === lemma &&
+          !generalizedPluralLemmaV0_1(base) && independentComponentSense(base, wordKey) &&
+          !rows.some((r) => r.inflectionSource === source && sourceKey(r.source) === sourceKey(base))) {
+          rows.push({ source: base, inflectionSource: source });
+        }
+      }
+    }
     indexed.set(key, rows);
   }
   const forPart = (part: Part) => part.forms.flatMap((form) => indexed.get(form) ?? []);
@@ -357,14 +444,19 @@ export function buildGeneralizedFunctionalDiscoveryV0_1(input: GeneralizedDiscov
     for (const a of left) for (const b of right) {
       for (const interaction of compose(split, [a, b])) full.push({ split, interaction });
     }
-    if (left.length && right.length) continue;
-    const i = left.length ? 0 : 1;
+    // An inflection pointer without an interpretable base is locally unknown.
+    // Keep an independently understood sibling, even when this pointer exists.
+    const hasMeaning = (readings: ComponentReading[]) => readings.some(({ source }) => !generalizedPluralLemmaV0_1(source));
+    const leftKnown = hasMeaning(left);
+    if (leftKnown && hasMeaning(right)) continue;
+    const i = leftKnown ? 0 : 1;
     const known = i === 0 ? left : right;
-    if (split[i].span.end - split[i].span.start < Math.max(3, Math.ceil(Array.from(input.word).length / 2))) continue;
-    for (const source of known) {
-      const contribution = usableLocalContribution(source);
+    const shortSpan = split[i].span.end - split[i].span.start < Math.max(3, Math.ceil(Array.from(input.word).length / 2));
+    for (const reading of known) {
+      if (shortSpan && !contactAction(reading.source) && !contactParticipant(reading.source)) continue;
+      const contribution = usableLocalContribution(reading.source);
       if (!contribution) continue;
-      const component = { span: split[i].span, source, contribution };
+      const component = { span: split[i].span, ...reading, contribution };
       partial.push({ split, interaction: {
         components: i === 0 ? [component, null] : [null, component],
         spans: [split[0].span, split[1].span], direction: null,
@@ -400,22 +492,57 @@ export function buildGeneralizedFunctionalDiscoveryV0_1(input: GeneralizedDiscov
       (!complete.length && incomplete.length > MAX_PARTIAL_ALTERNATIVES),
     alternatives: selected.map(({ split, interaction }) => ({
       ...interaction,
-      targetComparisons: compareTargets(interaction, input.targets, input.comparisons),
-      otherComponentSenses: split.map((part, i) => forPart(part).filter((sense) =>
+      otherComponentSenses: split.map((part, i) => forPart(part).map(({ source }) => source).filter((sense) =>
         sourceKey(sense) !== (interaction.components[i] ? sourceKey(interaction.components[i].source) : null))),
       smallerUnits: split.flatMap((part, i) => part.smaller.flatMap((span) => {
-        const sources = indexed.get(generalizedFormKeyV0_1(span.surface)) ?? [];
+        const readings = indexed.get(generalizedFormKeyV0_1(span.surface)) ?? [];
         const outer = interaction.components[i];
-        return sources.map((source) => ({
-          span, source,
-          candidateFunction: outer && sameLocalFunction(outer.source, source)
-            ? usableLocalContribution(source) : null,
-        }));
+        return readings.map((reading) => {
+          const candidateFunction = outer && contactAction(outer.source) && contactAction(reading.source) ? "physical impact"
+            : outer && sameLocalFunction(outer.source, reading.source) ? usableLocalContribution(reading.source) : null;
+          // Test a local contrast: is the function still available in a
+          // source-matched shorter span that omits a particular written Voice?
+          const omittedWrittenVoices = plan.writtenVoices.filter(({ position }) =>
+            position >= part.span.start && position < part.span.end && (position < span.start || position >= span.end));
+          const voiceContrast = candidateFunction && omittedWrittenVoices.length ? {
+            omittedWrittenVoices,
+            observation: `“${span.surface}” still offers ${candidateFunction} with ${omittedWrittenVoices.map(({ voice, position }) =>
+              `${voice} at ${position}`).join(", ")} absent from this shorter span of “${part.span.surface}”. The written contrast leaves the individual Voice function unresolved.`,
+          } : null;
+          return { span, ...reading, candidateFunction, ...(voiceContrast ? { voiceContrast } : {}) };
+        });
       })),
     })),
     userDecisionPosture: "user_decides" as const,
     interpretationDecisionPolicy: INTERPRETATION_DECISION_POLICY_V0_1,
   };
+}
+
+export function compareGeneralizedFunctionalProposalsV0_1(
+  proposals: NonNullable<ReturnType<typeof proposeGeneralizedFunctionalDiscoveryV0_1>>,
+  targets: readonly GeneralizedSourceSenseV0_1[],
+  comparisons: readonly GeneralizedSourceSenseV0_1[],
+  sourceLimitsReached: boolean,
+) {
+  const wordKey = generalizedFormKeyV0_1(proposals.inputForm);
+  if (!validUnique(targets) || targets.some((source) => source.family === "OEWN" ||
+      generalizedFormKeyV0_1(source.form) !== wordKey) ||
+    !validUnique(comparisons) || comparisons.some((source) => source.family !== "OEWN" ||
+      !targets.some(({ gloss }) => generalizedComparisonLemmasV0_1(gloss).includes(source.form)))) return null;
+  return {
+    ...proposals,
+    searchLimitReached: proposals.searchLimitReached || sourceLimitsReached,
+    alternatives: proposals.alternatives.map((proposal) => ({
+      ...proposal,
+      targetComparisons: compareTargets(proposal, targets, comparisons),
+    })),
+  };
+}
+
+export function buildGeneralizedFunctionalDiscoveryV0_1(input: GeneralizedDiscoveryInputV0_1) {
+  const { word, components, componentLemmas, sourceLimitsReached } = input;
+  const proposals = proposeGeneralizedFunctionalDiscoveryV0_1({ word, components, componentLemmas, sourceLimitsReached });
+  return proposals ? compareGeneralizedFunctionalProposalsV0_1(proposals, input.targets, input.comparisons, sourceLimitsReached) : null;
 }
 
 export type GeneralizedFunctionalDiscoveryV0_1 = Readonly<{

@@ -1,11 +1,13 @@
 import {
-  buildGeneralizedFunctionalDiscoveryV0_1,
+  compareGeneralizedFunctionalProposalsV0_1,
   generalizedComparisonLemmasV0_1,
   generalizedDiscoveryInputSchemaV0_1,
   generalizedFormKeyV0_1,
+  generalizedPluralLemmaV0_1,
   MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
   MAX_GENERALIZED_SENSES_PER_FORM_V0_1,
   planGeneralizedFunctionalDiscoveryV0_1,
+  proposeGeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedSourceSenseV0_1,
 } from "./generalizedFunctionalDiscovery.v0_1";
@@ -4102,29 +4104,46 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
     if (senses.length > MAX_GENERALIZED_SENSES_PER_FORM_V0_1) sourceLimitsReached = true;
     return senses.slice(0, MAX_GENERALIZED_SENSES_PER_FORM_V0_1);
   };
+  const lookupKaikki = async (form: string) => {
+    const lookup = input.kaikkiAvailable ? await input.provider.queryWithMetrics(form).catch(() => null) : null;
+    const withinBudget = !lookup || lookup.metrics.indexedLookupBytesRead <= MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1;
+    if (!withinBudget) sourceLimitsReached = true;
+    const result = withinBudget ? lookup?.result : null;
+    return generalizedKaikkiSensesV0_1(form, result?.status === "MATCHES_FOUND" ? result.facts : []);
+  };
+  const components: GeneralizedSourceSenseV0_1[] = [];
+  // The plan contains unique keys. Bound in-flight source lookups separately from total work.
+  for (let i = 0; i < plan.lookups.length; i += 8) {
+    const batch = await Promise.all(plan.lookups.slice(i, i + 8).map(async (form) => [
+      ...await lookupKaikki(form), ...albaNetSenses(form),
+    ]));
+    for (const senses of batch) components.push(...capSenses(senses));
+  }
+  // Resolve only noun-lemma pointers originating in these component records.
+  // The target, broader related-form evidence and target comparison indexes are excluded.
+  const plannedForms = new Set(plan.lookups);
+  const targetForm = generalizedFormKeyV0_1(input.word);
+  const lemmaForms = [...new Set(components.flatMap((source) => {
+    const lemma = generalizedPluralLemmaV0_1(source);
+    return lemma && lemma !== targetForm && !plannedForms.has(lemma) ? [lemma] : [];
+  }))];
+  if (lemmaForms.length > 8) sourceLimitsReached = true;
+  const componentLemmas = (await Promise.all(lemmaForms.slice(0, 8).map(async (lemma) =>
+    capSenses((await lookupKaikki(lemma)).filter(({ partOfSpeech }) => partOfSpeech === "noun")),
+  ))).flat();
+  const proposalInput = { word: input.word, components, sourceLimitsReached,
+    ...(componentLemmas.length ? { componentLemmas } : {}) };
+  const proposals = proposeGeneralizedFunctionalDiscoveryV0_1(proposalInput);
+  if (!proposals) return undefined;
+
   const targets = capSenses([
     ...generalizedKaikkiSensesV0_1(input.word, input.targetFacts),
     ...(!input.explicitTargetSelection ? albaNetSenses(input.word) : []),
   ]);
-  const components: GeneralizedSourceSenseV0_1[] = [];
-  // The plan contains unique keys. Bound in-flight source lookups separately from total work.
-  for (let i = 0; i < plan.lookups.length; i += 8) {
-    const batch = await Promise.all(plan.lookups.slice(i, i + 8).map(async (form) => {
-      const lookup = input.kaikkiAvailable ? await input.provider.queryWithMetrics(form).catch(() => null) : null;
-      const withinBudget = !lookup || lookup.metrics.indexedLookupBytesRead <= MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1;
-      if (!withinBudget) sourceLimitsReached = true;
-      const result = withinBudget ? lookup?.result : null;
-      return [
-        ...generalizedKaikkiSensesV0_1(form, result?.status === "MATCHES_FOUND" ? result.facts : []),
-        ...albaNetSenses(form),
-      ];
-    }));
-    for (const senses of batch) components.push(...capSenses(senses));
-  }
-  const provisional = { word: input.word, components, targets, comparisons: [], sourceLimitsReached };
+  const provisional = { ...proposalInput, targets, comparisons: [], sourceLimitsReached };
   const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(provisional);
   if (!parsed.success) return undefined;
-  const result = buildGeneralizedFunctionalDiscoveryV0_1(parsed.data);
+  const result = compareGeneralizedFunctionalProposalsV0_1(proposals, parsed.data.targets, [], sourceLimitsReached);
   if (!result) return undefined;
   const lemmas = [...new Set(targets.filter(({ family }) => family === "Kaikki")
     .flatMap(({ gloss }) => generalizedComparisonLemmasV0_1(gloss)))];
@@ -4139,7 +4158,9 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
     sourceLimitsReached: sourceLimitsReached || comparisons.capped || lemmas.length > MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
   });
   if (!compared.success) return { input: parsed.data, result };
-  const comparedResult = buildGeneralizedFunctionalDiscoveryV0_1(compared.data);
+  const comparedResult = compareGeneralizedFunctionalProposalsV0_1(
+    proposals, compared.data.targets, compared.data.comparisons, compared.data.sourceLimitsReached,
+  );
   return comparedResult ? { input: compared.data, result: comparedResult } : { input: parsed.data, result };
 }
 

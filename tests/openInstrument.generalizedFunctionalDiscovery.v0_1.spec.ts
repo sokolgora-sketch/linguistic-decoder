@@ -1,5 +1,7 @@
 import {
   buildGeneralizedFunctionalDiscoveryV0_1,
+  compareGeneralizedFunctionalProposalsV0_1,
+  proposeGeneralizedFunctionalDiscoveryV0_1,
   planGeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedDiscoveryInputV0_1,
   type GeneralizedSourceSenseV0_1,
@@ -171,6 +173,108 @@ describe("generalized functional discovery v0.1", () => {
       targets: [sense("gurudhë", "a road made from wood", "noun")],
     })!;
     expect(result.alternatives[0].targetComparisons[0]).toMatchObject({ status: "conflicting", semanticBridge: null });
+  });
+
+  describe("component-first physical interactions with synthetic lexical controls", () => {
+    // Invented spellings and locators exercise the mechanism, not Albanian evidence.
+    const plural = sense("lum", "indefinite nominative/accusative plural of zal", "noun");
+    const base = sense("zal", "stick", "noun");
+    const action = sense("tapa", "to hit, strike", "verb");
+    const independent = {
+      word: "LUMTAPA", components: [plural, action, sense("tap", "to tap", "verb")],
+      componentLemmas: [base, sense("zal", "talent", "noun", 1)], sourceLimitsReached: false,
+    };
+    const propose = () => proposeGeneralizedFunctionalDiscoveryV0_1(independent)!;
+    const target = (gloss: string) => sense("lumtapa", gloss, "verb");
+
+    it("constructs mutual and external contact, traces plural provenance and tests a written Voice contrast", () => {
+      const proposals = propose();
+      expect(proposals.alternatives.map(({ result }) => result)).toEqual([
+        "bring the sticks together in a strike, possibly producing a sound as they meet",
+        "strike another surface with the sticks, possibly producing a sound at contact",
+      ]);
+      expect(proposals.alternatives[0]).toMatchObject({
+        components: [{ span: { surface: "LUM" }, source: base, inflectionSource: plural }, { source: action }],
+        smallerUnits: expect.arrayContaining([expect.objectContaining({
+          span: expect.objectContaining({ surface: "TAP" }), candidateFunction: "physical impact",
+          voiceContrast: { omittedWrittenVoices: [{ voice: "A", position: 6 }], observation: expect.stringContaining("physical impact") },
+        })]),
+      });
+      expect(proposals.alternatives[0].otherComponentSenses[0]).toContainEqual(independent.componentLemmas[1]);
+      expect(proposals.alternatives[0]).not.toHaveProperty("targetComparisons");
+      expect(propose()).toEqual(proposals);
+    });
+
+    it("compares the same proposals against removed, substituted and mutually opposed targets", () => {
+      const proposals = propose();
+      const saved = JSON.stringify(proposals);
+      for (const [gloss, statuses] of [
+        [null, []], ["strike the sticks together", ["compatible", "unresolved"]],
+        ["tap the drum with sticks", ["unresolved", "compatible"]],
+        ["never strike the sticks together", ["conflicting", "unresolved"]],
+        ["to interpret a passage", ["unresolved", "unresolved"]],
+      ] as const) {
+        const targets = gloss ? [target(gloss)] : [];
+        const compared = compareGeneralizedFunctionalProposalsV0_1(proposals, targets, [], false)!;
+        const replay = buildGeneralizedFunctionalDiscoveryV0_1({ ...independent, targets, comparisons: [] });
+        expect(replay).toEqual(compared);
+        expect(compared.alternatives.flatMap(({ targetComparisons }) => targetComparisons.map(({ status }) => status))).toEqual(statuses);
+        expect(compared.alternatives.map(({ targetComparisons: comparisons, ...original }) => {
+          expect(comparisons).toHaveLength(targets.length);
+          return original;
+        })).toEqual(proposals.alternatives);
+      }
+      expect(JSON.stringify(proposals)).toBe(saved);
+    });
+
+    it("changes the hypotheses when plurality or physical affordance changes, and keeps missing evidence local", () => {
+      const singular = proposeGeneralizedFunctionalDiscoveryV0_1({
+        ...independent, components: [sense("lum", "stone", "noun"), action], componentLemmas: [],
+      });
+      expect(singular?.alternatives.map(({ result }) => result)).toEqual([
+        "strike another surface with a stone, possibly producing a sound at contact",
+      ]);
+      for (const [noun, verb] of [
+        ["talent", "to strike"], ["hand of cards", "to strike"], ["stick", "strike a bargain"],
+        ["stick", "not to hit, strike"], ["stick", "alternative form of lumtapa, to strike"],
+      ]) {
+        const rows = [sense("lum", noun!, "noun"), sense("tapa", verb!, "verb")];
+        const result = proposeGeneralizedFunctionalDiscoveryV0_1({ ...independent, components: rows, componentLemmas: [] });
+        expect(result?.alternatives.filter(({ direction }) => direction) ?? []).toEqual([]);
+      }
+      const missing = proposeGeneralizedFunctionalDiscoveryV0_1({ ...independent, components: [plural, action], componentLemmas: [] });
+      expect(missing?.alternatives[0]).toMatchObject({ components: [null, { source: action }], direction: null });
+      expect(proposeGeneralizedFunctionalDiscoveryV0_1({
+        ...independent, componentLemmas: [sense("lumtapa", "stick", "noun")],
+      })).toBeNull();
+    });
+
+    it("uses a directly planned noun base and preserves existing role hypotheses", () => {
+      const both = proposeGeneralizedFunctionalDiscoveryV0_1({
+        word: "LUMTAPA", components: [sense("lum", "plural of tapa", "noun"), sense("tapa", "hand", "noun", 1),
+          sense("tapa", "to hit, work", "verb")], sourceLimitsReached: false,
+      });
+      expect(both?.alternatives.map(({ feature }) => feature)).toEqual([
+        "mutual impact", "impact against another surface", "means",
+      ]);
+    });
+
+    it("keeps a component reference to another lemma and excludes a direct target reference", () => {
+      const otherLemma = sense("rraf", "alternative form of rrah (“to beat”)", "verb");
+      const preserved = proposeGeneralizedFunctionalDiscoveryV0_1({
+        word: "RRAFSHOJ", components: [otherLemma], sourceLimitsReached: false,
+      });
+      expect(preserved?.alternatives).toContainEqual(expect.objectContaining({
+        direction: null, components: [expect.objectContaining({ source: otherLemma }), null],
+        result: "“RRAF” could contribute alternative form of rrah.",
+      }));
+
+      const targetReference = sense("rraf", "alternative form of rrafshoj (to make flat)", "verb");
+      const excluded = proposeGeneralizedFunctionalDiscoveryV0_1({
+        word: "RRAFSHOJ", components: [targetReference], sourceLimitsReached: false,
+      });
+      expect(excluded?.alternatives ?? []).toEqual([]);
+    });
   });
 
   it("preserves Albanian digraphs and bounds distinct lookups", () => {
