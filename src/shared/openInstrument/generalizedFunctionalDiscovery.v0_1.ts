@@ -192,7 +192,12 @@ function conceptFor(text: string) {
   return predicateConcepts.find(({ pattern }) => pattern.test(text))?.concept ?? null;
 }
 
+function lexicalPointer(source: GeneralizedSourceSenseV0_1) {
+  return /^(?:(?:alternative|dialectal|inflected) form|abbreviation|inflection|form) of\b/iu.test(source.gloss);
+}
+
 function predicateFor(source: GeneralizedSourceSenseV0_1) {
+  if (lexicalPointer(source)) return null;
   const gloss = source.gloss.trim().replace(/^to\s+/iu, "");
   const concept = conceptFor(gloss);
   const kind = source.partOfSpeech === "verb" || (source.partOfSpeech === "noun" &&
@@ -227,7 +232,7 @@ function contactParticipant(source: GeneralizedSourceSenseV0_1) {
   return term ? { noun: term[1]!.toLowerCase(), plural: Boolean(term[2]) } : null;
 }
 
-type ResolvedComponent = Readonly<{ span: Span; source: GeneralizedSourceSenseV0_1; inflectionSource?: GeneralizedSourceSenseV0_1; contribution: string }>;
+type ResolvedComponent = Readonly<{ span: Span; source: GeneralizedSourceSenseV0_1; inflectionSource?: GeneralizedSourceSenseV0_1; contribution: string | null }>;
 type Interaction = Readonly<{
   components: readonly [ResolvedComponent | null, ResolvedComponent | null];
   spans: readonly [Span, Span];
@@ -241,7 +246,28 @@ type Interaction = Readonly<{
 
 type ComponentReading = Readonly<{ source: GeneralizedSourceSenseV0_1; inflectionSource?: GeneralizedSourceSenseV0_1 }>;
 
-function compose(split: Split, readings: readonly [ComponentReading, ComponentReading]) {
+function lexicalDomain(source: GeneralizedSourceSenseV0_1) {
+  if (source.family !== "Kaikki" || !["noun", "verb"].includes(source.partOfSpeech ?? "") ||
+    /\b(?:of|form|inflection|abbreviation|never|not|without)\b/iu.test(source.gloss) || generalizedPluralLemmaV0_1(source)) return null;
+  const terms = generalizedComparisonLemmasV0_1(source.gloss);
+  return terms.length ? terms[0]! : null;
+}
+
+// Source descriptions of the output role license an operation with an open
+// domain argument. A free noun sharing the suffix spelling cannot fill it.
+function reportedOperator(source: GeneralizedSourceSenseV0_1) {
+  if (source.family !== "Kaikki" || source.partOfSpeech !== "suffix" || !source.form.startsWith("-")) return null;
+  if (/\b(?:not|never|except|without|unlike)\b/iu.test(source.gloss)) return null;
+  const outputRole = /\b(?:forms?|creat(?:e|es|ing))\s+(?:an?\s+)?(agent nouns?|relational adjectives?)\b/iu.exec(source.gloss)?.[1];
+  if (outputRole?.toLowerCase().startsWith("agent")) return "agent of a domain" as const;
+  if (outputRole) return "relation to a domain" as const;
+  return null;
+}
+
+type LocalWitness = Readonly<{ span: Span; source: GeneralizedSourceSenseV0_1; candidateFunction: string | null }>;
+
+function compose(split: Split, readings: readonly [ComponentReading, ComponentReading],
+  smaller: readonly [readonly LocalWitness[], readonly LocalWitness[]]) {
   return ([0, 1] as const).flatMap((from): Interaction[] => {
     const to = from === 0 ? 1 : 0;
     const modifier = readings[from].source;
@@ -253,6 +279,26 @@ function compose(split: Split, readings: readonly [ComponentReading, ComponentRe
     const contact = contactAction(head);
     const participant = contactParticipant(modifier);
     const interactions: Interaction[] = [];
+    const operator = reportedOperator(modifier);
+    const lemmaWitness = readings[to].inflectionSource
+      ? smaller[to].find((unit) => sourceKey(unit.source) === sourceKey(head) && unit.candidateFunction !== null)
+      : null;
+    const domain = readings[to].inflectionSource ? lemmaWitness?.candidateFunction : lexicalDomain(head);
+    if (operator && domain && from === 1 && (operator !== "relation to a domain" || head.partOfSpeech === "noun")) {
+      const result = operator === "agent of a domain"
+        ? `a participant whose activity involves ${domain}`
+        : `a quality describing how something relates to ${domain}`;
+      const inflection = readings[to].inflectionSource;
+      const domainEvidence = inflection
+        ? `“${inflection.form}” points to “${head.form}”, supplying “${domain}” as the domain`
+        : `“${split[to].span.surface}” supplies “${domain}” as the domain`;
+      interactions.push({
+        components: components(operator, domain), spans: [split[0].span, split[1].span],
+        direction: { from, to }, feature: operator, roleTerm: null, predicateConcept: null,
+        functionalStatement: `${domainEvidence}. Applying the ${operator} reading of “${modifier.form}” to that domain suggests ${result}.`,
+        result,
+      });
+    }
     if (participant && contact) {
       const plural = participant.plural || Boolean(readings[from].inflectionSource);
       const term = participant.noun + (plural ? "s" : "");
@@ -295,8 +341,13 @@ function compose(split: Split, readings: readonly [ComponentReading, ComponentRe
   });
 }
 
+function localFunction(source: GeneralizedSourceSenseV0_1) {
+  return reportedOperator(source) ?? qualifierFor(source)?.feature ?? roleFor(source)?.feature ??
+    predicateFor(source)?.phrase ?? contactParticipant(source)?.noun ?? null;
+}
+
 function usableLocalContribution(source: GeneralizedSourceSenseV0_1) {
-  return qualifierFor(source)?.feature ?? roleFor(source)?.feature ?? predicateFor(source)?.phrase ?? contactParticipant(source)?.noun ?? null;
+  return localFunction(source) ?? lexicalDomain(source);
 }
 
 function sameLocalFunction(outer: GeneralizedSourceSenseV0_1, inner: GeneralizedSourceSenseV0_1) {
@@ -437,31 +488,72 @@ export function proposeGeneralizedFunctionalDiscoveryV0_1(input: ComponentInput)
     indexed.set(key, rows);
   }
   const forPart = (part: Part) => part.forms.flatMap((form) => indexed.get(form) ?? []);
-  const full: { split: Split; interaction: Interaction }[] = [];
-  const partial: { split: Split; interaction: Interaction }[] = [];
+  const investigateSmaller = (part: Part, outer: ComponentReading | null) => part.smaller.flatMap((span) => {
+    const key = generalizedFormKeyV0_1(span.surface);
+    const forms = [key];
+    if (span.end === part.span.end && part.forms[1]?.startsWith("-")) forms.push("-" + key);
+    if (span.start === part.span.start && part.forms[1]?.endsWith("-")) forms.push(key + "-");
+    return forms.flatMap((form) => (indexed.get(form) ?? []).map((reading) => {
+      const linkedLemma = outer?.inflectionSource && generalizedPluralLemmaV0_1(outer.inflectionSource) === key &&
+        sourceKey(outer.source) === sourceKey(reading.source);
+      const localReading = usableLocalContribution(reading.source);
+      const candidateFunction = linkedLemma ? localReading
+        : outer && contactAction(outer.source) && contactAction(reading.source) ? "physical impact"
+        : outer && reportedOperator(outer.source) && reportedOperator(outer.source) === reportedOperator(reading.source)
+          ? reportedOperator(reading.source)
+        : outer && sameLocalFunction(outer.source, reading.source) ? localReading : null;
+      const omittedWrittenVoices = plan.writtenVoices.filter(({ position }) =>
+        position >= part.span.start && position < part.span.end && (position < span.start || position >= span.end));
+      const voiceContrast = candidateFunction && omittedWrittenVoices.length ? {
+        omittedWrittenVoices,
+        observation: `“${span.surface}” still offers ${candidateFunction} with ${omittedWrittenVoices.map(({ voice, position }) =>
+          `${voice} at ${position}`).join(", ")} absent from this shorter span of “${part.span.surface}”. The written contrast leaves the individual Voice function unresolved.`,
+      } : null;
+      return { span, ...reading, localFunction: localReading, candidateFunction, ...(voiceContrast ? { voiceContrast } : {}) };
+    }));
+  });
+  type Investigation = ReturnType<typeof investigateSmaller>;
+  type Candidate = { split: Split; interaction: Interaction; smallerUnits: Investigation };
+  const full: Candidate[] = [];
+  const partial: Candidate[] = [];
   for (const split of plan.splits) {
-    const [left, right] = split.map(forPart);
-    for (const a of left) for (const b of right) {
-      for (const interaction of compose(split, [a, b])) full.push({ split, interaction });
-    }
-    // An inflection pointer without an interpretable base is locally unknown.
-    // Keep an independently understood sibling, even when this pointer exists.
-    const hasMeaning = (readings: ComponentReading[]) => readings.some(({ source }) => !generalizedPluralLemmaV0_1(source));
-    const leftKnown = hasMeaning(left);
-    if (leftKnown && hasMeaning(right)) continue;
-    const i = leftKnown ? 0 : 1;
-    const known = i === 0 ? left : right;
-    const shortSpan = split[i].span.end - split[i].span.start < Math.max(3, Math.ceil(Array.from(input.word).length / 2));
-    for (const reading of known) {
-      if (shortSpan && !contactAction(reading.source) && !contactParticipant(reading.source)) continue;
-      const contribution = usableLocalContribution(reading.source);
-      if (!contribution) continue;
-      const component = { span: split[i].span, ...reading, contribution };
-      partial.push({ split, interaction: {
-        components: i === 0 ? [component, null] : [null, component],
-        spans: [split[0].span, split[1].span], direction: null,
+    const investigated = split.map((part) => {
+      const readings = forPart(part).filter(({ source }) => !generalizedPluralLemmaV0_1(source));
+      return (readings.length ? readings : [null]).map((reading) => ({
+        reading, smaller: investigateSmaller(part, reading),
+      }));
+    });
+    for (const a of investigated[0]!) for (const b of investigated[1]!) {
+      const smallerUnits = [...a.smaller, ...b.smaller];
+      if (a.reading && b.reading) {
+        const interactions = compose(split, [a.reading, b.reading], [a.smaller, b.smaller]);
+        if (interactions.length) {
+          for (const interaction of interactions) full.push({ split, interaction, smallerUnits });
+          continue;
+        }
+      }
+      const resolve = (reading: ComponentReading | null, i: 0 | 1) => {
+        if (!reading || lexicalPointer(reading.source)) return null;
+        const contribution = localFunction(reading.source);
+        if (!contribution && !(a.reading && b.reading) && !lexicalDomain(reading.source)) return null;
+        const span = split[i].span;
+        if (!(a.reading && b.reading) && span.end - span.start < Math.max(3, Math.ceil(Array.from(input.word).length / 2)) &&
+          !contactAction(reading.source) && !contactParticipant(reading.source)) return null;
+        return { span, ...reading, contribution };
+      };
+      const components = [resolve(a.reading, 0), resolve(b.reading, 1)] as const;
+      const known = components.filter((component) => component !== null);
+      const hasPointer = [a.reading, b.reading].some((reading) => reading && lexicalPointer(reading.source));
+      if (!known.length && !hasPointer && !smallerUnits.some((unit) => unit.localFunction)) continue;
+      const result = known.length ? known.map((c) => c.contribution === null
+        ? `“${c.span.surface}” has the source sense “${c.source.gloss}”. Its role here remains unresolved.`
+        : `“${c.span.surface}” could contribute ${c.contribution}.`).join(" ")
+        : hasPointer ? "A source points to another form. Its role in this split remains unresolved."
+        : "Only a smaller span has a local reading. Its contribution to its parent remains unresolved.";
+      partial.push({ split, smallerUnits, interaction: {
+        components, spans: [split[0].span, split[1].span], direction: null,
         feature: "local contribution", roleTerm: null, predicateConcept: null, functionalStatement: null,
-        result: `“${component.span.surface}” could contribute ${contribution}.`,
+        result: known.length === 2 ? result + " Their interaction remains unresolved." : result,
       } });
     }
   }
@@ -475,11 +567,18 @@ export function proposeGeneralizedFunctionalDiscoveryV0_1(input: ComponentInput)
     });
   };
   const complete = dedupe(full);
-  const incomplete = dedupe(partial);
+  const incomplete = dedupe(partial).sort((a, b) =>
+    b.interaction.components.filter(Boolean).length - a.interaction.components.filter(Boolean).length);
   if (!complete.length && !incomplete.length && !plan.capped && !input.sourceLimitsReached) return null;
   const selected = complete.slice(0, MAX_ALTERNATIVES);
   if (!selected.length) selected.push(...incomplete.slice(0, MAX_PARTIAL_ALTERNATIVES));
 
+  const render = ({ split, interaction, smallerUnits }: Candidate) => ({
+    ...interaction,
+    otherComponentSenses: split.map((part, i) => forPart(part).map(({ source }) => source).filter((sense) =>
+      sourceKey(sense) !== (interaction.components[i] ? sourceKey(interaction.components[i].source) : null))),
+    smallerUnits,
+  });
   return {
     schemaVersion: "open-instrument.generalized-functional-discovery.v0_1" as const,
     inputForm: input.word,
@@ -489,30 +588,11 @@ export function proposeGeneralizedFunctionalDiscoveryV0_1(input: ComponentInput)
     writtenVoices: plan.writtenVoices,
     lookupCount: plan.lookups.length,
     searchLimitReached: plan.capped || input.sourceLimitsReached || complete.length > MAX_ALTERNATIVES ||
-      (!complete.length && incomplete.length > MAX_PARTIAL_ALTERNATIVES),
-    alternatives: selected.map(({ split, interaction }) => ({
-      ...interaction,
-      otherComponentSenses: split.map((part, i) => forPart(part).map(({ source }) => source).filter((sense) =>
-        sourceKey(sense) !== (interaction.components[i] ? sourceKey(interaction.components[i].source) : null))),
-      smallerUnits: split.flatMap((part, i) => part.smaller.flatMap((span) => {
-        const readings = indexed.get(generalizedFormKeyV0_1(span.surface)) ?? [];
-        const outer = interaction.components[i];
-        return readings.map((reading) => {
-          const candidateFunction = outer && contactAction(outer.source) && contactAction(reading.source) ? "physical impact"
-            : outer && sameLocalFunction(outer.source, reading.source) ? usableLocalContribution(reading.source) : null;
-          // Test a local contrast: is the function still available in a
-          // source-matched shorter span that omits a particular written Voice?
-          const omittedWrittenVoices = plan.writtenVoices.filter(({ position }) =>
-            position >= part.span.start && position < part.span.end && (position < span.start || position >= span.end));
-          const voiceContrast = candidateFunction && omittedWrittenVoices.length ? {
-            omittedWrittenVoices,
-            observation: `“${span.surface}” still offers ${candidateFunction} with ${omittedWrittenVoices.map(({ voice, position }) =>
-              `${voice} at ${position}`).join(", ")} absent from this shorter span of “${part.span.surface}”. The written contrast leaves the individual Voice function unresolved.`,
-          } : null;
-          return { span, ...reading, candidateFunction, ...(voiceContrast ? { voiceContrast } : {}) };
-        });
-      })),
-    })),
+      incomplete.length > MAX_PARTIAL_ALTERNATIVES,
+    alternatives: selected.map(render),
+    ...(complete.length && incomplete.length ? {
+      partialInvestigations: incomplete.slice(0, MAX_PARTIAL_ALTERNATIVES).map(render),
+    } : {}),
     userDecisionPosture: "user_decides" as const,
     interpretationDecisionPolicy: INTERPRETATION_DECISION_POLICY_V0_1,
   };

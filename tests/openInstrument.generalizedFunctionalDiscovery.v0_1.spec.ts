@@ -91,7 +91,7 @@ describe("generalized functional discovery v0.1", () => {
         ...input, components: [sense("punoj", "to work", "verb"), ...qualifiers],
       });
       const negative = sense("ri-", gloss, "prefix", 1);
-      expect(build([negative])?.alternatives ?? []).toHaveLength(0);
+      expect(build([negative])?.alternatives.filter(({ direction }) => direction) ?? []).toHaveLength(0);
       const alternatives = build([negative, input.components[0]])!.alternatives;
       expect(alternatives).toHaveLength(1);
       expect(alternatives[0].result).toBe("work again");
@@ -106,7 +106,7 @@ describe("generalized functional discovery v0.1", () => {
         ...input, word: "DREJTPUNOJ", components: [sense("punoj", "to work", "verb"), ...qualifiers],
       });
       const spatial = sense("drejt", gloss, "adv", 1);
-      expect(build([spatial])?.alternatives ?? []).toHaveLength(0);
+      expect(build([spatial])?.alternatives.filter(({ direction }) => direction) ?? []).toHaveLength(0);
       const alternatives = build([spatial, sense("drejt", "right", "adv")])!.alternatives;
       expect(alternatives).toHaveLength(1);
       expect(alternatives[0].result).toBe("work according to a standard");
@@ -265,8 +265,9 @@ describe("generalized functional discovery v0.1", () => {
         word: "RRAFSHOJ", components: [otherLemma], sourceLimitsReached: false,
       });
       expect(preserved?.alternatives).toContainEqual(expect.objectContaining({
-        direction: null, components: [expect.objectContaining({ source: otherLemma }), null],
-        result: "“RRAF” could contribute alternative form of rrah.",
+        direction: null, components: [null, null],
+        otherComponentSenses: [expect.arrayContaining([otherLemma]), []],
+        result: expect.stringContaining("points to another form"),
       }));
 
       const targetReference = sense("rraf", "alternative form of rrafshoj (to make flat)", "verb");
@@ -274,6 +275,56 @@ describe("generalized functional discovery v0.1", () => {
         word: "RRAFSHOJ", components: [targetReference], sourceLimitsReached: false,
       });
       expect(excluded?.alternatives ?? []).toEqual([]);
+    });
+  });
+
+  describe("constructing roles from a smaller operand and an affix sense", () => {
+    const domain = sense("punë", "work; labour; job", "noun");
+    const plural = sense("punët", "definite nominative/accusative plural of punë", "noun");
+    const agent = sense("-or", "forms agent nouns", "suffix");
+    const relational = sense("-or", "forms relational adjectives and demonyms", "suffix", 1);
+    const construct = (components: GeneralizedSourceSenseV0_1[]) =>
+      proposeGeneralizedFunctionalDiscoveryV0_1({ word: "PUNËTOR", components, sourceLimitsReached: false });
+
+    it("binds the smaller lexical sense through its exact inflection pointer for each independently described function", () => {
+      const components = [domain, plural, agent, relational];
+      const proposals = construct(components)!;
+      const [participant, affiliation] = proposals.alternatives;
+      expect(participant).toMatchObject({
+        feature: "agent of a domain", components: [{ source: domain, inflectionSource: plural }, { source: agent }],
+        smallerUnits: expect.arrayContaining([expect.objectContaining({ span: expect.objectContaining({ surface: "PUNË" }),
+          source: domain, candidateFunction: "work" })]),
+        result: "a participant whose activity involves work",
+      });
+      expect(affiliation).toMatchObject({ feature: "relation to a domain",
+        result: "a quality describing how something relates to work" });
+      for (const targets of [[], [sense("punëtor", "unrelated stone", "noun")], [sense("punëtor", "worker", "noun")]]) {
+        const compared = buildGeneralizedFunctionalDiscoveryV0_1({
+          word: "PUNËTOR", components, targets, comparisons: [], sourceLimitsReached: false,
+        })!;
+        const projection = { ...compared, alternatives: compared.alternatives.map(({ targetComparisons: _compared, ...item }) => item) };
+        expect(JSON.stringify(projection)).toBe(JSON.stringify(proposals));
+      }
+      expect(construct([plural, agent, relational])?.alternatives.some(({ direction }) => direction)).toBeFalsy();
+    });
+
+    it("keeps ambiguity, rejects a free homograph or unrelated role mention, and preserves both uncomposed senses", () => {
+      const ambiguous = construct([plural, domain, sense("punë", "trouble", "noun", 1), agent]);
+      expect(ambiguous?.alternatives.map(({ result }) => result)).toEqual(expect.arrayContaining([
+        "a participant whose activity involves work", "a participant whose activity involves trouble",
+      ]));
+      for (const unrelated of [sense("or", "forms agent nouns", "noun"), sense("-or", "never forms agent nouns", "suffix"),
+        sense("-or", "forms place names. Compare agent nouns.", "suffix")]) {
+        expect(construct([plural, domain, unrelated])?.alternatives.some(({ direction }) => direction)).toBeFalsy();
+      }
+      const incompatible = buildGeneralizedFunctionalDiscoveryV0_1({ word: "LUMTAPA", sourceLimitsReached: false,
+        components: [sense("lum", "talent", "noun"), sense("tapa", "to strike", "verb")],
+        targets: [sense("lumtapa", "to strike", "verb")], comparisons: [] });
+      expect(incompatible?.alternatives[0]).toMatchObject({ direction: null, functionalStatement: null, targetComparisons: [],
+        components: [{ source: { gloss: "talent" } }, { source: { gloss: "to strike" } }] });
+      const innerOnly = construct([domain, relational])!;
+      const units = innerOnly.alternatives.flatMap(({ smallerUnits }) => smallerUnits);
+      expect(units).toContainEqual(expect.objectContaining({ source: domain, localFunction: "work", candidateFunction: null }));
     });
   });
 
