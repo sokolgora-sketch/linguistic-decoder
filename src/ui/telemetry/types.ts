@@ -507,6 +507,7 @@ export type MotivationDiscoveryV0_2VM = Omit<
   candidates: MotivationDiscoveryCandidateV0_2VM[];
 }>;
 export interface TelemetryViewModel {
+  automaticFunctionalExplorationV0_1?: import("@/shared/orchestrator/automaticFunctionalExploration.contract.v0_1").AutomaticFunctionalExplorationResultV0_1;
   readout: TelemetryReadout;
   doctrineReading: PresentOrMissing<DoctrineReadingVM | null>;
   wordSpecificFunctionalDepth?: PresentOrMissing<WordSpecificFunctionalDepthV0_2 | null>;

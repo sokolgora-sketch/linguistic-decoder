@@ -1,0 +1,326 @@
+import { existsSync } from "node:fs";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { POST } from "@/app/api/analyze-v2/route";
+import {
+  buildGeneralizedFunctionalDiscoveryV0_1,
+  type GeneralizedSourceSenseV0_1,
+} from "@/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
+import {
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveFunctionalEmbryoDiscoveryV0_1,
+} from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
+import { investigateAutomaticFunctionalExplorationV0_1 } from "@/shared/orchestrator/automaticFunctionalExplorationServerOnly.v0_1";
+import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
+import { PrimaryAlbanianReadingCardV0_1 } from "@/ui/instrument/sections/PrimaryAlbanianReadingCard.v0_1";
+
+const pinned = existsSync(process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH ?? "") &&
+  existsSync(process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH ?? "");
+const describeWithPins = pinned ? describe : describe.skip;
+
+describe("automatic exploratory functional reasoning through Analyze V2", () => {
+  const config = {
+    OPEN_INSTRUMENT_AUTO_PROPOSER: "1",
+    OPEN_INSTRUMENT_AUTO_PROPOSER_MODE: "exploratory_partial",
+    OPEN_INSTRUMENT_PARTIAL_COMPONENT_TRANSFER: "1",
+    OPEN_INSTRUMENT_AUTO_PROPOSER_TEST_PROVIDER: "openai_compat",
+    PROPOSER_PROVIDER: "openai_compat",
+    OPENAI_API_KEY: "synthetic-test",
+    OPENAI_MODEL: "synthetic-test",
+    OPENAI_BASE_URL: "https://synthetic.invalid/v1",
+    OPEN_INSTRUMENT_SEMANTIC_ALIGNMENT: "0",
+    OPEN_INSTRUMENT_AUTO_CARRIER: "0",
+    OPEN_INSTRUMENT_PUBLIC_BETA_MODE: undefined,
+    OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH: process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH,
+    OPEN_INSTRUMENT_ALBANET_SOURCE_PATH: process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH,
+  };
+  const saved = Object.fromEntries(Object.keys(config).map((key) => [key, process.env[key]]));
+  const apply = (env: Record<string, string | undefined>) => {
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  };
+
+  beforeEach(() => apply(config));
+  afterEach(() => {
+    jest.restoreAllMocks();
+    apply(saved);
+  });
+
+  async function analyze(providerExecution = "automatic", word = "NDARJE") {
+    const response = await POST(new Request("http://localhost/api/analyze-v2", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ word, language: "sq", alphabet: "albanian", mode: "strict", providerExecution }),
+    }));
+    expect(response.status).toBe(200);
+    return response.json();
+  }
+
+  const native = (result: Awaited<ReturnType<typeof analyze>>) =>
+    result.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+
+  function bindDa(packet: { components: Array<{ ref: string; span: { surface: string; start: number; end: number } }> }) {
+    const da = packet.components.find((row) => row.span.surface === "DA")!;
+    return {
+      components: [{ span: da.span, evidenceRef: da.ref, hypothesizedFunction: "Mark an internal boundary." }],
+      interaction: "A boundary could make portions independently identifiable.",
+      affectedEntities: [{ role: "undergoer", entity: "a whole" }],
+      changedState: "Distinguishable portions.",
+    };
+  }
+
+  function synthesize(
+    kind: "valid" | "malformed" | "mismatch" | "forged" | "authority", requirePinnedSource = true,
+  ) {
+    return jest.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+      expect(url).toBe("https://synthetic.invalid/v1/chat/completions");
+      expect(options?.redirect).toBe("error");
+      const request = JSON.parse(String(options?.body));
+      const packet = JSON.parse(request.messages[1].content);
+      expect(request.max_tokens).toBe(2048);
+      expect(packet.word).toBe("NDARJE");
+      expect(packet.components).toContainEqual(expect.objectContaining({
+        span: { surface: "DA", start: 1, end: 3 },
+        source: expect.objectContaining({ status: "reviewed_accepted" }),
+      }));
+      if (requirePinnedSource) {
+        expect(packet.components.some((row: { source: { status: string } }) => row.source.status === "SOURCE_REPORTED")).toBe(true);
+      }
+      expect(packet.components.every((row: { lexicalForm: string }) => row.lexicalForm.toUpperCase() !== "NDARJE")).toBe(true);
+      expect(Object.keys(packet).sort()).toEqual([
+        "attribution", "components", "evidenceLimitsReached", "evidenceSha256", "language", "schemaVersion", "word",
+      ]);
+      const row = bindDa(packet);
+      const invalidRow = { ...row, wholeWordStatus: "VERIFIED" };
+      const alternatives = kind === "authority" ? [invalidRow] :
+        kind === "forged" ? [{
+          ...row, components: [{ ...row.components[0], evidenceRef: "invented" }],
+        }] : [invalidRow, row];
+      const { word, language, schemaVersion, evidenceSha256 } = packet;
+      const content = kind === "malformed" ? "{broken" : JSON.stringify({
+        word, language, schemaVersion, evidenceSha256: kind === "mismatch" ? "0".repeat(64) : evidenceSha256,
+        alternatives,
+      });
+      return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+    });
+  }
+
+  describeWithPins("pinned source integration", () => {
+    it("reuses component evidence, calls once, and presents only the retained partial beside native reasoning", async () => {
+      const fetchMock = synthesize("valid");
+      const disabled = await analyze("disabled");
+      expect(fetchMock).not.toHaveBeenCalled();
+      const body = await analyze();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(body.candidates).toEqual(disabled.candidates);
+      expect(native(body)).toEqual(native(disabled));
+      expect(native(body).partialInvestigations).toBeDefined();
+      expect(body.automaticFunctionalProposalV0_1).toBeUndefined();
+      const output = body.automaticFunctionalExplorationV0_1;
+      expect(output).toMatchObject({
+        wholeWordStatus: "UNRESOLVED", origin: "AI_GENERATED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        userDecisionPosture: "user_decides", interpretationDecisionPolicy: { automaticInterpretationSelection: "DISABLED" },
+        writtenVoices: [{ voice: "A", position: 2 }, { voice: "E", position: 5 }],
+      });
+      expect(output.alternatives).toHaveLength(1);
+      expect(output.alternatives[0].unresolvedComponents.map((row: { span: { surface: string } }) => row.span.surface))
+        .toEqual(["N", "RJE"]);
+      const vm = adaptAnalysisToTelemetryVM(body);
+      expect(vm.automaticFunctionalExplorationV0_1).toBeDefined();
+      const markup = renderToStaticMarkup(createElement(PrimaryAlbanianReadingCardV0_1, {
+        discovery: vm.motivationDiscoveryV0_2, analysisStatus: vm.analysisStatusV0_2,
+        exploration: vm.automaticFunctionalExplorationV0_1,
+      }));
+      expect(markup).toContain("AI-assisted functional investigations");
+      expect(markup).toContain("Mark an internal boundary");
+      expect(markup).toContain("Meaning remains unverified");
+      expect(markup).toContain("Unresolved spans");
+      expect(adaptAnalysisToTelemetryVM({
+        ...body, automaticFunctionalExplorationV0_1: { ...output, claimStatus: "VERIFIED" },
+      }).automaticFunctionalExplorationV0_1).toBeUndefined();
+    });
+
+    it("keeps a nearby lexical probe separate from the written span", async () => {
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        const request = JSON.parse(String(options?.body));
+        const packet = JSON.parse(request.messages[1].content);
+        const { word, language, schemaVersion, evidenceSha256 } = packet;
+        const pun = packet.components.find((row: { binding: string; span: { surface: string } }) =>
+          row.binding === "NEARBY_LEXICAL_PROBE" && row.span.surface === "PUN");
+        expect(pun).toMatchObject({ lexicalForm: "punë", span: { surface: "PUN", start: 6, end: 9 } });
+        const content = JSON.stringify({ word, language, schemaVersion, evidenceSha256, alternatives: [{
+          components: [{ span: pun.span, evidenceRef: pun.ref, hypothesizedFunction: "May identify an activity." }],
+          interaction: "The rest of the word may qualify the activity.",
+          affectedEntities: [], changedState: null,
+        }] });
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content } }] });
+      });
+      const body = await analyze("automatic", "BASHKËPUNIM");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(body.automaticFunctionalExplorationV0_1.alternatives[0].components[0]).toMatchObject({
+        span: { surface: "PUN", start: 6, end: 9 }, evidence: { lexicalForm: "punë" },
+      });
+    });
+
+    it.each(["malformed", "mismatch", "forged", "authority"] as const)(
+      "preserves native results for a %s response",
+      async (kind) => {
+        const fetchMock = synthesize(kind);
+        const result = await analyze();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        expect(result.automaticFunctionalExplorationV0_1).toBeUndefined();
+        expect(native(result).partialInvestigations).toBeDefined();
+        expect(result.automaticFunctionalProposalV0_1).toBeUndefined();
+      },
+    );
+
+    it("preserves native results when transport reports a timeout", async () => {
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        expect(options?.signal).toBeInstanceOf(AbortSignal);
+        throw new DOMException("Synthetic deadline", "TimeoutError");
+      });
+      const result = await analyze();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(result.automaticFunctionalExplorationV0_1).toBeUndefined();
+      expect(native(result).partialInvestigations).toBeDefined();
+    });
+
+    it.each(["transfer approval missing", "deterministic public beta", "provider unavailable"])(
+      "uses native reasoning without transferring evidence when %s",
+      async (condition) => {
+        if (condition === "transfer approval missing") delete process.env.OPEN_INSTRUMENT_PARTIAL_COMPONENT_TRANSFER;
+        if (condition === "deterministic public beta") process.env.OPEN_INSTRUMENT_PUBLIC_BETA_MODE = "deterministic_only";
+        if (condition === "provider unavailable") delete process.env.OPENAI_MODEL;
+        const fetchMock = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected provider call"));
+        const result = await analyze();
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(result.automaticFunctionalExplorationV0_1).toBeUndefined();
+        expect(native(result).partialInvestigations).toBeDefined();
+      },
+    );
+  });
+
+  describe("synthetic safeguards independent of installed artifacts", () => {
+    const diagnostic = "[analyze-v2] automatic functional exploration";
+    beforeEach(() => {
+      process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH = "/nonexistent/synthetic-kaikki.jsonl";
+      process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH = "/nonexistent/synthetic-albanet.tab";
+      jest.spyOn(console, "info").mockImplementation(() => {});
+    });
+    afterEach(() => apply(saved));
+
+    it.each([
+      ["provider disabled", {}, "disabled", "NOT_SELECTED"],
+      ["transfer not authorized", { OPEN_INSTRUMENT_PARTIAL_COMPONENT_TRANSFER: undefined }, "automatic", "TRANSFER_NOT_AUTHORIZED"],
+      ["public beta", { OPEN_INSTRUMENT_PUBLIC_BETA_MODE: "deterministic_only" }, "automatic", "NOT_SELECTED"],
+      ["unconfigured endpoint", { OPENAI_BASE_URL: undefined }, "automatic", "PROVIDER_UNAVAILABLE"],
+      ["remote plaintext endpoint", { OPENAI_BASE_URL: "http://synthetic.invalid/v1" }, "automatic", "PROVIDER_UNAVAILABLE"],
+      ["endpoint with embedded credentials", { OPENAI_BASE_URL: "https://synthetic-test@synthetic.invalid/v1" }, "automatic", "PROVIDER_UNAVAILABLE"],
+    ] as const)("does not transfer evidence when %s", async (_label, override, execution, status) => {
+      apply(override);
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Unexpected provider call"));
+      const body = await analyze(execution);
+      expect(fetchMock).not.toHaveBeenCalled();
+      expect(console.info).toHaveBeenCalledWith(diagnostic, status);
+      expect(body.automaticFunctionalExplorationV0_1).toBeUndefined();
+    });
+
+    it.each(["malformed", "mismatch", "forged", "authority", "valid"] as const)(
+      "validates %s provider output using trusted component evidence",
+      async (kind) => {
+        const fetchMock = synthesize(kind, false);
+        const body = await analyze();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        if (kind === "valid") {
+          expect(console.info).toHaveBeenCalledWith(diagnostic, "RETAINED");
+          expect(body.automaticFunctionalExplorationV0_1).toMatchObject({
+            wholeWordStatus: "UNRESOLVED",
+            claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+            alternatives: [{ components: [{ span: { surface: "DA", start: 1, end: 3 } }] }],
+          });
+        } else {
+          expect(console.info).toHaveBeenCalledWith(diagnostic, "REJECTED_OUTPUT");
+          expect(body.automaticFunctionalExplorationV0_1).toBeUndefined();
+        }
+      },
+    );
+
+    it("records a fixed timeout diagnostic without returning provider details", async () => {
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        expect(options?.signal).toBeInstanceOf(AbortSignal);
+        throw new DOMException("synthetic private error", "TimeoutError");
+      });
+      const body = await analyze();
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(console.info).toHaveBeenCalledWith(diagnostic, "TIMEOUT");
+      expect(JSON.stringify(body)).not.toContain("synthetic private error");
+      expect(body.automaticFunctionalExplorationV0_1).toBeUndefined();
+    });
+
+    it("projects only positional affixes and explicitly linked retained lemma senses", async () => {
+      const word = "DUARJEDUARJE";
+      const sense = (form: string, gloss: string, partOfSpeech: string, senseOrdinal = 0): GeneralizedSourceSenseV0_1 => ({
+        family: "Kaikki", form, gloss, partOfSpeech,
+        recordId: `kaikki-albanian-jsonl:word=${form}:ordinal=0`,
+        locator: `jsonl://word/${form}/match/0`,
+        senseId: null, senseOrdinal, glossOrdinal: 0,
+      });
+      const pointer = sense("duar", "plural of dorë", "noun");
+      const generalizedInput = {
+        word, components: [pointer, sense("duar-", "prefix fixture", "prefix")],
+        componentLemmas: [{ ...sense("dorë", "hand", "noun"), recordId: "kaikki-albanian-jsonl:word=dor%C3%AB:ordinal=0",
+          locator: "jsonl://word/dor%C3%AB/match/0" }],
+        targets: [], comparisons: [], sourceLimitsReached: false,
+      };
+      const recursiveInput = {
+        word, spans: [...planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!.spans],
+        sourceSenses: [sense("-je", "suffix fixture", "suffix"), sense("duaj", "unrelated noun fixture", "noun")]
+          .map((row) => ({ ...row, synonyms: [], relatedForms: [] })),
+        sourceLimitsReached: false,
+      };
+      const generalized = buildGeneralizedFunctionalDiscoveryV0_1(generalizedInput)!;
+      const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput)!;
+      expect(generalized).not.toBeNull();
+      expect(recursive).not.toBeNull();
+
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        const request = JSON.parse(String(options?.body));
+        const packet = JSON.parse(request.messages[1].content);
+        expect(packet.components.map(({ span, lexicalForm, binding, source }: {
+          span: unknown; lexicalForm: string; binding: string; source: { standaloneMeaning: string };
+        }) => [span, lexicalForm, binding, source.standaloneMeaning])).toEqual([
+          [{ surface: "JE", start: 10, end: 12 }, "-je", "NEARBY_LEXICAL_PROBE", "suffix fixture"],
+          [{ surface: "DUAR", start: 0, end: 4 }, "duar", "EXACT_WRITTEN_FORM", "plural of dorë"],
+          [{ surface: "DUAR", start: 0, end: 4 }, "dorë", "NEARBY_LEXICAL_PROBE", "hand"],
+          [{ surface: "DUAR", start: 6, end: 10 }, "duar", "EXACT_WRITTEN_FORM", "plural of dorë"],
+          [{ surface: "DUAR", start: 6, end: 10 }, "dorë", "NEARBY_LEXICAL_PROBE", "hand"],
+          [{ surface: "DUAR", start: 0, end: 4 }, "duar-", "NEARBY_LEXICAL_PROBE", "prefix fixture"],
+        ]);
+        const { word, language, schemaVersion, evidenceSha256 } = packet;
+        const [affix, , lemma] = packet.components;
+        const content = JSON.stringify({ word, language, schemaVersion, evidenceSha256, alternatives: [{
+          components: [
+            { span: lemma.span, evidenceRef: lemma.ref, hypothesizedFunction: "Possible participant." },
+            { span: affix.span, evidenceRef: affix.ref, hypothesizedFunction: null },
+          ],
+          interaction: "A possible participant with unresolved ending.",
+          affectedEntities: [], changedState: null,
+        }] });
+        return Response.json({ choices: [{ message: { content } }] });
+      });
+      const outcome = await investigateAutomaticFunctionalExplorationV0_1(word, {
+        generalizedFunctionalDiscovery: { input: generalizedInput, result: generalized },
+        recursiveFunctionalEmbryoDiscovery: { input: recursiveInput, result: recursive },
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(outcome).toMatchObject({
+        status: "RETAINED",
+        investigation: { alternatives: [{ components: [
+          { evidence: { lexicalForm: "dorë", span: { surface: "DUAR", start: 0, end: 4 } } },
+          { evidence: { lexicalForm: "-je", span: { surface: "JE", start: 10, end: 12 } } },
+        ] }] },
+      });
+    });
+  });
+});

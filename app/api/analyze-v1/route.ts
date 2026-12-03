@@ -29,6 +29,10 @@ import {
 import { adaptAnalyzeV1ToUI } from "@/shared/analyzeV1Adapter";
 import { buildEvidencePackageFromVM } from "@/ui/telemetry/buildEvidencePackageFromVM";
 import { backfillEvidencePackageSignalsCountV01 } from "./evidencePackage.signalsCount.backfill.v0.1";
+import {
+  investigateAutomaticFunctionalExplorationV0_1,
+  isAutomaticFunctionalExplorationSelectedV0_1,
+} from "@/shared/orchestrator/automaticFunctionalExplorationServerOnly.v0_1";
 import { runAutomaticFunctionalCandidateProposalV0_1 } from "@/shared/orchestrator/automaticFunctionalCandidateProposal.v0.1";
 import { verifyAutomaticFunctionalProposalV0_1 } from "@/shared/verifier/verifyAutomaticFunctionalProposal.v0.1";
 import {
@@ -1527,12 +1531,15 @@ async function runAnalyzeV1Orchestration(
       heartInstrumentV1,
     });
 
+    const exploratoryProposal = isAutomaticFunctionalExplorationSelectedV0_1(
+      payloadAlphabet === "albanian" || language === "sq" || language === "albanian", providerExecution,
+    );
     const automaticFunctionalProposalV0_1 =
       await runAutomaticFunctionalCandidateProposalV0_1({
         word,
         mode: normalizationMode,
         analysis: final,
-        providerExecution,
+        providerExecution: exploratoryProposal ? "disabled" : providerExecution,
       });
 
     const automaticFunctionalProposalVerificationV0_1 =
@@ -1727,6 +1734,22 @@ async function runAnalyzeV1Orchestration(
         migrateFunctionalMotivationInterpretationV0_2ToV0_3(
           functionalMotivationInterpretationV0_2,
         );
+      if (process.env.OPEN_INSTRUMENT_AUTO_PROPOSER_MODE === "exploratory_partial") {
+        const exploration = exploratoryProposal
+          ? await investigateAutomaticFunctionalExplorationV0_1(
+              word, "albanianLexicalReading" in discoveryResult.discovery
+                ? discoveryResult.discovery.albanianLexicalReading : undefined,
+            )
+          : { status: "NOT_SELECTED" as const };
+        if (exploration.status === "RETAINED") {
+          (final as Record<string, unknown>).automaticFunctionalExplorationV0_1 = exploration.investigation;
+        }
+        try {
+          console.info("[analyze-v2] automatic functional exploration", exploration.status);
+        } catch {
+          // Diagnostics do not affect analysis.
+        }
+      }
     }
 
     const activeResponse = toAnalyzeWordResultV2Contract(final);

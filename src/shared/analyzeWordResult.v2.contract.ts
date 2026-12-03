@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { automaticFunctionalExplorationResultSchemaV0_1 } from "./orchestrator/automaticFunctionalExploration.contract.v0_1";
 import {
   AnalyzeWordResultV1ContractSchema,
   toAnalyzeWordResultV1Contract,
@@ -113,6 +114,7 @@ const neutralResultBase = AnalyzeWordResultV1ContractSchema.omit({
     "doctrine reading v2 contract invalid",
   ),
   evidencePackage: z.unknown().optional(),
+  automaticFunctionalExplorationV0_1: automaticFunctionalExplorationResultSchemaV0_1.optional(),
   automaticCarrierPronunciationV0_1: z.unknown().optional(),
   frontier: z.array(z.unknown()).optional(),
   history: z.unknown().optional(),
