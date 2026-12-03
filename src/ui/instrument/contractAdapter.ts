@@ -1,5 +1,6 @@
 "use client";
 
+import { automaticFunctionalExplorationResultSchemaV0_1 } from "@/shared/orchestrator/automaticFunctionalExploration.contract.v0_1";
 import {
   buildGeneralizedFunctionalDiscoveryV0_1,
   generalizedDiscoveryInputSchemaV0_1,
@@ -3948,6 +3949,9 @@ export function adaptAnalysisToTelemetryVM(raw: unknown): TelemetryViewModel {
       payload = { ...payload, originClaim: migratedOriginClaim };
     }
   }
+  const exploration = automaticFunctionalExplorationResultSchemaV0_1.safeParse(
+    getField(payload, "automaticFunctionalExplorationV0_1"),
+  );
   const doctrineReading = parseDoctrineReading(getField(payload, "doctrineReading"));
   const wordSpecificFunctionalDepth = parseWordSpecificFunctionalDepthV0_2(
     getField(payload, "wordSpecificFunctionalDepth"),
@@ -5308,6 +5312,9 @@ const originClaimGates: OriginClaimGatesVM = {
     ...(wordSpecificFunctionalDepth.kind === "missing"
       ? {}
       : { wordSpecificFunctionalDepth }),
+    ...(exploration.success && exploration.data.word === getField(payload, "word")
+      ? { automaticFunctionalExplorationV0_1: exploration.data }
+      : {}),
     ...(motivationDiscoveryFieldEmitted
       ? { motivationDiscoveryV0_2 }
       : motivationDiscoveryV0_2.kind === "missing"

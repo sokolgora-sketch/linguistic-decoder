@@ -1,5 +1,7 @@
 "use client";
 
+import type { AutomaticFunctionalExplorationResultV0_1 } from "@/shared/orchestrator/automaticFunctionalExploration.contract.v0_1";
+
 import type {
   AnalysisStatusV0_2VM,
   MotivationDiscoveryV0_2VM,
@@ -29,7 +31,9 @@ function exactSourceStatusLabel(status: string): string {
 export function PrimaryAlbanianReadingCardV0_1({
   discovery,
   analysisStatus,
+  exploration,
 }: {
+  exploration?: AutomaticFunctionalExplorationResultV0_1;
   discovery: PresentOrMissing<MotivationDiscoveryV0_2VM> | undefined;
   analysisStatus: PresentOrMissing<AnalysisStatusV0_2VM> | undefined;
 }) {
@@ -253,6 +257,42 @@ export function PrimaryAlbanianReadingCardV0_1({
             ))}
           </ol>
           {generalized.searchLimitReached ? <p className="mt-2">The search reached its limit. More alternatives may exist.</p> : null}
+        </section>
+      ) : null}
+
+      {exploration?.word === value.inputWord ? (
+        <section aria-label="AI-assisted functional investigations"
+          className="mt-3 min-w-0 rounded-lg border border-[#5e4b22] bg-[#19140d] p-3 text-sm leading-5 text-[#f0ddb0] [overflow-wrap:anywhere]">
+          <h3 className="text-base font-semibold text-[#f5e8c8]">AI-assisted functional investigations</h3>
+          <p className="mt-1 text-xs">Exploratory hypotheses. Structure and evidence references checked. Meaning remains unverified. You decide among the alternatives.</p>
+          <p className="text-xs">Written Voices: {exploration.writtenVoices.map(({ voice }) => voice).join(" ") || "None"}.</p>
+          {exploration.evidenceLimitsReached ? <p className="text-xs">Only part of the component evidence could be considered.</p> : null}
+          {exploration.alternatives.map((alternative, index) => (
+            <article key={index} className="mt-2 min-w-0 rounded border border-[#5e4b22] p-2">
+              <h4 className="font-semibold">Alternative {index + 1}</h4>
+              <p>{alternative.interaction}</p>
+              {alternative.changedState ? <p>Possible result: {alternative.changedState}</p> : null}
+              {alternative.affectedEntities.length ? (
+                <ul className="text-xs">{alternative.affectedEntities.map(({ role, entity }, entityIndex) =>
+                  <li key={entityIndex}>{role}: {entity ?? "Unresolved"}</li>)}</ul>
+              ) : null}
+              <ul className="mt-1 space-y-1 text-xs">
+                {alternative.components.map(({ span, evidence, hypothesizedFunction }) => (
+                  <li key={span.start}>
+                    Written “{span.surface}” [{span.start}, {span.end}).
+                    {evidence ? <> {evidence.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lookup" : "Source form"} “{evidence.lexicalForm}”: {evidence.source.standaloneMeaning}.
+                      <details><summary>Source reference</summary>{evidence.source.family} · {evidence.source.recordId} · {evidence.source.senseId ?? "Unknown sense"} · {evidence.source.locator}</details>
+                    </> : null}
+                    Hypothesized function: {hypothesizedFunction ?? "Unresolved"}.
+                  </li>
+                ))}
+              </ul>
+              {alternative.unresolvedComponents.length ? (
+                <p className="text-xs">Unresolved spans: {alternative.unresolvedComponents.map(({ span }) =>
+                  `“${span.surface}” [${span.start}, ${span.end})`).join(", ")}.</p>
+              ) : null}
+            </article>
+          ))}
         </section>
       ) : null}
 

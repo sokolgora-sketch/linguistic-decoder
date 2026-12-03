@@ -392,6 +392,7 @@ export function InstrumentPanel(props: Props) {
   const analysisStatusForUi = isValidVm
     ? vm.analysisStatusV0_2
     : undefined;
+  const exploration = isValidVm ? vm.automaticFunctionalExplorationV0_1 : undefined;
   const hasNativeAlbanianReading = isValidVm &&
     vm.motivationDiscoveryV0_2?.kind === "present" &&
     Boolean(
@@ -662,11 +663,12 @@ export function InstrumentPanel(props: Props) {
           </div>
         </div>
 
-        {hasNativeAlbanianReading ? (
+        {hasNativeAlbanianReading || exploration ? (
           <div data-testid="primary-reading-scroll-target" className="min-w-0 scroll-mt-24 [overflow-wrap:anywhere] sm:scroll-mt-0">
             <PrimaryAlbanianReadingCardV0_1
               discovery={vm.motivationDiscoveryV0_2}
               analysisStatus={analysisStatusForUi}
+              exploration={exploration}
             />
           </div>
         ) : null}
@@ -692,7 +694,7 @@ export function InstrumentPanel(props: Props) {
               ) : null}
               <TabContentDisclosure id="overview" activeSection={activeSection} label="Technical source and analysis details">
               <div className="space-y-4">
-              {!hasNativeAlbanianReading ? (
+              {!hasNativeAlbanianReading && !exploration ? (
                 <div
                   data-testid="primary-reading-scroll-target"
                   className="scroll-mt-24 sm:scroll-mt-0"

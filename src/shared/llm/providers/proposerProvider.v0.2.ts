@@ -25,6 +25,7 @@ export type ProposerRequestV0_2 = {
    */
   maximumOutputTokens?: number;
   signal?: AbortSignal;
+  rejectRedirects?: boolean;
 };
 
 export type ProposerProviderTokenUsageV0_1 = Readonly<{
@@ -196,6 +197,7 @@ async function proposeOpenAICompat(req: ProposerRequestV0_2): Promise<ProposerRe
     },
     body: JSON.stringify(body),
     signal: req.signal,
+    ...(req.rejectRedirects ? { redirect: "error" } : {}),
   });
 
   if (!r.ok) {
