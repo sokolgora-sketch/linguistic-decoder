@@ -7,6 +7,12 @@ description: "Use at the start of any Open Instrument or ZË-RO Codex session, i
 
 This skill is the repository entry point. It checks current authority and state; it does not authorize edits, source acquisition, experiments, PR publication, or merging.
 
+## Binding model allocation and usage efficiency
+
+For every repository task, select the least capable available model and reasoning effort adequate to the work. Reserve stronger models for difficult research or functional reasoning, architecture, complex implementation, root-cause debugging, and substantive review. Use economical models for routine inspection, prescribed validation, Git and PR operations, CI verification, authorized merge or synchronization, and record updates. Model names are illustrative, not permanent assignments.
+
+Separate intelligence work from mechanical execution when that saves usage without duplicating work. A handoff must identify the checkout, branch and head or exact diff; approved scope; existing evidence; remaining checks; authorization; and stop boundary. The receiver verifies the handoff against live state, reuses valid evidence, and does not repeat completed work. Escalate substantive failures or unexpected judgment needs to a stronger model. Usage efficiency never waives repository safety, required validation, or owner authorization.
+
 ## Binding owner Rule No. 1 — Functional discovery first
 
 For ZË-RO work, exploratory functional reasoning is never gated on historical proof, conventional morphology, scientific consensus, dictionary wording, a template classification, a fixed embryo registry, or independent lexical attestation. Discover, compare, connect, compose, and explain plausible candidates from available information. Uncertainty changes claim status and specificity, not permission to investigate; an unknown component stays local `Null` and does not cancel useful reasoning from other components. Preserve source integrity and clearly mark generated claims. This owner rule supersedes older linguistic restrictions but does not authorize repository changes, external execution, authority promotion, merge, or deployment; the safe workflow below still applies.
