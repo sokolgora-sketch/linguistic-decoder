@@ -18,7 +18,7 @@ import {
   independentCompositionFormKeyV0_1,
   independentCompositionSplitsV0_1,
   independentModifierProbesV0_1,
-  isJointModifierV0_1,
+  isLocalActivityModifierV0_1,
   type IndependentCompositionInputV0_1,
   type IndependentCompositionRecordV0_1,
   type IndependentFunctionalCompositionV0_1,
@@ -1648,7 +1648,7 @@ async function discoverIndependentComponentRecords(
 
   const splits = independentCompositionSplitsV0_1(word);
   const leftRecords = await Promise.all(splits.map(({ left }) => lookup(left)));
-  const candidateSplits = splits.filter((_, i) => leftRecords[i]?.some(isJointModifierV0_1));
+  const candidateSplits = splits.filter((_, i) => leftRecords[i]?.some(isLocalActivityModifierV0_1));
   if (!candidateSplits.length) return [];
   const forms = candidateSplits.flatMap(({ left, right }) => [
     left,

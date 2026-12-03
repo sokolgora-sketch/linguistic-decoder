@@ -3891,23 +3891,30 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           if (isRecord(optionalIntegrated)) {
             const { partialInvestigations: suppliedPartials, ...suppliedLegacy } = optionalIntegrated;
             const { partialInvestigations: expectedPartials, ...expectedLegacy } = expected;
+            const legacyHasSupport = expectedLegacy.connections.length > 0 || expectedLegacy.smallerUnitInvestigations.length > 0;
+            const expectedLegacyStatus = legacyHasSupport ? "SUPPORTED" : "NULL";
+            const expectedLegacyWithoutPartials = { ...expectedLegacy, status: expectedLegacyStatus };
             const matches = (model: unknown, incoming: unknown) =>
               JSON.stringify(model) === JSON.stringify(incoming) ||
               JSON.stringify(projectNeutralInterpretationNodeV2(model)) === JSON.stringify(incoming);
-            if (matches(expectedLegacy, suppliedLegacy)) {
+            // Accept both legacy payload status (which could not count partials)
+            // and the corrected status emitted with the optional partial rows.
+            if (matches(expectedLegacyWithoutPartials, suppliedLegacy) || matches(expectedLegacy, suppliedLegacy)) {
               // Compare the legacy portion independently. Invalid optional rows
               // cannot invalidate complete connections or valid partial siblings.
               const partialInvestigations = Array.isArray(suppliedPartials) && suppliedPartials.length <= 24
                 ? expectedPartials?.filter((row) => suppliedPartials.some((supplied) => matches(row, supplied)))
                 : undefined;
+              const retainedPartials = partialInvestigations ?? [];
               safeRecursive = {
                 ...safeRecursive,
                 ...(frames.success ? { predicateFrames: frames.data } : {}),
                 result: {
                   ...safeRecursive.result,
                   integratedFunctionalReasoning: projectNeutralInterpretationNodeV2({
-                    ...expectedLegacy,
-                    ...(partialInvestigations?.length ? { partialInvestigations } : {}),
+                    ...expectedLegacyWithoutPartials,
+                    status: legacyHasSupport || retainedPartials.length ? "SUPPORTED" : "NULL",
+                    ...(retainedPartials.length ? { partialInvestigations: retainedPartials } : {}),
                   }),
                 },
               };

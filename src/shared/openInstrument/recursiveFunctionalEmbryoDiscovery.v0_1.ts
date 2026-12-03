@@ -2301,7 +2301,8 @@ export function buildIntegratedFunctionalReasoningV0_1(
   return {
     schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
     inputForm: input.word,
-    status: orderedConnections.length || smallerUnitInvestigations.length ? "SUPPORTED" : "NULL",
+    status: orderedConnections.length || smallerUnitInvestigations.length || partialInvestigations.length
+      ? "SUPPORTED" : "NULL",
     connections: orderedConnections,
     smallerUnitInvestigations,
     ...(partialInvestigations.length ? { partialInvestigations } : {}),

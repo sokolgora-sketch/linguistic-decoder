@@ -48,6 +48,13 @@ export function isJointModifierV0_1(record: IndependentCompositionRecordV0_1): b
   );
 }
 
+/** Modifiers that can support a local investigation, including temporal-only evidence. */
+export function isLocalActivityModifierV0_1(record: IndependentCompositionRecordV0_1): boolean {
+  return record.partOfSpeech === "adv" && record.senses.some((sense) =>
+    sense.glosses.some((gloss) => jointnessKind(gloss) !== null || /^simultaneously$/iu.test(gloss.trim())),
+  );
+}
+
 export function independentCompositionSplitsV0_1(inputForm: string) {
   const letters = [...inputForm.normalize("NFC")];
   if (letters.length < 4 || letters.length > 24 ||
@@ -153,7 +160,7 @@ export function investigateLocalJointActivityV0_1(word: string, evidence: unknow
   const local = (gloss: string) =>
     !independentCompositionFormKeyV0_1(gloss).match(/[\p{L}]+/gu)?.includes(root);
   return independentCompositionSplitsV0_1(word).flatMap(({ left, right, end }) => {
-    const modifiers = sensesOf(forForm(left).filter(({ partOfSpeech }) => partOfSpeech === "adv"))
+    const modifiers = sensesOf(forForm(left).filter(isLocalActivityModifierV0_1))
       .filter(({ gloss }) => local(gloss) &&
         (jointnessKind(gloss) !== null || /^simultaneously$/iu.test(gloss.trim()))).slice(0, 8);
     if (!modifiers.length) return [];

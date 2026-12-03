@@ -167,12 +167,12 @@ describe("target-independent partial investigations", () => {
     payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
       .result.integratedFunctionalReasoning.partialInvestigations;
 
-  function installFacts(targetGloss?: string) {
+  function installFacts(targetGloss?: string, modifierGlosses = ["together", "simultaneously"]) {
     const work = fact("punë", "noun", ["work; labour; job"]);
     work.senses[0] = { ...work.senses[0]!, senseId: "en-punë-sq-noun-A9IRBUBQ" };
     fixtureProvider = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
       facts: [
-        ...components, work, fact("bashkë", "adv", ["together", "simultaneously"]),
+        ...components, work, fact("bashkë", "adv", modifierGlosses),
         fact("ar", "noun", ["gold"]), fact("je", "verb", ["second-person singular present indicative of jam"]),
         fact("pu", "noun", ["plutonium; chemical element"]),
         ...(targetGloss ? [fact("bashkëpunim", "noun", [targetGloss])] : []),
@@ -265,5 +265,48 @@ describe("target-independent partial investigations", () => {
     expect(render(overlapping)).toContain("primary-albanian-partial-functional-investigations");
     expect(render(overlapping)).not.toContain("FORGED_OVERLAP");
     expect(partials(await analyze("TOKGUR"))).toBeUndefined();
+  });
+
+  it("supports a temporal-only partial result and derives replay status from retained siblings", async () => {
+    installFacts(undefined, ["simultaneously"]);
+    const payload = await analyze("BASHKËPUNIM");
+    const integrated = payload.motivationDiscoveryV0_2.albanianLexicalReading
+      .recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+    expect(integrated.connections).toEqual([]);
+    expect(integrated.smallerUnitInvestigations).toEqual([]);
+    expect(integrated.status).toBe("SUPPORTED");
+    expect(partials(payload)).toHaveLength(1);
+    expect(partials(payload)?.[0]).toMatchObject({
+      operation: "JOINT_PARTICIPATION",
+      interaction: "The activities may overlap in time while remaining independent.",
+      wholeWordStatus: "UNRESOLVED",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      unresolvedComponents: [{ span: { surface: "IM", start: 9, end: 11 }, meaning: null }],
+    });
+
+    installFacts();
+    const siblingPayload = await analyze("BASHKËPUNIM");
+    const malformedSibling = JSON.parse(JSON.stringify(siblingPayload));
+    const incoming = partials(malformedSibling);
+    if (!incoming || incoming.length < 2) throw new Error("Expected independently replayable partial siblings");
+    incoming[0]!.interaction = "FORGED_PARTIAL";
+    const adaptedSibling = adaptAnalysisToTelemetryVM(malformedSibling).motivationDiscoveryV0_2;
+    if (adaptedSibling?.kind !== "present") throw new Error("valid lexical payload did not adapt");
+    const retained = adaptedSibling.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+      ?.result.integratedFunctionalReasoning;
+    expect(retained?.partialInvestigations).toHaveLength(1);
+    expect(retained?.status).toBe("SUPPORTED");
+    expect(JSON.stringify(retained)).not.toContain("FORGED_PARTIAL");
+
+    const malformedAll = JSON.parse(JSON.stringify(siblingPayload));
+    for (const row of partials(malformedAll) ?? []) row.interaction = "FORGED_PARTIAL";
+    const adaptedNone = adaptAnalysisToTelemetryVM(malformedAll).motivationDiscoveryV0_2;
+    if (adaptedNone?.kind !== "present") throw new Error("valid lexical payload did not adapt");
+    const rejected = adaptedNone.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+      ?.result.integratedFunctionalReasoning;
+    expect(rejected?.partialInvestigations).toBeUndefined();
+    expect(rejected?.connections).toEqual([]);
+    expect(rejected?.smallerUnitInvestigations).toEqual([]);
+    expect(rejected?.status).toBe("NULL");
   });
 });
