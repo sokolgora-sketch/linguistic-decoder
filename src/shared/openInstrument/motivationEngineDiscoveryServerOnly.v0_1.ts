@@ -18,7 +18,7 @@ import {
   independentCompositionFormKeyV0_1,
   independentCompositionSplitsV0_1,
   independentModifierProbesV0_1,
-  isJointModifierV0_1,
+  isLocalActivityModifierV0_1,
   type IndependentCompositionInputV0_1,
   type IndependentCompositionRecordV0_1,
   type IndependentFunctionalCompositionV0_1,
@@ -359,6 +359,7 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
     result: RecursiveFunctionalEmbryoDiscoveryV0_1;
     voiceEvidence?: RecursiveVoiceEvidenceV0_1;
     predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
+    partialComponentRecords?: readonly IndependentCompositionRecordV0_1[];
   }>;
   sourceLinkedComparison?: AlbanianSourceLinkedComparisonV0_1 | null;
   /** Additive product bridge; this never upgrades source evidence into morphology or proof. */
@@ -1622,22 +1623,18 @@ function independentCompositionRecord(
   };
 }
 
-async function discoverIndependentCompositionInput(input: Readonly<{
-  word: string;
-  primary: AlbanianKaikkiExactLexicalSourceFactV0_1;
-  oewnArchivePath: string;
-  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
-}>): Promise<IndependentCompositionInputV0_1 | undefined> {
-  const { word, primary, provider } = input;
-  if (primary.partOfSpeech !== "noun" ||
-    independentCompositionFormKeyV0_1(primary.form) !== independentCompositionFormKeyV0_1(word)) return undefined;
+async function discoverIndependentComponentRecords(
+  word: string,
+  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1,
+): Promise<IndependentCompositionRecordV0_1[]> {
   const queried = new Map<string, Promise<IndependentCompositionRecordV0_1[]>>();
   const lookup = (form: string) => {
     const key = independentCompositionFormKeyV0_1(form);
     let records = queried.get(key);
     if (!records) {
-      records = provider.query(key).then((result) => {
-        if (result.status !== "MATCHES_FOUND") return [];
+      records = provider.queryWithMetrics(key).then(({ result, metrics }) => {
+        if (result.status !== "MATCHES_FOUND" ||
+          metrics.indexedLookupBytesRead > MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1) return [];
         return result.facts.filter((fact) =>
           fact.languageCode === "sq" && fact.language === "Albanian" &&
           independentCompositionFormKeyV0_1(fact.form) === key &&
@@ -1651,20 +1648,35 @@ async function discoverIndependentCompositionInput(input: Readonly<{
 
   const splits = independentCompositionSplitsV0_1(word);
   const leftRecords = await Promise.all(splits.map(({ left }) => lookup(left)));
-  const candidateSplits = splits.filter((_, i) => leftRecords[i]?.some(isJointModifierV0_1));
-  if (!candidateSplits.length) return undefined;
-  const comparisons = await lookupOewnCompositionComparisonsServerOnlyV0_1(
-    primary.senses.flatMap(({ glosses }) => glosses.flatMap(independentComparisonLemmasV0_1)),
-    input.oewnArchivePath,
-  );
-  if (!comparisons.length) return undefined;
+  const candidateSplits = splits.filter((_, i) => leftRecords[i]?.some(isLocalActivityModifierV0_1));
+  if (!candidateSplits.length) return [];
   const forms = candidateSplits.flatMap(({ left, right }) => [
     left,
     ...independentModifierProbesV0_1(left),
     ...independentActivityProbesV0_1(right).map(({ lookup }) => lookup),
   ]);
-  const records = await Promise.all([...new Set(forms.map(independentCompositionFormKeyV0_1))].map(lookup));
-  return { inputForm: word, target: independentCompositionRecord(primary), lexicalRecords: records.flat(), comparisons };
+  const target = independentCompositionFormKeyV0_1(word);
+  const keys = [...new Set(forms.map(independentCompositionFormKeyV0_1))]
+    .filter((key) => key !== target).slice(0, 48);
+  const records = await Promise.all(keys.map(lookup));
+  return records.flat().slice(0, 64);
+}
+
+async function discoverIndependentCompositionInput(input: Readonly<{
+  word: string;
+  primary: AlbanianKaikkiExactLexicalSourceFactV0_1;
+  oewnArchivePath: string;
+  lexicalRecords: IndependentCompositionRecordV0_1[];
+}>): Promise<IndependentCompositionInputV0_1 | undefined> {
+  const { word, primary, lexicalRecords } = input;
+  if (!lexicalRecords.length || primary.partOfSpeech !== "noun" ||
+    independentCompositionFormKeyV0_1(primary.form) !== independentCompositionFormKeyV0_1(word)) return undefined;
+  const comparisons = await lookupOewnCompositionComparisonsServerOnlyV0_1(
+    primary.senses.flatMap(({ glosses }) => glosses.flatMap(independentComparisonLemmasV0_1)),
+    input.oewnArchivePath,
+  );
+  if (!comparisons.length) return undefined;
+  return { inputForm: word, target: independentCompositionRecord(primary), lexicalRecords, comparisons };
 }
 
 async function buildSourceLinkedComponentReadingV0_1(input: Readonly<{
@@ -4271,7 +4283,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       return pending;
     },
   };
-  const [generalizedDiscovery, recursiveDiscovery] = discoveryAllowed
+  const [generalizedDiscovery, recursiveDiscovery, independentComponentRecords] = discoveryAllowed
     ? await Promise.all([
         input.sourceStatus.status === "NOT_QUERIED"
           ? Promise.resolve(undefined)
@@ -4291,8 +4303,17 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           albanetSourceAdapter: input.albanetSourceAdapter,
           explicitTargetSelection: hasExplicitSourceRecordSelection,
         }).catch(() => undefined),
+        input.sourceStatus.status !== "UNAVAILABLE" && input.sourceStatus.status !== "NOT_QUERIED"
+          ? discoverIndependentComponentRecords(input.word, sharedDiscoveryProvider)
+          : Promise.resolve([]),
       ])
-    : [undefined, undefined];
+    : [undefined, undefined, []];
+  const targetKey = independentCompositionFormKeyV0_1(input.word);
+  const partialComponentRecords = independentComponentRecords.filter(({ senses }) =>
+    senses.every(({ glosses }) => glosses.every((gloss) =>
+      !independentCompositionFormKeyV0_1(gloss).match(/[\p{L}]+/gu)?.includes(targetKey),
+    )),
+  );
   const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
   let contextualRecursive = recursiveDiscovery;
   let contextualVoiceEvidence: ReturnType<typeof recursiveVoiceEvidenceSchemaV0_1.parse> = [];
@@ -4304,7 +4325,8 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     })));
     const voiceEvidence = parsed.success ? parsed.data : [];
     contextualVoiceEvidence = voiceEvidence;
-    contextualRecursive = { ...recursiveDiscovery, voiceEvidence };
+    contextualRecursive = { ...recursiveDiscovery, voiceEvidence,
+      ...(partialComponentRecords.length ? { partialComponentRecords } : {}) };
   }
   let recursiveFields = contextualRecursive
     ? { recursiveFunctionalEmbryoDiscovery: contextualRecursive }
@@ -4322,6 +4344,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           generalized: generalizedDiscovery,
           nativeSeparativeEventToState,
           nativeSeparativeEventToStateInput,
+          partialComponentRecords,
         });
       contextualRecursive = { ...contextualRecursive, result: {
         ...contextualResult, integratedFunctionalReasoning,
@@ -4512,7 +4535,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       });
   const independentFunctionalCompositionInput = oewnArchivePath &&
     input.sourceStatus.status === "MATCHES_FOUND" && hasValidUniqueAlbanianSourceRecordIdV0_1(primary, input.facts)
-    ? await discoverIndependentCompositionInput({ word: input.word, primary, provider: input.provider, oewnArchivePath })
+    ? await discoverIndependentCompositionInput({ word: input.word, primary, lexicalRecords: independentComponentRecords, oewnArchivePath })
     : undefined;
   const independentFunctionalComposition = independentFunctionalCompositionInput
     ? buildIndependentFunctionalCompositionV0_1(independentFunctionalCompositionInput)
@@ -4593,6 +4616,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           nativeCognitiveStateToContentSourceInput,
           nativeSeparativeEventToState,
           nativeSeparativeEventToStateInput,
+          partialComponentRecords,
         });
       contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence, ...(predicateFrames.length ? { predicateFrames } : {}), result: {
         ...voiceResult, integratedFunctionalReasoning,

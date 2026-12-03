@@ -258,7 +258,7 @@ export function PrimaryAlbanianReadingCardV0_1({
 
       {recursiveDiscovery && (recursiveDiscovery.alternatives.length || recursiveDiscovery.contributionInvestigations?.length ||
         recursiveDiscovery.voiceInvestigations?.length || integratedReasoning?.connections.length ||
-        integratedReasoning?.smallerUnitInvestigations.length) ? (
+        integratedReasoning?.smallerUnitInvestigations.length || integratedReasoning?.partialInvestigations?.length) ? (
         <section
           aria-label="Recursive functional development hypotheses"
           data-testid="primary-albanian-recursive-functional-discovery"
@@ -268,6 +268,33 @@ export function PrimaryAlbanianReadingCardV0_1({
           <p className="mt-1 text-xs text-[#d8bb7a]">
             These are exploratory functional hypotheses. The user decides among the alternatives.
           </p>
+          {integratedReasoning?.partialInvestigations?.length ? (
+            <div data-testid="primary-albanian-partial-functional-investigations" className="mt-3 space-y-2">
+              <h4 className="font-semibold">Functional investigations with an unresolved whole word</h4>
+              {integratedReasoning.partialInvestigations.map((partial, index) => (
+                <article key={index} className="rounded border border-[#5e4b22] p-2">
+                  <p>{partial.interaction} {partial.changedState}</p>
+                  <ul className="mt-1 space-y-1 text-xs">
+                    {partial.components.map((component) => (
+                      <li key={component.span.start}>
+                        Written “{component.span.surface}” [{component.span.start}, {component.span.end}) ·{" "}
+                        {component.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lexical lookup" : "Standalone form"}{" "}
+                        “{component.sourceForm}”: {component.sourceMeaning}. {component.contributionHypothesis}{" "}
+                        {component.sourceReference
+                          ? `Source: ${component.sourceReference.recordId} · ${component.sourceReference.locator} · ${component.sourceReference.senseId ?? "Unknown sense"}.`
+                          : component.evidenceReference}
+                      </li>
+                    ))}
+                  </ul>
+                  <p className="mt-1 text-xs">Written Voice path: {partial.writtenVoices.map(({ voice }) => voice).join(" ")}. Individual Voice functions remain unresolved.</p>
+                  {partial.unresolvedComponents.length ? (
+                    <p className="text-xs">Unresolved spans: {partial.unresolvedComponents.map(({ span }) =>
+                      `“${span.surface}” [${span.start}, ${span.end})`).join(", ")}.</p>
+                  ) : null}
+                </article>
+              ))}
+            </div>
+          ) : null}
           {integratedReasoning?.connections.length ? (
             <div data-testid="primary-albanian-integrated-functional-reasoning" className="mt-3 space-y-2">
               <h4 className="font-semibold text-[#f5e8c8]">Connected component functions and whole-word meanings</h4>

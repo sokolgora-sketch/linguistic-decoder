@@ -66,18 +66,25 @@ async function analyze(word: string) {
   return response.json();
 }
 
+// The application caches its provider for the process lifetime. Keep that
+// provider stable while replacing the synthetic source snapshot per scenario.
+let fixtureProvider: ReturnType<typeof createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1>;
+
 beforeEach(() => {
   jest.replaceProperty(process, "env", {
     ...process.env,
     OPEN_INSTRUMENT_PUBLIC_BETA_MODE: "deterministic_only",
     [oewn.OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1]: "/fixture/oewn.zip",
   });
-  jest.mocked(sourceDelivery.createAlbanianKaikkiServerOnlyProductionProviderV0_1).mockResolvedValue(
-    createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
-      facts: [...components, fact("tokveprim", "noun", ["interaction", "unrelated sense"]),
-        fact("tokgur", "noun", ["interaction"])],
-    }),
-  );
+  fixtureProvider = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+    facts: [...components, fact("tokveprim", "noun", ["interaction", "unrelated sense"]),
+      fact("tokgur", "noun", ["interaction"])],
+  });
+  jest.mocked(sourceDelivery.createAlbanianKaikkiServerOnlyProductionProviderV0_1).mockResolvedValue({
+    ...fixtureProvider,
+    query: (form) => fixtureProvider.query(form),
+    queryWithMetrics: (form) => fixtureProvider.queryWithMetrics(form),
+  });
   jest.mocked(oewn.lookupOewnCompositionComparisonsServerOnlyV0_1).mockResolvedValue([
     { lemma: "interaction", senseId: "interaction%1:04:00::", synsetId: "00039759-n", definition: "a mutual or reciprocal action" },
     { lemma: "interaction", senseId: "interaction%1:19:00::", synsetId: "11536546-n", definition: "transfer of energy between elementary particles" },
@@ -152,4 +159,154 @@ it("rejects an explanation or lexical locator that does not agree with its recon
   expect(adaptAnalysisToTelemetryVM(tampered).motivationDiscoveryV0_2?.kind).toBe("missing");
   reading.independentFunctionalCompositionInput.lexicalRecords[0].entryLocator = "jsonl://wrong";
   expect(adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.kind).toBe("missing");
+});
+
+describe("target-independent partial investigations", () => {
+  type Integrated = import("@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1").IntegratedFunctionalReasoningV0_1;
+  const partials = (payload: Awaited<ReturnType<typeof analyze>>): Integrated["partialInvestigations"] =>
+    payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+      .result.integratedFunctionalReasoning.partialInvestigations;
+
+  function installFacts(targetGloss?: string, modifierGlosses = ["together", "simultaneously"]) {
+    const work = fact("punë", "noun", ["work; labour; job"]);
+    work.senses[0] = { ...work.senses[0]!, senseId: "en-punë-sq-noun-A9IRBUBQ" };
+    fixtureProvider = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+      facts: [
+        ...components, work, fact("bashkë", "adv", modifierGlosses),
+        fact("ar", "noun", ["gold"]), fact("je", "verb", ["second-person singular present indicative of jam"]),
+        fact("pu", "noun", ["plutonium; chemical element"]),
+        ...(targetGloss ? [fact("bashkëpunim", "noun", [targetGloss])] : []),
+      ],
+    });
+  }
+
+  it("retains DA and PUN without a target and preserves exact uncovered spans and written Voices", async () => {
+    installFacts();
+    const ndarje = await analyze("NDARJE");
+    expect(ndarje.motivationDiscoveryV0_2.albanianLexicalReading.primarySourceFact).toBeNull();
+    const da = partials(ndarje);
+    expect(da).toHaveLength(1);
+    expect(da?.[0]).toMatchObject({
+      components: [{
+        span: { surface: "DA", start: 1, end: 3 }, sourceStatus: "reviewed_accepted",
+        evidenceReference: expect.stringContaining("reviewed.external.gheg-da.damage.candidate.citation.v0_1"),
+      }],
+      unresolvedComponents: [
+        { span: { surface: "N", start: 0, end: 1 }, meaning: null },
+        { span: { surface: "RJE", start: 3, end: 6 }, meaning: null },
+      ],
+      writtenVoices: [{ voice: "A", position: 2 }, { voice: "E", position: 5 }],
+      interaction: expect.stringContaining("connected whole"),
+      changedState: "Distinguishable portions or separated entities.",
+      wholeWordStatus: "UNRESOLVED",
+    });
+    const bashke = await analyze("BASHKËPUNIM");
+    expect(bashke.motivationDiscoveryV0_2.albanianLexicalReading.primarySourceFact).toBeNull();
+    const joint = partials(bashke);
+    expect(joint).toHaveLength(2);
+    for (const candidate of joint ?? []) {
+      expect(candidate).toMatchObject({
+        components: [
+          { span: { surface: "BASHKË", start: 0, end: 6 } },
+          { span: { surface: "PUN", start: 6, end: 9 }, sourceForm: "punë",
+            binding: "NEARBY_LEXICAL_PROBE", sourceReference: { senseId: "en-punë-sq-noun-A9IRBUBQ" } },
+        ],
+        writtenVoices: [{ voice: "A", position: 1 }, { voice: "Ë", position: 5 },
+          { voice: "U", position: 7 }, { voice: "I", position: 9 }],
+        unresolvedComponents: [{ span: { surface: "IM", start: 9, end: 11 }, meaning: null }],
+      });
+    }
+    expect(joint?.map(({ interaction }) => interaction)).toEqual(expect.arrayContaining([
+      expect.stringContaining("coordinate their activities"),
+      expect.stringContaining("remaining independent"),
+    ]));
+    expect(oewn.lookupOewnCompositionComparisonsServerOnlyV0_1).not.toHaveBeenCalled();
+    expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(bashke) })))
+      .toContain("primary-albanian-partial-functional-investigations");
+    installFacts("cooperation");
+    expect(partials(await analyze("BASHKËPUNIM"))).toEqual(joint);
+    installFacts("unrelated target definition");
+    expect(partials(await analyze("BASHKËPUNIM"))).toEqual(joint);
+    expect(partials(await analyze("BASHKËPUNIM"))).toEqual(joint);
+  });
+
+  it("keeps complete and partial reasoning together and rejects only the altered optional row", async () => {
+    const payload = await analyze("TOKVEPRIM");
+    const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading;
+    expect(reading.independentFunctionalComposition.alternatives).toHaveLength(2);
+    expect(partials(payload)?.map(({ interaction }) => interaction)).toEqual(expect.arrayContaining([
+      expect.stringContaining("coordinate their activities"),
+      expect.stringContaining("remaining independent"),
+    ]));
+    const render = (data: typeof payload) =>
+      renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(data) }));
+    const legacy = JSON.parse(JSON.stringify(payload));
+    delete legacy.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+      .result.integratedFunctionalReasoning.partialInvestigations;
+    expect(render(legacy)).toContain("primary-albanian-independent-composition");
+    expect(render(legacy)).not.toContain("primary-albanian-partial-functional-investigations");
+    for (const key of ["form", "recordId", "senseId", "locator"] as const) {
+      const changed = JSON.parse(JSON.stringify(payload));
+      const first = partials(changed)?.[0];
+      if (!first) throw new Error("Expected a partial to tamper with");
+      const source = first.components[0]!.sourceReference;
+      if (!source) throw new Error("Expected a source reference");
+      Object.assign(source, { [key]: "forged" });
+      Object.assign(first, { interaction: "FORGED_OUTPUT" });
+      expect(render(changed)).toContain("primary-albanian-partial-functional-investigations");
+      expect(render(changed)).toContain("primary-albanian-independent-composition");
+      expect(render(changed)).not.toContain("FORGED_OUTPUT");
+    }
+    const overlapping = JSON.parse(JSON.stringify(payload));
+    const first = partials(overlapping)?.[0];
+    if (!first) throw new Error("Expected a partial to tamper with");
+    Object.assign(first.components[1]!.span, { start: 1 });
+    Object.assign(first, { interaction: "FORGED_OVERLAP" });
+    expect(render(overlapping)).toContain("primary-albanian-partial-functional-investigations");
+    expect(render(overlapping)).not.toContain("FORGED_OVERLAP");
+    expect(partials(await analyze("TOKGUR"))).toBeUndefined();
+  });
+
+  it("supports a temporal-only partial result and derives replay status from retained siblings", async () => {
+    installFacts(undefined, ["simultaneously"]);
+    const payload = await analyze("BASHKËPUNIM");
+    const integrated = payload.motivationDiscoveryV0_2.albanianLexicalReading
+      .recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+    expect(integrated.connections).toEqual([]);
+    expect(integrated.smallerUnitInvestigations).toEqual([]);
+    expect(integrated.status).toBe("SUPPORTED");
+    expect(partials(payload)).toHaveLength(1);
+    expect(partials(payload)?.[0]).toMatchObject({
+      operation: "JOINT_PARTICIPATION",
+      interaction: "The activities may overlap in time while remaining independent.",
+      wholeWordStatus: "UNRESOLVED",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      unresolvedComponents: [{ span: { surface: "IM", start: 9, end: 11 }, meaning: null }],
+    });
+
+    installFacts();
+    const siblingPayload = await analyze("BASHKËPUNIM");
+    const malformedSibling = JSON.parse(JSON.stringify(siblingPayload));
+    const incoming = partials(malformedSibling);
+    if (!incoming || incoming.length < 2) throw new Error("Expected independently replayable partial siblings");
+    incoming[0]!.interaction = "FORGED_PARTIAL";
+    const adaptedSibling = adaptAnalysisToTelemetryVM(malformedSibling).motivationDiscoveryV0_2;
+    if (adaptedSibling?.kind !== "present") throw new Error("valid lexical payload did not adapt");
+    const retained = adaptedSibling.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+      ?.result.integratedFunctionalReasoning;
+    expect(retained?.partialInvestigations).toHaveLength(1);
+    expect(retained?.status).toBe("SUPPORTED");
+    expect(JSON.stringify(retained)).not.toContain("FORGED_PARTIAL");
+
+    const malformedAll = JSON.parse(JSON.stringify(siblingPayload));
+    for (const row of partials(malformedAll) ?? []) row.interaction = "FORGED_PARTIAL";
+    const adaptedNone = adaptAnalysisToTelemetryVM(malformedAll).motivationDiscoveryV0_2;
+    if (adaptedNone?.kind !== "present") throw new Error("valid lexical payload did not adapt");
+    const rejected = adaptedNone.value.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+      ?.result.integratedFunctionalReasoning;
+    expect(rejected?.partialInvestigations).toBeUndefined();
+    expect(rejected?.connections).toEqual([]);
+    expect(rejected?.smallerUnitInvestigations).toEqual([]);
+    expect(rejected?.status).toBe("NULL");
+  });
 });
