@@ -3876,6 +3876,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           const frames = predicateFramesSchemaV0_1.safeParse(isRecord(recursiveOptional) ? recursiveOptional.predicateFrames : undefined);
           const expected = buildIntegratedFunctionalReasoningV0_1(parsed.data, recursiveResult, {
             predicateFrames: frames.success ? frames.data : undefined,
+            partialComponentRecords: isRecord(recursiveOptional) ? recursiveOptional.partialComponentRecords : undefined,
             generalized: safeGeneralized,
             independentComposition: reading.independentFunctionalComposition,
             independentCompositionInput: reading.independentFunctionalCompositionInput,
@@ -3887,16 +3888,31 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             nativeSeparativeEventToState: reading.nativeSeparativeEventToState,
             nativeSeparativeEventToStateInput: reading.nativeSeparativeEventToStateInput,
           });
-          const sameIntegrated = JSON.stringify(expected) === JSON.stringify(optionalIntegrated) ||
-            JSON.stringify(projectNeutralInterpretationNodeV2(expected)) === JSON.stringify(optionalIntegrated);
-          if (sameIntegrated) safeRecursive = {
-            ...safeRecursive,
-            ...(frames.success ? { predicateFrames: frames.data } : {}),
-            result: {
-              ...safeRecursive.result,
-              integratedFunctionalReasoning: projectNeutralInterpretationNodeV2(expected),
-            },
-          };
+          if (isRecord(optionalIntegrated)) {
+            const { partialInvestigations: suppliedPartials, ...suppliedLegacy } = optionalIntegrated;
+            const { partialInvestigations: expectedPartials, ...expectedLegacy } = expected;
+            const matches = (model: unknown, incoming: unknown) =>
+              JSON.stringify(model) === JSON.stringify(incoming) ||
+              JSON.stringify(projectNeutralInterpretationNodeV2(model)) === JSON.stringify(incoming);
+            if (matches(expectedLegacy, suppliedLegacy)) {
+              // Compare the legacy portion independently. Invalid optional rows
+              // cannot invalidate complete connections or valid partial siblings.
+              const partialInvestigations = Array.isArray(suppliedPartials) && suppliedPartials.length <= 24
+                ? expectedPartials?.filter((row) => suppliedPartials.some((supplied) => matches(row, supplied)))
+                : undefined;
+              safeRecursive = {
+                ...safeRecursive,
+                ...(frames.success ? { predicateFrames: frames.data } : {}),
+                result: {
+                  ...safeRecursive.result,
+                  integratedFunctionalReasoning: projectNeutralInterpretationNodeV2({
+                    ...expectedLegacy,
+                    ...(partialInvestigations?.length ? { partialInvestigations } : {}),
+                  }),
+                },
+              };
+            }
+          }
         } catch {
           // Invalid optional integration is isolated from the rest of the lexical reading.
         }

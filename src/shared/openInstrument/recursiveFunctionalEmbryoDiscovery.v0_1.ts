@@ -1,6 +1,6 @@
 import { analyzeStructuralInputV0_2 } from "../structuralHypothesisDiscovery.v0_2";
 import { getSevenVoiceDoctrineFunctionalProfileV0_1, type DoctrineFunctionalProfileDatumV0_1 } from "./doctrineFunctionalProfile.v0_1";
-import type { SevenVoiceKey } from "../sevenVoiceOrderedViews.v0.1";
+import { isSevenVoiceKey, type SevenVoiceKey } from "../sevenVoiceOrderedViews.v0.1";
 import { z } from "zod";
 import { INTERPRETATION_DECISION_POLICY_V0_1 } from "./interpretationDecisionPolicy.v0_1";
 import {
@@ -15,6 +15,7 @@ import {
 import {
   buildIndependentFunctionalCompositionV0_1,
   independentCompositionInputSchemaV0_1,
+  investigateLocalJointActivityV0_1,
 } from "./independentFunctionalComposition.v0_1";
 import {
   buildNativeDomainToAgentV0_1,
@@ -30,6 +31,7 @@ import {
   buildNativeSeparativeEventToStateV0_1,
   nativeSeparativeEventToStateInputSchemaV0_1,
   nativeSeparativeEventToStateReadingSchemaV0_1,
+  reviewedSeparativeEmbryosV0_1,
 } from "./nativeSeparativeEventToState.v0_1";
 import { matchDomainToAgentFramesV0_1, oewnAgentFrameSchemaV0_1,
   type OewnAgentFrameV0_1 } from "./albanianNativeDomainToAgent.v0_1";
@@ -249,12 +251,27 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
   claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS";
 }>;
 
+export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
+  operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION";
+  components: readonly (IntegratedComponentDraftV0_1 & Readonly<{
+    sourceStatus: "reviewed_accepted" | "SOURCE_REPORTED";
+    binding: "EXACT_WRITTEN_FORM" | "NEARBY_LEXICAL_PROBE";
+  }>)[];
+  writtenVoices: readonly Readonly<{ voice: SevenVoiceKey; position: number }>[];
+  unresolvedComponents: RecursiveFunctionalEmbryoAlternativeV0_1["unresolvedComponents"];
+  interaction: string;
+  changedState: string | null;
+  wholeWordStatus: "UNRESOLVED";
+  claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS";
+}>;
+
 export type IntegratedFunctionalReasoningV0_1 = Readonly<{
   schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1";
   inputForm: string;
   status: "SUPPORTED" | "NULL";
   connections: readonly IntegratedFunctionalConnectionV0_1[];
   smallerUnitInvestigations: readonly IntegratedFunctionalSmallerUnitV0_1[];
+  partialInvestigations?: readonly IntegratedFunctionalPartialInvestigationV0_1[];
   noSingleWinner: true;
   userDecisionPosture: "user_decides";
   interpretationDecisionPolicy: typeof INTERPRETATION_DECISION_POLICY_V0_1;
@@ -1640,6 +1657,7 @@ type IntegratedOperationBundleV0_1 = Readonly<{
   generalized?: unknown;
   independentComposition?: unknown;
   independentCompositionInput?: unknown;
+  partialComponentRecords?: unknown;
   nativeDomainToAgent?: unknown;
   nativeDomainToAgentSourceDerivedInput?: unknown;
   nativeDomainToAgentComponentReading?: unknown;
@@ -1814,6 +1832,82 @@ function predicateCompositions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_
     }
   }
   return drafts;
+}
+
+function buildPartialInvestigations(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  partialComponentRecords: unknown,
+): IntegratedFunctionalPartialInvestigationV0_1[] {
+  const letters = [...input.word.normalize("NFC")];
+  const writtenVoices = letters.flatMap((letter, position) => {
+    const voice = letter.toLocaleUpperCase("sq-AL");
+    return isSevenVoiceKey(voice) ? [{ voice, position }] : [];
+  });
+  const results: IntegratedFunctionalPartialInvestigationV0_1[] = [];
+  const add = (
+    operation: IntegratedFunctionalPartialInvestigationV0_1["operation"],
+    components: IntegratedFunctionalPartialInvestigationV0_1["components"],
+    interaction: string,
+    changedState: string | null,
+  ) => {
+    const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
+    const gap = (start: number, end: number) => {
+      if (end > start) uncovered.push({
+        span: { start, end, surface: letters.slice(start, end).join(""), reductionIds: [] }, meaning: null,
+      });
+    };
+    let cursor = 0;
+    for (const { span } of components) {
+      if (span.start < cursor || span.start >= span.end || span.end > letters.length ||
+          span.surface !== letters.slice(span.start, span.end).join("")) return;
+      gap(cursor, span.start);
+      cursor = span.end;
+    }
+    gap(cursor, letters.length);
+    results.push({ operation, components, writtenVoices, unresolvedComponents: uncovered, interaction,
+      changedState, wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+  };
+
+  for (const embryo of reviewedSeparativeEmbryosV0_1()) {
+    for (const span of input.spans.filter((span) =>
+      normalized(span.surface) === normalized(embryo.form) && span.end - span.start < letters.length)) {
+      add("SEPARATIVE_EVENT_TO_STATE", [{
+        span, role: "separative action", sourceForm: embryo.form.toLocaleLowerCase("sq-AL"),
+        sourceMeaning: embryo.lexicalFunction, sourceReference: null, sourceStatus: "reviewed_accepted",
+        binding: "EXACT_WRITTEN_FORM",
+        evidenceReference: `${embryo.sourceId} · ${embryo.citationId} · ${embryo.locator}`,
+        contributionHypothesis: "Apply division to a connected whole.",
+      }], "Division may introduce a boundary within a connected whole or break an existing connection.",
+      "Distinguishable portions or separated entities.");
+    }
+  }
+
+  type JointReading = ReturnType<typeof investigateLocalJointActivityV0_1>[number];
+  const component = (
+    { surface, start, end, record, gloss, senseOrdinal, glossOrdinal }: JointReading["modifier"],
+    role: string,
+    contributionHypothesis: string,
+  ): IntegratedFunctionalPartialInvestigationV0_1["components"][number] => ({
+    span: { surface, start, end, reductionIds: [] }, role, sourceForm: record.form, sourceMeaning: gloss,
+    sourceReference: { family: "Kaikki", form: record.form, partOfSpeech: record.partOfSpeech,
+      recordId: record.sourceRecordId, locator: record.entryLocator,
+      senseId: record.senses[senseOrdinal]!.senseId, senseOrdinal, glossOrdinal, gloss },
+    sourceStatus: "SOURCE_REPORTED", evidenceReference: null, contributionHypothesis,
+    binding: normalized(surface) === normalized(record.form) ? "EXACT_WRITTEN_FORM" : "NEARBY_LEXICAL_PROBE",
+  });
+  for (const { modifier, activity, temporal } of investigateLocalJointActivityV0_1(input.word, partialComponentRecords)) {
+    const contribution = temporal ? "Relate occasions by time." : "Relate participants through what they do.";
+    add("JOINT_PARTICIPATION", [
+      component(modifier, temporal ? "temporal modifier" : "joint modifier", contribution),
+      component(activity, "possible activity", `The activity may draw on “${activity.gloss}”.`),
+    ], temporal
+      ? "The activities may overlap in time while remaining independent."
+      : "Participants may coordinate their activities so that one contribution works with another.",
+    temporal ? null : "Contributions could form a shared activity.");
+  }
+  const keyed = results.map((item) => [JSON.stringify(item), item] as const)
+    .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return [...new Map(keyed).values()].slice(0, 24);
 }
 
 /** Replays sibling operations, then joins only exact component and whole-word sense identities. */
@@ -2203,12 +2297,14 @@ export function buildIntegratedFunctionalReasoningV0_1(
     left.span.start - right.span.start || left.span.end - right.span.end ||
     left.role.localeCompare(right.role, "en"),
   ).slice(0, 48);
+  const partialInvestigations = buildPartialInvestigations(input, operations.partialComponentRecords);
   return {
     schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
     inputForm: input.word,
     status: orderedConnections.length || smallerUnitInvestigations.length ? "SUPPORTED" : "NULL",
     connections: orderedConnections,
     smallerUnitInvestigations,
+    ...(partialInvestigations.length ? { partialInvestigations } : {}),
     noSingleWinner: true,
     userDecisionPosture: "user_decides",
     interpretationDecisionPolicy: INTERPRETATION_DECISION_POLICY_V0_1,

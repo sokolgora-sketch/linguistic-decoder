@@ -12,6 +12,9 @@ const lexicalRecord = z.object({
   entryLocator: text,
   senses: z.array(sourceSense),
 });
+const partialCompositionRecord = lexicalRecord.extend({
+  senses: z.array(sourceSense.extend({ glosses: z.array(text.max(1200)).max(24) })).max(24),
+});
 const comparison = z.object({
   lemma: text,
   senseId: text,
@@ -112,8 +115,62 @@ function ownedRecord(record: IndependentCompositionRecordV0_1): boolean {
 
 function sensesOf(records: readonly IndependentCompositionRecordV0_1[]) {
   return records.flatMap((record) => record.senses.flatMap((sense, senseOrdinal) =>
-    sense.glosses.map((gloss) => ({ record, senseOrdinal, gloss })),
+    sense.glosses.map((gloss, glossOrdinal) => ({ record, senseOrdinal, glossOrdinal, gloss })),
   ));
+}
+
+function activityReadings(
+  right: string,
+  recordsFor: (form: string) => IndependentCompositionRecordV0_1[],
+) {
+  return independentActivityProbesV0_1(right).flatMap(({ lookup, covered }) => {
+    const records = recordsFor(lookup).filter((record) =>
+      record.partOfSpeech === "noun" || record.partOfSpeech === "verb",
+    );
+    return sensesOf(records).map((sense) => ({ ...sense, covered, terms: activityTerms(sense.gloss) }));
+  });
+}
+
+export function investigateLocalJointActivityV0_1(word: string, evidence: unknown) {
+  if (!Array.isArray(evidence) || evidence.length > 64) return [];
+  const sources = evidence.flatMap((row) => {
+    const parsed = partialCompositionRecord.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  });
+  const root = independentCompositionFormKeyV0_1(word);
+  const counts = new Map<string, number>();
+  for (const record of sources) {
+    counts.set(record.sourceRecordId, (counts.get(record.sourceRecordId) ?? 0) + 1);
+  }
+  const records = sources.filter((record) =>
+    ownedRecord(record) && counts.get(record.sourceRecordId) === 1 &&
+    independentCompositionFormKeyV0_1(record.form) !== root,
+  );
+  records.sort((left, right) => left.sourceRecordId.localeCompare(right.sourceRecordId, "en"));
+  const forForm = (form: string) => records.filter((record) =>
+    independentCompositionFormKeyV0_1(record.form) === independentCompositionFormKeyV0_1(form),
+  );
+  const local = (gloss: string) =>
+    !independentCompositionFormKeyV0_1(gloss).match(/[\p{L}]+/gu)?.includes(root);
+  return independentCompositionSplitsV0_1(word).flatMap(({ left, right, end }) => {
+    const modifiers = sensesOf(forForm(left).filter(({ partOfSpeech }) => partOfSpeech === "adv"))
+      .filter(({ gloss }) => local(gloss) &&
+        (jointnessKind(gloss) !== null || /^simultaneously$/iu.test(gloss.trim()))).slice(0, 8);
+    if (!modifiers.length) return [];
+    const activities = activityReadings(right, forForm).filter(({ record, gloss, terms, senseOrdinal }) =>
+      local(gloss) && record.senses[senseOrdinal]?.senseId &&
+      !/\b(?:not|without|alternative form|chemical element)\b/iu.test(gloss) &&
+      (record.partOfSpeech === "verb" || terms.some((term) =>
+        /^(?:work|labou?r|job|activity|action|live|practice|process|exercise|movement)$/u.test(term))),
+    ).slice(0, 8);
+    return modifiers.flatMap((modifier) =>
+      activities.map((activity) => ({
+        modifier: { ...modifier, surface: left, start: 0, end },
+        activity: { ...activity, surface: [...right].slice(0, activity.covered).join(""),
+          start: end, end: end + activity.covered },
+        temporal: /^simultaneously$/iu.test(modifier.gloss.trim()),
+      })));
+  });
 }
 
 function buildJointAlternatives(
@@ -130,12 +187,7 @@ function buildJointAlternatives(
     const end = start + [...form].length;
     return [{ form: [...left].slice(start, end).join(""), start, end, records: recordsFor(form), function: null }];
   });
-  const activities = independentActivityProbesV0_1(right).flatMap(({ lookup, covered }) => {
-    const records = recordsFor(lookup).filter((record) =>
-      record.partOfSpeech === "noun" || record.partOfSpeech === "verb",
-    );
-    return sensesOf(records).map((sense) => ({ ...sense, covered, terms: activityTerms(sense.gloss) }));
-  });
+  const activities = activityReadings(right, recordsFor);
   const frames = input.target.senses.flatMap((sense, targetSenseOrdinal) => {
     const lemmas = sense.glosses.flatMap(independentComparisonLemmasV0_1);
     return input.comparisons.flatMap((frame) => {

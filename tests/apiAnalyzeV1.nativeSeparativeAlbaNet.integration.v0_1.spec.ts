@@ -45,6 +45,30 @@ describe("native separative reasoning with pinned AlbaNet", () => {
     delete process.env.OPEN_INSTRUMENT_PUBLIC_BETA_MODE;
   });
 
+  itWithPinnedSources("retains local division and joint activity from the pinned sources", async () => {
+    const cases = [
+      ["NDARJE", "SEPARATIVE_EVENT_TO_STATE", "connected whole", "DA"],
+      ["BASHKËPUNIM", "JOINT_PARTICIPATION", "coordinate their activities", "PUN"],
+      ["NDAJ", "SEPARATIVE_EVENT_TO_STATE", "connected whole", "DA"],
+    ] as const;
+    for (const [word, operation, activity, surface] of cases) {
+      const payload = await analyze(word);
+      const reasoning = payload.motivationDiscoveryV0_2.albanianLexicalReading
+        .recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+      expect(reasoning.partialInvestigations).toEqual(expect.arrayContaining([
+        expect.objectContaining({
+          operation, wholeWordStatus: "UNRESOLVED", interaction: expect.stringContaining(activity),
+          components: expect.arrayContaining([expect.objectContaining({
+            span: expect.objectContaining({ surface }),
+          })]),
+        }),
+      ]));
+      const vm = adaptAnalysisToTelemetryVM(payload);
+      expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm }))).toContain(activity);
+    }
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
   itWithPinnedSources("analyzes NDARJE without a Kaikki primary, preserves nine AlbaNet senses, and transfers to veçoj", async () => {
     const firstPayload = await analyze("NDARJE");
     const firstReading = firstPayload.motivationDiscoveryV0_2.albanianLexicalReading;

@@ -158,7 +158,7 @@ const SEPARATIVE_ALBANIAN_SENSE_TERMS_V0_1 = new Set([
   "particion", "particione", "particionim", "particionit",
 ]);
 
-function reviewedSeparativeEmbryos() {
+export function reviewedSeparativeEmbryosV0_1() {
   return canonicalOperatorProfilesV0_1.flatMap((profile) => {
     const row = reviewedExternalLexiconSourceRowCandidateRegistryV0_1.find((candidate) =>
       candidate.sourceId === profile.sourceId && candidate.sourceStatus === "reviewed_accepted" &&
@@ -200,7 +200,7 @@ export function buildNativeSeparativeEventToStateV0_1(
     parsedInput.data.inputForm,
     parsedInput.data.targetSenses,
   )) return null;
-  const embryos = reviewedSeparativeEmbryos();
+  const embryos = reviewedSeparativeEmbryosV0_1();
   const alternatives = [...parsedInput.data.targetSenses]
     .sort((left, right) => left.sourceRecordId < right.sourceRecordId ? -1 :
       left.sourceRecordId > right.sourceRecordId ? 1 : 0)
