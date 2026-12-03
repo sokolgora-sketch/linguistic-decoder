@@ -4,6 +4,8 @@ This repo has strict rules so we don’t break the Seven-Voices engine or the Fi
 
 Every AI task prompt states its scope, validation tier, reuse plan, exact checks, and stop boundary before expensive work, and names an available Codex model and reasoning effort suitable for the task.
 
+Model allocation and phase handoffs follow the binding rule in [Session Bootstrap](../.agents/skills/zero-session-bootstrap/SKILL.md): choose the least capable adequate model, use stronger models for difficult reasoning and review, use economical models for routine execution, verify handoffs, and escalate substantive failures. Required validation and owner authorization remain mandatory.
+
 ## 1. Core safety rails
 
 - **Never** run auto-fix tools that touch many files at once (Gemini, `next lint --fix`, etc.).
@@ -27,14 +29,9 @@ When these conflict, current repository evidence wins. DF_BRAIN records confirme
 
 Canonical analytical rules remain owned by the [Reality Guide](./ZERO_REALITY_GUIDE.md), the [Constitution](./constitution/README.md), the [Engine Contract Freeze](./ENGINE_CONTRACT_FREEZE.md), and the relevant Open Instrument contract or runbook. This workflow references those documents rather than duplicating doctrine.
 
-## 3. ChatGPT and Codex roles
+## 3. Model roles
 
-- **ChatGPT High** owns project orchestration, architecture review, task selection, Codex prompt design, evidence review, and capability-gap review.
-- **Codex Luna Extra High** is the default bounded repository engineering worker for inspection, implementation, tests, gates, normal bug fixes, documentation, PR preparation, milestone evidence, and DF_BRAIN closeout.
-- **Sol** is an escalation path for difficult reasoning, cross-file ambiguity, or unresolved architectural interactions.
-- **Astra** is a rare specialist escalation for high-risk or high-uncertainty architecture, adversarial milestone review, difficult nondeterministic bugs, major architecture decisions, or unresolved multi-system interactions.
-
-Escalation is based on uncertainty and risk, not task size. Do not make subscription or usage-limit assumptions part of the workflow.
+Choose models and reasoning effort per task under the binding [Session Bootstrap rule](../.agents/skills/zero-session-bootstrap/SKILL.md). Model names and tiers are examples, not fixed assignments. Escalation depends on reasoning difficulty, uncertainty, and substantive failures, not task size. Do not assume model availability, pricing, subscription, or usage limits.
 
 ## 4. Standard capability loop
 

@@ -14,6 +14,8 @@ Once intended repository-relative changed paths are identified, before editing a
 
 Before expensive commands, state the task's scope, validation tier, reuse plan, exact checks, and stop boundary; recommend an available Codex model and reasoning effort. **A READ_ONLY** (no tests/build/install or mutation), **B DOCS_ONLY** (allowlisted Markdown), **C SCOPED_CODE** (focused tests and applicable lint/typecheck for a verified UI or native cognitive engine lane), or **D HIGH_IMPACT** (gate/hook/CI/dependency/runtime/security/scientific-contract changes; justified coverage and one full mandatory hooked gate). Existing engine work is eligible only through its exact classifier allowlist and complete selector; uncertainty, broader/shared-engine changes, or validation infrastructure changes use FULL. Read-only preflight needed to classify a task is allowed first. Avoid duplicate broad checks and repeated unchanged failures.
 
+Follow the binding model-allocation and handoff rule in `.agents/skills/zero-session-bootstrap/SKILL.md`: use the least capable adequate model; reserve stronger models for difficult reasoning and review; verify handoffs; escalate substantive failures. This never relaxes validation or authorization.
+
 Route by task:
 
 - Authorized code or documentation changes, validation, or PR work: `.agents/skills/zero-change-validation-pr/SKILL.md`.
