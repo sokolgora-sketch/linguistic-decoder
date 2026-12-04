@@ -98,6 +98,33 @@ describe("recursive functional embryo discovery v0.1", () => {
         baseSense.gloss === "to shift" && expandedSense.gloss === "shift")).toBe(true);
     });
 
+    test.each([2, 3] as const)("checks the onward meaning even when intermediate identity matches at depth %s", (depth) => {
+      const check = (targetGloss: string) => {
+        const value = input(word, [
+          ...senses.filter(({ form }) => form !== "ribalkos" && form !== "ribalkosje"),
+          sourceSense("ribalkos", "verb", "to move, (of a building), to displace"),
+          sourceSense("ribalkosje", "noun", targetGloss),
+        ]);
+        return buildRecursiveFunctionalEmbryoDiscoveryV0_1(depth === 3
+          ? { ...value, reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY } : value)!;
+      };
+      const allowed = check("displacement of a building");
+      const chain = allowed.alternatives.find(({ status, steps }) => status === "COMPLETE_CHAIN" && steps.length === depth);
+      expect(chain?.steps[depth - 2]?.expandedSense).toEqual(chain?.steps[depth - 1]?.baseSense);
+      expect(chain?.steps[depth - 2]?.expandedSense.gloss).toContain("(of a building)");
+
+      const blocked = check("displacement");
+      expect(blocked.alternatives.some(({ status, steps }) => status === "COMPLETE_CHAIN" &&
+        steps.some(({ baseSense }) => baseSense.form === "ribalkos"))).toBe(false);
+      const edges = blocked.alternatives.flatMap(({ steps }) => steps);
+      const incoming = edges.find(({ expandedSense }) => expandedSense.form === "ribalkos");
+      const onward = edges.find(({ baseSense, expandedSense }) =>
+        baseSense.form === "ribalkos" && expandedSense.gloss === "displacement");
+      expect(incoming?.senseRelationshipStatus).toBe("SUPPORTED_EXPLORATORY");
+      expect(onward?.senseRelationshipStatus).toBe("SUPPORTED_EXPLORATORY");
+      expect(incoming?.expandedSense).toEqual(onward?.baseSense);
+    });
+
     test("bounds retained three-step alternatives and keeps two-step replay for absent policy", () => {
       const repeated = senses.flatMap((sense, index) => index < 3 ? [sense] :
         Array.from({ length: 8 }, (_, i) => ({

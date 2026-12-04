@@ -1234,7 +1234,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     spanKey(first.to) === spanKey(second.from) &&
     normalized(first.to.surface) === normalized(second.from.surface) &&
     sourceSenseKey(first.expandedSense) === sourceSenseKey(second.baseSense) &&
-    senseRestrictionMatches(first.expandedSense, second.baseSense);
+    senseRestrictionMatches(first.expandedSense, second.expandedSense);
   const addComplete = (steps: RecursiveFunctionalEmbryoStepV0_1[]) => {
     const target = steps[steps.length - 1]!.expandedSense;
     alternatives.push({
