@@ -213,16 +213,67 @@ pinnedTest("investigates absence of solvability without inventing a carrier sens
   expect(legacy?.partialInvestigations).toBeUndefined();
 }, 40_000);
 
-pinnedTest("keeps belief, trustworthiness and plausibility distinct when the transfer action is unbound", async () => {
-  const payload = await analyzeNative("PABESUESHËM");
+pinnedTest.each([
+  ["PABESUESHËM", "BESUE", 7, "pabesueshëm", "en-pabesueshëm-sq-adj-bTlu0HnC", "besoj", "en-besoj-sq-verb-HnCONkz-", "to believe"],
+  ["PAHARRUESHËM", "HARRUE", 8, "harrueshëm", "en-harrueshëm-sq-adj-PugFx2JG", "harroj", "en-harroj-sq-verb-~ymuMxGs", "to forget"],
+])("investigates a source-linked action without binding the written carrier in %s", async (
+  word, carrier, end, owner, ownerSense, verb, verbSense, gloss,
+) => {
+  const payload = await analyzeNative(word);
   const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
-  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([
-    expect.objectContaining({ form: "pabesueshëm", gloss: "unbelievable, implausible" }),
-    expect.objectContaining({ form: "besueshëm", gloss: "trustworthy, reliable" }),
-    expect.objectContaining({ form: "-shëm", senseId: "en--shëm-sq-suffix-Nlpd74Zi" }),
-  ]));
-  expect(recursive.input.sourceSenses).not.toEqual(expect.arrayContaining([
-    expect.objectContaining({ form: "besue", partOfSpeech: "verb" }),
-  ]));
-  expect(recursive.result.integratedFunctionalReasoning.partialInvestigations ?? []).toEqual([]);
+  const integrated = recursive.result.integratedFunctionalReasoning;
+  const rows = integrated.partialInvestigations;
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    operation: "ABSENCE_OF_POSSIBLE_ACTION",
+    wholeWordStatus: "UNRESOLVED",
+    changedState: null,
+    interaction: expect.stringContaining(`The related action “${gloss}”`),
+    components: [
+      { span: { surface: "PA", start: 0, end: 2 }, binding: "EXACT_WRITTEN_FORM" },
+      { span: { surface: "SHËM", start: end }, binding: "EXACT_WRITTEN_FORM" },
+    ],
+    unresolvedComponents: [{ span: { surface: carrier, start: 2, end }, meaning: null }],
+    relatedActionEvidence: {
+      binding: "NEARBY_LEXICAL_PROBE",
+      owner: { form: owner, senseId: ownerSense },
+      assertion: { form: verb, sourceRelationAssertion: { sourceSenseId: ownerSense, sourceSenseIdentityStatus: "VERIFIED" } },
+      verb: { form: verb, senseId: verbSense, gloss },
+    },
+  });
+  if (word === "PABESUESHËM") {
+    expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ form: "besueshëm", gloss: "trustworthy, reliable" }),
+      expect.objectContaining({ form: "pabesueshëm", gloss: "unbelievable, implausible" }),
+    ]));
+  }
+  expect(rows[0].interaction).toContain("Absolute inability remains unresolved.");
+  const replay = () => adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value
+    ?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+  expect(replay()?.partialInvestigations).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain(`Nearby action: “${verb}”`);
+  expect(html).toContain(ownerSense);
+  expect(html).toContain(`Unresolved spans: “${carrier}” [2, ${end})`);
+
+  const altered = JSON.parse(JSON.stringify(integrated));
+  altered.partialInvestigations[0].relatedActionEvidence.verb.senseId = "invented-sense";
+  recursive.result.integratedFunctionalReasoning = altered;
+  expect(replay()).toMatchObject({ status: "NULL" });
+  expect(replay()?.partialInvestigations).toBeUndefined();
+
+  altered.partialInvestigations = JSON.parse(JSON.stringify(rows));
+  const row = altered.partialInvestigations[0];
+  row.components.splice(1, 0, {
+    ...row.components[0], role: "action", sourceReference: row.relatedActionEvidence.verb,
+    span: { surface: carrier, start: 2, end, reductionIds: [] },
+  });
+  expect(replay()?.partialInvestigations).toBeUndefined();
+}, 40_000);
+
+pinnedTest("leaves PASHPJEGUESHËM unresolved without a verified outgoing sense relation", async () => {
+  const payload = await analyzeNative("PASHPJEGUESHËM");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.result.integratedFunctionalReasoning).toMatchObject({ status: "NULL" });
+  expect(recursive.result.integratedFunctionalReasoning.partialInvestigations).toBeUndefined();
 }, 40_000);

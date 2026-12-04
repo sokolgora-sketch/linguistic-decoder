@@ -41,7 +41,7 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
-  THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1,
+  THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -4165,8 +4165,13 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     .flatMap(([, senses]) => senses);
   if (directSenses.length > 256) sourceLimitsReached = true;
   const boundedDirect = directSenses.slice(0, 256);
-  for (const form of planRelatedPossibilityAffixesV0_1(input.word, plan.spans, boundedDirect)) {
-    if (directByForm.has(form) || input.sourceStatus.status === "UNAVAILABLE") continue;
+  const optionalForms = [...new Set([
+    ...planRelatedPossibilityAffixesV0_1(input.word, plan.spans, boundedDirect),
+    ...planRelatedPossibilityActionsV0_1(input.word, plan.spans, boundedDirect),
+  ])].filter((form) => !directByForm.has(form));
+  if (optionalForms.length > 4) sourceLimitsReached = true;
+  for (const form of optionalForms.slice(0, 4)) {
+    if (input.sourceStatus.status === "UNAVAILABLE") continue;
     const lookup = await input.provider.queryWithMetrics(form).catch(() => null);
     if (lookup && lookup.metrics.indexedLookupBytesRead > MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1) {
       sourceLimitsReached = true;
