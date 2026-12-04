@@ -41,6 +41,45 @@ function input(word: string, sourceSenses: RecursiveFunctionalSourceSenseV0_1[])
 }
 
 describe("recursive functional embryo discovery v0.1", () => {
+  test("distinguishes acquiring a property from causing it across independent source families", () => {
+    // Glosses transcribed from the pinned 2026-10-22 Kaikki Albanian snapshot.
+    const value = input("KALTËROJ", [
+      sourceSense("kaltër", "adj", "sky blue, light blue"),
+      sourceSense("kaltër", "adj", "blue", 1),
+      sourceSense("kaltëroj", "verb", "to become blue"),
+      sourceSense("kaltëroj", "verb", "to make blue", 1),
+      sourceSense("kaltëroj", "verb", "to make fun of blue", 2),
+    ]);
+    const unit = value.spans.find(({ surface }) => surface === "OJ")!;
+    const withComparisons = { ...value, familyComparisons: [{ unit, pairs: [{
+      base: [sourceSense("shkurt", "adj", "short")],
+      expanded: [sourceSense("shkurtoj", "verb", "to cut; to make shorter")],
+    }] }] };
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons)!;
+    const acquisition = "an affected entity comes to have the retained property";
+    const causation = "an action brings about the retained property in an affected entity";
+    const serialized = JSON.stringify(result);
+    expect(serialized).toContain(acquisition);
+    expect(serialized).toContain(causation);
+    expect(result.contributionInvestigations).toEqual(expect.arrayContaining([expect.objectContaining({
+      unit,
+      independentMeaning: null,
+      contribution: causation,
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      supportingComparisons: [expect.objectContaining({
+        base: expect.objectContaining({ form: "shkurt", gloss: "short" }),
+        expanded: expect.objectContaining({ form: "shkurtoj", gloss: "to cut; to make shorter" }),
+        retainedMeaning: ["short"],
+      })],
+      targetComparisons: expect.arrayContaining([
+        expect.objectContaining({ sense: expect.objectContaining({ gloss: "to become blue" }), compatibility: "CONFLICTING" }),
+        expect.objectContaining({ sense: expect.objectContaining({ gloss: "to make blue" }), compatibility: "COMPATIBLE" }),
+        expect.objectContaining({ sense: expect.objectContaining({ gloss: "to make fun of blue" }), compatibility: "UNRESOLVED" }),
+      ]),
+    })]));
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons)).toEqual(result);
+  });
+
   test("connects compatible generalized evidence to an exact recursive target sense without selecting a winner", () => {
     const general = {
       word: "RIPUNOJ",
