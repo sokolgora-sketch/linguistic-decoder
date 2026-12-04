@@ -41,6 +41,7 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  THREE_STEP_RECURSIVE_REASONING_POLICY,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -4165,6 +4166,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
     sourceLimitsReached,
+    reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY,
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);

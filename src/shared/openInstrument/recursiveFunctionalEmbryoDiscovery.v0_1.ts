@@ -43,6 +43,9 @@ const MAX_RECURSIVE_SENSES_PER_FORM_V0_1 = 24;
 const MAX_RECURSIVE_EDGES_V0_1 = 4096;
 const MAX_RECURSIVE_SENSE_PAIRS_V0_1 = 640;
 const MAX_RECURSIVE_ALTERNATIVES_V0_1 = 12;
+const MAX_THREE_STEP_ALTERNATIVES = 6;
+const MAX_THREE_STEP_JOIN_CANDIDATES = 640;
+export const THREE_STEP_RECURSIVE_REASONING_POLICY = "BOUNDED_THREE_TRANSITIONS" as const;
 export const MAX_RECURSIVE_RELATED_FORMS_V0_1 = 24;
 const MAX_SOURCE_GLOSS_LENGTH_V0_1 = 1200;
 const MAX_COMPARISON_SENSES = 4;
@@ -100,6 +103,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
   sourceSenses: z.array(sourceReferenceSchema).max(MAX_RECURSIVE_SOURCE_SENSES_V0_1),
   sourceLimitsReached: z.boolean(),
+  reasoningPolicy: z.literal(THREE_STEP_RECURSIVE_REASONING_POLICY).optional(),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.extend({
@@ -295,7 +299,7 @@ export type RecursiveFunctionalEmbryoDiscoveryV0_1 = Readonly<{
     sensePairsCompared: number;
     sourceSenseCount: number;
     sourceLimitsReached: boolean;
-    searchDepth: 2;
+    searchDepth: 2 | 3;
   }>;
   noSingleWinner: true;
   userDecisionPosture: "user_decides";
@@ -665,6 +669,7 @@ type TransformationV0_1 = Readonly<{
   relationshipStatus: "SUPPORTED_EXPLORATORY" | "UNRESOLVED";
   develop?: (base: string) => string;
   retainedProperty?: string;
+  contributionIsContextualOnly?: true;
   baseContext?: (meaning: string) => boolean;
   contextDescription?: string;
 }>;
@@ -690,6 +695,7 @@ function inferTransformation(
   all: readonly RecursiveFunctionalSourceSenseV0_1[],
   relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[],
   expandsToWholeWord: boolean,
+  allowPlacementChange = false,
 ) : TransformationV0_1 | null {
   const baseText = sourceContext(base);
   const expandedText = sourceContext(expanded);
@@ -746,6 +752,20 @@ function inferTransformation(
       retainedProperty: acquired,
       develop: (meaning) => `a change in which an affected entity becomes “${meaning}”`,
     };
+  }
+
+  if (allowPlacementChange && basePos === "verb" && expandedPos === "verb") {
+    const clauses = (gloss: string) => gloss.toLocaleLowerCase("en").split(/[,;]/u).map((clause) => clause.trim());
+    const placement = /^(?:to )?(?:place|position)(?: (?:something|someone|an object)(?: (?:in|on|at|into) .+)?)?$/u;
+    const relocation = /^(?:to )?(?:(?:relocate|displace)(?: (?:something|someone|an object))?|move (?:something|someone|an object) from .+ to .+)$/u;
+    if (clauses(base.gloss).some((clause) => placement.test(clause)) &&
+      clauses(expanded.gloss).some((clause) => relocation.test(clause))) {
+      return {
+        ...evidence("a placement action develops into changing an existing location relationship",
+          "the added span may shift the action from establishing placement to changing placement"),
+        contributionIsContextualOnly: true,
+      };
+    }
   }
 
   const locationBase = basePos === "noun" && locationContext(baseText);
@@ -855,9 +875,14 @@ function explanationFor(
   transformation: string,
   relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[],
   relationshipStatus: "SUPPORTED_EXPLORATORY" | "UNRESOLVED",
+  contextualOnly = false,
 ) {
   const addition = additions.map(({ span, senses, sourceMeaningMatch, contributionHypothesis }) => {
     if (senses.length === 0) {
+      if (contextualOnly && contributionHypothesis) {
+        return "The added written span “" + span.surface + "” has no independently established lexical meaning in this context. " +
+          "Possible contribution · inferred: " + contributionHypothesis;
+      }
       return "The added written span “" + span.surface + "” has no retrieved source meaning here, " +
         "so its contribution remains unresolved";
     }
@@ -1104,6 +1129,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({ ...input, familyComparisons, agentFrames });
   const contributionInvestigations = comparisonInput?.success ? investigateContributions(comparisonInput.data) ?? [] : [];
 
+  const threeStep = input.reasoningPolicy === THREE_STEP_RECURSIVE_REASONING_POLICY;
   const allSenses = input.sourceSenses;
   let sensePairsCompared = 0;
   const edgeSteps: RecursiveFunctionalEmbryoStepV0_1[] = [];
@@ -1138,11 +1164,12 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       const relationEvidence = relationEvidenceForPair(base, expanded);
       const expandsToWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
       const transformation = inferTransformation(base, expanded, addedSenses.flat(),
-        allSenses, relationEvidence, expandsToWholeWord);
+        allSenses, relationEvidence, expandsToWholeWord, threeStep && additions.length === 1);
       if (!transformation) continue;
-      const displayedAddedSenses = addedSenses.map((senses) => relevantComponentSenses(
-        senses, base, expanded, transformation,
-      ));
+      const displayedAddedSenses = addedSenses.map((senses) => transformation.contributionIsContextualOnly
+        ? [] : relevantComponentSenses(senses, base, expanded, transformation));
+      const addedMeaningMatch = (index: number) => transformation.contributionIsContextualOnly
+        ? "UNKNOWN_OR_NULL" as const : addedComponents[index]?.match ?? "UNKNOWN_OR_NULL";
       const supportedIndex = addedSenses.findIndex((senses) =>
         senses.some((sense) => transformation.supportingSenses.some((support) => sameSourceSense(sense, support))));
       const contributionIndex = supportedIndex >= 0 ? supportedIndex : additions.length === 1
@@ -1162,7 +1189,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
         return {
           span,
           sourceMeanings: refs(senses),
-          sourceMeaningMatch: addedComponents[index]?.match ?? "UNKNOWN_OR_NULL" as const,
+          sourceMeaningMatch: addedMeaningMatch(index),
           contributionHypothesis: componentContributions[index] ?? null,
           independentMeaning: null,
         };
@@ -1177,9 +1204,9 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
         explanation: explanationFor(edge.base, edge.expanded, base, expanded,
           additions.map((span, index) => ({
             span, senses: displayedAddedSenses[index] ?? [],
-            sourceMeaningMatch: addedComponents[index]?.match ?? "UNKNOWN_OR_NULL",
+            sourceMeaningMatch: addedMeaningMatch(index),
             contributionHypothesis: componentContributions[index] ?? null,
-          })), transformation.label, relationEvidence, transformation.relationshipStatus),
+          })), transformation.label, relationEvidence, transformation.relationshipStatus, transformation.contributionIsContextualOnly),
         baseSense: refs([base])[0]!,
         expandedSense: refs([expanded])[0]!,
         addedComponents: addedComponentResults,
@@ -1203,45 +1230,88 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const alternatives: RecursiveFunctionalEmbryoAlternativeV0_1[] = [];
   const firstSteps = orderedSteps.filter((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY");
   const lastSteps = firstSteps.filter(({ to }) => to.start === rootSpan.start && to.end === rootSpan.end);
+  const canJoin = (first: RecursiveFunctionalEmbryoStepV0_1, second: RecursiveFunctionalEmbryoStepV0_1) =>
+    spanKey(first.to) === spanKey(second.from) &&
+    normalized(first.to.surface) === normalized(second.from.surface) &&
+    sourceSenseKey(first.expandedSense) === sourceSenseKey(second.baseSense) &&
+    senseRestrictionMatches(first.expandedSense, second.expandedSense);
+  const addComplete = (steps: RecursiveFunctionalEmbryoStepV0_1[]) => {
+    const target = steps[steps.length - 1]!.expandedSense;
+    alternatives.push({
+      status: "COMPLETE_CHAIN",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      steps,
+      wholeWordSenses: [target],
+      explanation: steps.map(({ explanation }) => explanation).join(" ") +
+        " Together these source-meaning contrasts provide an exploratory chain for “" +
+        input.word + "”. The bound whole-word source sense is “" + target.gloss + "”." +
+        " The functional relationship is generated reasoning, not source-reported morphology.",
+      unresolvedTransitions: [],
+      unresolvedComponents: steps.flatMap((step) => step.addedComponents)
+        .filter(({ sourceMeaningMatch }) => sourceMeaningMatch !== "EXACT_FORM")
+        .map(({ span }) => ({ span, meaning: null })),
+    });
+  };
+  if (threeStep) {
+    const endpointKey = (span: RecursiveFunctionalSpanV0_1, sense: RecursiveFunctionalSourceReferenceV0_1) =>
+      spanKey(span) + "|" + sourceSenseKey(sense);
+    const byArrival = new Map<string, RecursiveFunctionalEmbryoStepV0_1[]>();
+    for (const step of firstSteps) {
+      const key = endpointKey(step.to, step.expandedSense);
+      const arrivals = byArrival.get(key) ?? [];
+      arrivals.push(step);
+      byArrival.set(key, arrivals);
+    }
+    const incoming = (step: RecursiveFunctionalEmbryoStepV0_1) =>
+      byArrival.get(endpointKey(step.from, step.baseSense)) ?? [];
+    const candidates: RecursiveFunctionalEmbryoStepV0_1[][] = [];
+    let examined = 0;
+    threeStepSearch: for (const last of lastSteps) for (const middle of incoming(last)) {
+      if (examined >= MAX_THREE_STEP_JOIN_CANDIDATES) {
+        searchCapped = true;
+        break threeStepSearch;
+      }
+      examined++;
+      if (!canJoin(middle, last)) continue;
+      for (const first of incoming(middle)) {
+        if (examined >= MAX_THREE_STEP_JOIN_CANDIDATES) {
+          searchCapped = true;
+          break threeStepSearch;
+        }
+        examined++;
+        const steps = [first, middle, last];
+        if (!canJoin(first, middle) || steps.filter(isSpecific).length < 2) continue;
+        const key = JSON.stringify(steps.map((step) =>
+          [spanKey(step.from), spanKey(step.to), sourceSensePairKey(step.baseSense, step.expandedSense), step.transformation]));
+        if (completeKeys.has(key)) continue;
+        completeKeys.add(key);
+        candidates.push(steps);
+      }
+    }
+    candidates.sort((a, b) => b.filter(isSpecific).length - a.filter(isSpecific).length);
+    if (candidates.length > MAX_THREE_STEP_ALTERNATIVES) searchCapped = true;
+    candidates.slice(0, MAX_THREE_STEP_ALTERNATIVES).forEach(addComplete);
+  }
+  const completeLimit = alternatives.length ? MAX_RECURSIVE_ALTERNATIVES_V0_1 - 1 : MAX_RECURSIVE_ALTERNATIVES_V0_1;
   completeSearch: for (const specificity of [2, 1, 0]) {
     for (const first of firstSteps) for (const second of lastSteps) {
-      if (Number(isSpecific(first)) + Number(isSpecific(second)) !== specificity) continue;
-      if (first.to.start !== second.from.start || first.to.end !== second.from.end ||
-        normalized(first.to.surface) !== normalized(second.from.surface)) continue;
-      if (sourceSenseKey(first.expandedSense) !== sourceSenseKey(second.baseSense)) continue;
-      if (!senseRestrictionMatches(first.expandedSense, second.expandedSense)) continue;
-      const key = sourceSensePairKey(first.baseSense,
-        first.expandedSense) + "->" +
-        sourceSensePairKey(second.baseSense,
-          second.expandedSense) + "|" + spanKey(first.from) + ":" + spanKey(second.to);
+      if (Number(isSpecific(first)) + Number(isSpecific(second)) !== specificity || !canJoin(first, second)) continue;
+      const key = sourceSensePairKey(first.baseSense, first.expandedSense) + "->" +
+        sourceSensePairKey(second.baseSense, second.expandedSense) + "|" + spanKey(first.from) + ":" + spanKey(second.to);
       if (completeKeys.has(key)) continue;
-      if (alternatives.length >= MAX_RECURSIVE_ALTERNATIVES_V0_1) {
+      if (alternatives.length >= completeLimit) {
         searchCapped = true;
         break completeSearch;
       }
       completeKeys.add(key);
-      const steps = [first, second];
-      alternatives.push({
-        status: "COMPLETE_CHAIN",
-        claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
-        steps,
-        wholeWordSenses: [second.expandedSense],
-        explanation: steps[0]!.explanation + " " + steps[1]!.explanation +
-          " Together these source-meaning contrasts provide an exploratory chain for “" +
-          input.word + "”. The bound whole-word source sense is “" + second.expandedSense.gloss + "”." +
-          " The functional relationship is generated reasoning, not source-reported morphology.",
-        unresolvedTransitions: [],
-        unresolvedComponents: steps.flatMap((step) => step.addedComponents)
-          .filter(({ sourceMeaningMatch }) => sourceMeaningMatch !== "EXACT_FORM")
-          .map(({ span }) => ({ span, meaning: null })),
-      });
+      addComplete([first, second]);
     }
   }
   const usedStepKeys = new Set(alternatives.flatMap(({ steps }) => steps.map((step) =>
     sourceSensePairKey(step.baseSense,
       step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to),
   )));
-  const chainIntermediates = new Set(alternatives.map(({ steps }) => spanKey(steps[0]!.to)));
+  const chainIntermediates = new Set(alternatives.flatMap(({ steps }) => steps.slice(0, -1).map((step) => spanKey(step.to))));
   const partialScore = (step: RecursiveFunctionalEmbryoStepV0_1) =>
     Number(chainIntermediates.has(spanKey(step.from)) || chainIntermediates.has(spanKey(step.to))) * 4 +
     Number(isSpecific(step)) * 2 +
@@ -1257,7 +1327,8 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       to: rootSpan,
       reason: wholeWordSenses.length === 0
         ? "No whole-word source sense is available to compare with this intermediate sense."
-        : "No compatible second transition was established for this exact intermediate source sense.",
+        : threeStep ? "No compatible onward transition was established for this exact intermediate source sense."
+          : "No compatible second transition was established for this exact intermediate source sense.",
     }];
     if (alternatives.length >= MAX_RECURSIVE_ALTERNATIVES_V0_1) {
       searchCapped = true;
@@ -1282,6 +1353,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const sorted = alternatives.sort((a, b) =>
     Number(b.status === "COMPLETE_CHAIN") - Number(a.status === "COMPLETE_CHAIN") ||
     b.steps.filter(isSpecific).length - a.steps.filter(isSpecific).length ||
+    (threeStep ? b.steps.length - a.steps.length : 0) ||
     a.steps[0]!.from.start - b.steps[0]!.from.start ||
     a.steps[0]!.from.end - b.steps[0]!.from.end ||
     a.steps.map(({ baseSense }) => baseSense.recordId + ":" + baseSense.senseOrdinal + ":" + baseSense.glossOrdinal).join("|")
@@ -1301,7 +1373,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       sensePairsCompared,
       sourceSenseCount: allSenses.length,
       sourceLimitsReached: input.sourceLimitsReached || searchCapped,
-      searchDepth: 2,
+      searchDepth: threeStep ? 3 : 2,
     },
     noSingleWinner: true,
     userDecisionPosture: "user_decides",

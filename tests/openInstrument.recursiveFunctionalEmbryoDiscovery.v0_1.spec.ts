@@ -1,5 +1,6 @@
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  THREE_STEP_RECURSIVE_REASONING_POLICY,
   buildIntegratedFunctionalReasoningV0_1,
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
@@ -41,6 +42,106 @@ function input(word: string, sourceSenses: RecursiveFunctionalSourceSenseV0_1[])
 }
 
 describe("recursive functional embryo discovery v0.1", () => {
+  describe("explicit three-transition reasoning policy", () => {
+    const word = "RIBALKOSJE";
+    const senses = [
+      sourceSense("balk", "noun", "location"),
+      sourceSense("balkos", "verb", "to decide"),
+      sourceSense("balkos", "verb", "to position", 1),
+      sourceSense("ribalkos", "verb", "to move around"),
+      sourceSense("ribalkos", "verb", "to displace", 1),
+      sourceSense("ribalkosje", "noun", "displacement"),
+    ];
+    const build = (sourceSenses: RecursiveFunctionalSourceSenseV0_1[]) =>
+      buildRecursiveFunctionalEmbryoDiscoveryV0_1({
+        ...input(word, sourceSenses), reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY,
+      })!;
+
+    test("joins the exact placement and relocation senses, with the written addition still independently unresolved", () => {
+      const result = build(senses);
+      expect(result.metrics.searchDepth).toBe(3);
+      const three = result.alternatives.filter(({ steps }) => steps.length === 3);
+      expect(three).toHaveLength(1);
+      expect(three[0]!.steps.map(({ baseSense, expandedSense }) =>
+        [baseSense.gloss, expandedSense.gloss])).toEqual([
+        ["location", "to position"], ["to position", "to displace"], ["to displace", "displacement"],
+      ]);
+      expect(three[0]!.steps[1]!.addedComponents).toEqual([expect.objectContaining({
+        span: expect.objectContaining({ surface: "RI" }),
+        sourceMeanings: [],
+        independentMeaning: null,
+        contributionHypothesis: expect.stringContaining("changing placement"),
+      })]);
+      expect(result.alternatives[0]).toEqual(three[0]);
+      expect(result).toMatchObject({ noSingleWinner: true, userDecisionPosture: "user_decides" });
+      expect(build(senses)).toEqual(result);
+    });
+
+    test.each(["to position", "to displace"])("does not join an incompatible sense when %s is absent", (gloss) => {
+      const result = build(senses.filter((sense) => sense.gloss !== gloss));
+      expect(result.alternatives.some(({ steps }) => steps.length === 3)).toBe(false);
+      expect(result.alternatives.flatMap(({ steps }) => steps)
+        .some(({ transformation }) => transformation.includes("changing an existing location"))).toBe(false);
+    });
+
+    test("keeps both local edges when their shared written form binds to different senses", () => {
+      const result = build([
+        ...senses.filter(({ form }) => form !== "ribalkosje"),
+        sourceSense("ribalkos", "verb", "to shift", 2),
+        sourceSense("ribalkosje", "noun", "shift"),
+      ]);
+      expect(result.alternatives.some(({ steps }) => steps.length === 3)).toBe(false);
+      const edges = result.alternatives.flatMap(({ steps }) => steps);
+      expect(edges.some(({ baseSense, expandedSense }) =>
+        baseSense.gloss === "to position" && expandedSense.gloss === "to displace")).toBe(true);
+      expect(edges.some(({ baseSense, expandedSense }) =>
+        baseSense.gloss === "to shift" && expandedSense.gloss === "shift")).toBe(true);
+    });
+
+    test.each([2, 3] as const)("checks the onward meaning even when intermediate identity matches at depth %s", (depth) => {
+      const check = (targetGloss: string) => {
+        const value = input(word, [
+          ...senses.filter(({ form }) => form !== "ribalkos" && form !== "ribalkosje"),
+          sourceSense("ribalkos", "verb", "to move, (of a building), to displace"),
+          sourceSense("ribalkosje", "noun", targetGloss),
+        ]);
+        return buildRecursiveFunctionalEmbryoDiscoveryV0_1(depth === 3
+          ? { ...value, reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY } : value)!;
+      };
+      const allowed = check("displacement of a building");
+      const chain = allowed.alternatives.find(({ status, steps }) => status === "COMPLETE_CHAIN" && steps.length === depth);
+      expect(chain?.steps[depth - 2]?.expandedSense).toEqual(chain?.steps[depth - 1]?.baseSense);
+      expect(chain?.steps[depth - 2]?.expandedSense.gloss).toContain("(of a building)");
+
+      const blocked = check("displacement");
+      expect(blocked.alternatives.some(({ status, steps }) => status === "COMPLETE_CHAIN" &&
+        steps.some(({ baseSense }) => baseSense.form === "ribalkos"))).toBe(false);
+      const edges = blocked.alternatives.flatMap(({ steps }) => steps);
+      const incoming = edges.find(({ expandedSense }) => expandedSense.form === "ribalkos");
+      const onward = edges.find(({ baseSense, expandedSense }) =>
+        baseSense.form === "ribalkos" && expandedSense.gloss === "displacement");
+      expect(incoming?.senseRelationshipStatus).toBe("SUPPORTED_EXPLORATORY");
+      expect(onward?.senseRelationshipStatus).toBe("SUPPORTED_EXPLORATORY");
+      expect(incoming?.expandedSense).toEqual(onward?.baseSense);
+    });
+
+    test("bounds retained three-step alternatives and keeps two-step replay for absent policy", () => {
+      const repeated = senses.flatMap((sense, index) => index < 3 ? [sense] :
+        Array.from({ length: 8 }, (_, i) => ({
+          ...sense, senseOrdinal: sense.senseOrdinal * 8 + i, senseId: sense.senseId + ":" + i,
+        })));
+      const result = build(repeated);
+      expect(result.alternatives.filter(({ steps }) => steps.length === 3)).toHaveLength(6);
+      expect(result.alternatives.length).toBeLessThanOrEqual(12);
+      expect(result.metrics.sourceLimitsReached).toBe(true);
+      expect(build(repeated)).toEqual(result);
+      const legacy = buildRecursiveFunctionalEmbryoDiscoveryV0_1(input(word, senses))!;
+      expect(legacy.metrics.searchDepth).toBe(2);
+      expect(legacy.alternatives.every(({ steps }) => steps.length <= 2)).toBe(true);
+      expect(JSON.stringify(legacy.alternatives)).not.toContain("changing an existing location relationship");
+    });
+  });
+
   test("distinguishes acquiring a property from causing it across independent source families", () => {
     // Glosses transcribed from the pinned 2026-10-22 Kaikki Albanian snapshot.
     const value = input("KALTËROJ", [
