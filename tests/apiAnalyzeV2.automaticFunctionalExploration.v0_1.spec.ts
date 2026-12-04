@@ -4,6 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { POST } from "@/app/api/analyze-v2/route";
 import {
   buildGeneralizedFunctionalDiscoveryV0_1,
+  planGeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedSourceSenseV0_1,
 } from "@/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
 import {
@@ -293,6 +294,14 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
         expect(request.response_format.json_schema.schema.required).toEqual(["alternatives"]);
         expect(options?.redirect).toBe("error");
         const packet = JSON.parse(request.messages[1].content);
+        const { spans, expansions } = packet.investigationPaths;
+        expect(spans["1:3"].span).toEqual({ surface: "DA", start: 1, end: 3 });
+        const unboundExpansion = expansions.find(([from, to]: string[]) =>
+          from === "1:3" && to !== "0:6" && spans[to].evidenceRefs.length === 0);
+        expect(unboundExpansion).toBeDefined();
+        expect(spans[unboundExpansion[1]]).toMatchObject({ evidenceRefs: [], meaning: null });
+        expect(Buffer.byteLength(JSON.stringify({ investigationPaths: packet.investigationPaths })))
+          .toBeLessThanOrEqual(4096);
         return Response.json({ choices: [{ finish_reason: "stop", message: {
           content: JSON.stringify({ alternatives: [bindDa(packet)] }),
         } }], usage: { prompt_tokens: 500, completion_tokens: 100, total_tokens: 600 } });
@@ -309,6 +318,22 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
         reason: "RETAINED", providerDurationMs: expect.any(Number),
         usage: { promptTokens: 500, completionTokens: 100, totalTokens: 600 }, completionReason: "stop",
       });
+    });
+
+    it("does not let nested investigation hints bypass Stage A nonoverlap", async () => {
+      process.env.OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+      process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION = "1";
+      jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        const packet = JSON.parse(JSON.parse(String(options?.body)).messages[1].content);
+        const alternative = bindDa(packet);
+        const { spans, expansions } = packet.investigationPaths;
+        const [, expanded] = expansions.find(([from, to]: string[]) => from === "1:3" && to !== "0:6");
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ alternatives: [{
+          ...alternative,
+          components: [...alternative.components, { span: spans[expanded].span, hypothesizedFunction: "Expanded division." }],
+        }] }) } }] });
+      });
+      expect((await analyze()).automaticFunctionalExplorationV0_1).toBeUndefined();
     });
 
     it("records malformed JSON without retaining it", async () => {
@@ -429,6 +454,73 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
       });
     });
 
+    it("bounds the serialized hints without changing the trusted evidence", async () => {
+      process.env.OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+      const word = "DABCEFGHIJKLMNOPQRSTUVXY";
+      const [left, right] = planGeneralizedFunctionalDiscoveryV0_1(word)!.splits[0]!;
+      const components = [...new Set([left.span.surface, right.span.surface,
+        ...Array.from({ length: word.length - 1 }, (_, i) => word.slice(i, i + 2)),
+      ].map((form) => form.toLowerCase()))]
+        .map((form): GeneralizedSourceSenseV0_1 => ({
+          family: "Kaikki", form, gloss: "Synthetic component sense", partOfSpeech: "noun",
+          recordId: `kaikki-albanian-jsonl:word=${form}:ordinal=0`,
+          locator: `jsonl://word/${form}/match/0`, senseId: null, senseOrdinal: 0, glossOrdinal: 0,
+        }));
+      const input = { word, components, targets: [], comparisons: [], sourceLimitsReached: false };
+      const reading = { generalizedFunctionalDiscovery: { input, result: buildGeneralizedFunctionalDiscoveryV0_1(input) } };
+      const packets: string[] = [];
+      jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        packets.push(JSON.parse(String(options?.body)).messages[1].content);
+        return Response.json({ choices: [{ message: { content: '{"alternatives":[]}' } }] });
+      });
+      await investigateAutomaticFunctionalExplorationV0_1(word, reading);
+      process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION = "1";
+      await investigateAutomaticFunctionalExplorationV0_1(word, reading);
+      await investigateAutomaticFunctionalExplorationV0_1(word, reading);
+      const { investigationPaths, ...trusted } = JSON.parse(packets[1]!);
+      expect(trusted).toEqual(JSON.parse(packets[0]!));
+      expect(packets[2]).toBe(packets[1]);
+      expect(investigationPaths.omitted).toBe(true);
+      expect(investigationPaths.combinations).toContainEqual([
+        `${left.span.start}:${left.span.end}`, `${right.span.start}:${right.span.end}`,
+      ]);
+      const bytes = Buffer.byteLength(JSON.stringify({ investigationPaths }));
+      expect(bytes).toBeLessThanOrEqual(4096);
+      expect(bytes).toBeGreaterThan(3950);
+      for (const { span, evidenceRefs } of Object.values(investigationPaths.spans) as { span: unknown; evidenceRefs: string[] }[]) {
+        for (const ref of evidenceRefs) expect(trusted.components).toContainEqual(expect.objectContaining({ ref, span }));
+      }
+      for (const [from, to] of [...investigationPaths.expansions, ...investigationPaths.combinations]) {
+        expect(investigationPaths.spans[from]).toBeDefined();
+        expect(investigationPaths.spans[to]).toBeDefined();
+      }
+    });
+
+    it("excludes planner edges that do not align with the original Unicode coordinates", async () => {
+      process.env.OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+      process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION = "1";
+      const word = "DARE\u0308JE";
+      const edges = planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!.edges;
+      const mismatched = edges.find(({ base, expanded }) => base.surface === "DA" &&
+        [...word].slice(expanded.start, expanded.end).join("") !== expanded.surface)!;
+      expect(mismatched).toBeDefined();
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        const packet = JSON.parse(JSON.parse(String(options?.body)).messages[1].content);
+        expect(packet.word).toBe(word);
+        const { spans, expansions } = packet.investigationPaths;
+        expect(spans["0:2"].evidenceRefs.length).toBeGreaterThan(0);
+        expect(expansions.length).toBeGreaterThan(0);
+        expect(expansions).not.toContainEqual(["0:2", `${mismatched.expanded.start}:${mismatched.expanded.end}`]);
+        for (const [, to] of expansions) {
+          const { start, end, surface } = spans[to].span;
+          expect([...word].slice(start, end).join("")).toBe(surface);
+        }
+        return Response.json({ choices: [{ message: { content: JSON.stringify({ alternatives: [bindDa(packet)] }) } }] });
+      });
+      expect((await investigateAutomaticFunctionalExplorationV0_1(word, undefined)).status).toBe("RETAINED");
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
     it("projects only positional affixes and explicitly linked retained lemma senses", async () => {
       const word = "DUARJEDUARJE";
       const sense = (form: string, gloss: string, partOfSpeech: string, senseOrdinal = 0): GeneralizedSourceSenseV0_1 => ({
@@ -455,6 +547,8 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
       expect(generalized).not.toBeNull();
       expect(recursive).not.toBeNull();
 
+      process.env.OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+      process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION = "1";
       const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
         const request = JSON.parse(String(options?.body));
         const packet = JSON.parse(request.messages[1].content);
@@ -468,9 +562,23 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
           [{ surface: "DUAR", start: 6, end: 10 }, "dorë", "NEARBY_LEXICAL_PROBE", "hand"],
           [{ surface: "DUAR", start: 0, end: 4 }, "duar-", "NEARBY_LEXICAL_PROBE", "prefix fixture"],
         ]);
-        const { word, language, schemaVersion, evidenceSha256 } = packet;
+        const { spans, combinations, expansions } = packet.investigationPaths;
+        expect(spans["0:4"].evidenceRefs).toEqual(packet.components.filter(
+          ({ span }: { span: { start: number } }) => span.start === 0,
+        ).map(({ ref }: { ref: string }) => ref));
+        expect(spans["6:10"].evidenceRefs).toHaveLength(2);
+        for (const [left, right] of combinations) expect(spans[left].span.end).toBeLessThanOrEqual(spans[right].span.start);
+        for (const [from, to] of expansions) {
+          expect(spans[from].evidenceRefs.length).toBeGreaterThan(0);
+          expect(spans[to].span.surface).toBe(word.slice(spans[to].span.start, spans[to].span.end));
+        }
+        for (const group of Object.values(spans) as { span: unknown; evidenceRefs: string[] }[]) {
+          for (const ref of group.evidenceRefs) expect(packet.components).toContainEqual(
+            expect.objectContaining({ ref, span: group.span }),
+          );
+        }
         const [affix, , lemma] = packet.components;
-        const content = JSON.stringify({ word, language, schemaVersion, evidenceSha256, alternatives: [{
+        const content = JSON.stringify({ alternatives: [{
           components: [
             { span: lemma.span, evidenceRef: lemma.ref, hypothesizedFunction: "Possible participant." },
             { span: affix.span, evidenceRef: affix.ref, hypothesizedFunction: null },
