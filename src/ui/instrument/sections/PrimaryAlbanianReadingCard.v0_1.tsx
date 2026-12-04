@@ -318,7 +318,8 @@ export function PrimaryAlbanianReadingCardV0_1({
                     {partial.components.map((component) => (
                       <li key={component.span.start}>
                         Written “{component.span.surface}” [{component.span.start}, {component.span.end}) ·{" "}
-                        {component.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lexical lookup" : "Standalone form"}{" "}
+                        {component.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lexical lookup" :
+                          component.sourceReference?.partOfSpeech === "suffix" ? "Exact written affix" : "Standalone form"}{" "}
                         “{component.sourceForm}”: {component.sourceMeaning}. {component.contributionHypothesis}{" "}
                         {component.sourceReference
                           ? `Source: ${component.sourceReference.recordId} · ${component.sourceReference.locator} · ${component.sourceReference.senseId ?? "Unknown sense"}.`
@@ -326,6 +327,17 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.relatedPossibilityEvidence ? (
+                    <p className="mt-1 text-xs [overflow-wrap:anywhere]">
+                      Related evidence: the action record lists “{partial.relatedPossibilityEvidence.derivedForm.form}”
+                      {" "}({partial.relatedPossibilityEvidence.derivedForm.entryLocator}).
+                      The noun record cites “{partial.relatedPossibilityEvidence.citedForm}”
+                      {" "}({partial.relatedPossibilityEvidence.citations.map(({ locator, senseId }) =>
+                        `${locator} · ${senseId}`).join("; ")}).
+                      The affix “{partial.relatedPossibilityEvidence.affix.form}” supports possibility
+                      {" "}({partial.relatedPossibilityEvidence.affix.locator} · {partial.relatedPossibilityEvidence.affix.senseId}).
+                    </p>
+                  ) : null}
                   <p className="mt-1 text-xs">Written Voice path: {partial.writtenVoices.map(({ voice }) => voice).join(" ")}. Individual Voice functions remain unresolved.</p>
                   {partial.unresolvedComponents.length ? (
                     <p className="text-xs">Unresolved spans: {partial.unresolvedComponents.map(({ span }) =>
