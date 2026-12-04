@@ -4039,7 +4039,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     for (const [form, facts] of batch) addForForm(form, facts);
   }
 
-  const referencedInflections = [...new Set([...directByForm.values()].flat().flatMap((sense) => {
+  const referencedInflections = [...new Set([...directByForm.entries()].filter(([key]) => key !== rootKey)
+    .flatMap(([, rows]) => rows).flatMap((sense) => {
     const referenced = /\bplural of ([\p{L}-]+)(?![\p{L}-])/iu.exec(sense.gloss)?.[1];
     return referenced ? [referenced] : [];
   }).map((form) => generalizedFormKeyV0_1(form)))].filter((form) =>
@@ -4056,11 +4057,12 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     addForForm(form, facts);
   }
 
-  const directSenses = [...directByForm.entries()]
-    .sort(([left], [right]) => Number(right === rootKey) - Number(left === rootKey) || left.localeCompare(right))
-    .flatMap(([, senses]) => senses);
-  if (directSenses.length > 256) sourceLimitsReached = true;
-  const boundedDirect = directSenses.slice(0, 256);
+  // Reserve the same component budget regardless of how many target senses
+  // the subsequent comparison receives. At most 24 rows per family are read.
+  const componentSenses = [...directByForm.entries()].filter(([key]) => key !== rootKey)
+    .sort(([left], [right]) => left.localeCompare(right)).flatMap(([, senses]) => senses);
+  if (componentSenses.length > 208) sourceLimitsReached = true;
+  const boundedDirect = [...(directByForm.get(rootKey) ?? []), ...componentSenses.slice(0, 208)];
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
@@ -4074,14 +4076,16 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     const humanRoleProbes = familyComparisons.flatMap(({ pairs }) => pairs
       .filter(({ base }) => base.some(({ partOfSpeech }) => partOfSpeech === "noun"))
       .flatMap(({ expanded }) => expanded.filter(({ partOfSpeech }) => partOfSpeech === "noun").map(({ gloss }) => gloss)));
-    const agentGlosses = humanRoleProbes.length ? [...new Set([
-      ...boundedDirect.filter(({ family, form, partOfSpeech }) =>
-        family === "Kaikki" && partOfSpeech === "noun" && generalizedFormKeyV0_1(form) === rootKey).map(({ gloss }) => gloss),
-      ...humanRoleProbes,
-    ])].slice(0, 16) : [];
-    const agentFrames = agentGlosses.length ? (await lookupOewnAgentFramesServerOnlyV0_1(agentGlosses).catch(() => []))
-      .filter(({ definition }) => definition.length <= 1200).slice(0, 64) : [];
-    const withComparisons = { ...recursiveInput, familyComparisons, ...(agentFrames.length ? { agentFrames } : {}) };
+    const lookupAgentGlosses = async (glosses: string[]) => glosses.length
+      ? (await lookupOewnAgentFramesServerOnlyV0_1([...new Set(glosses)].slice(0, 16)).catch(() => []))
+        .filter(({ definition }) => definition.length <= 1200).slice(0, 64) : [];
+    const agentFrames = await lookupAgentGlosses(humanRoleProbes);
+    const comparisonAgentFrames = agentFrames.length ? await lookupAgentGlosses(
+      (directByForm.get(rootKey) ?? []).filter(({ family, partOfSpeech }) =>
+        family === "Kaikki" && partOfSpeech === "noun").map(({ gloss }) => gloss),
+    ) : [];
+    const withComparisons = { ...recursiveInput, familyComparisons, ...(agentFrames.length ? { agentFrames } : {}),
+      ...(comparisonAgentFrames.length ? { comparisonAgentFrames } : {}) };
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons);
     if (result?.contributionInvestigations?.length) return { input: withComparisons, result };
   }

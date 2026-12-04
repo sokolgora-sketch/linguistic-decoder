@@ -3771,7 +3771,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
     }
     if (isRecord(recursiveOptional) && isRecord(recursiveOptional.input) && isRecord(recursiveOptional.result) &&
       (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
-      const { familyComparisons, agentFrames, ...localInput } = recursiveOptional.input;
+      const { familyComparisons, agentFrames, comparisonAgentFrames, ...localInput } = recursiveOptional.input;
       const { contributionInvestigations, status, reasonCodes, ...suppliedLocal } = recursiveOptional.result;
       const parsed = recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.safeParse(localInput);
       const exactFacts = discovery.exactLexicalSourceFacts;
@@ -3814,14 +3814,15 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             JSON.stringify(projectNeutralInterpretationNodeV2(expected)) === JSON.stringify(supplied);
           if (localResult) {
             const { status: localStatus, reasonCodes: localReasons, ...expectedLocal } = localResult;
-            const optionalSupplied = familyComparisons !== undefined || agentFrames !== undefined || contributionInvestigations !== undefined;
+            const optionalSupplied = familyComparisons !== undefined || agentFrames !== undefined ||
+              comparisonAgentFrames !== undefined || contributionInvestigations !== undefined;
             const summaryMatches = (status === localStatus && matchesReplay(localReasons, reasonCodes)) ||
               (optionalSupplied && status === "SUPPORTED" && Array.isArray(reasonCodes) && reasonCodes.length === 0);
             if (summaryMatches && matchesReplay(expectedLocal, suppliedLocal)) {
               safeRecursive = { input: parsed.data, result: projectNeutralInterpretationNodeV2(localResult) };
               // The optional comparison bundle has an independent replay boundary.
               const comparisons = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({
-                ...parsed.data, familyComparisons, agentFrames,
+                ...parsed.data, familyComparisons, agentFrames, comparisonAgentFrames,
               });
               const comparisonSourcesBound = comparisons.success && comparisons.data.familyComparisons?.every(({ pairs }) =>
                 pairs.every(({ base, expanded }) => [...base, ...expanded].every(({ family }) => family === "Kaikki")));

@@ -105,6 +105,7 @@ export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.extend({
     familyComparisons: z.array(familyComparisonSchema).max(MAX_RECURSIVE_CONTRIBUTION_UNITS_V0_1).optional(),
     agentFrames: z.array(oewnAgentFrameSchemaV0_1).max(64).optional(),
+    comparisonAgentFrames: z.array(oewnAgentFrameSchemaV0_1).max(64).optional(),
   });
 
 export type RecursiveFunctionalSourceSenseV0_1 = z.infer<typeof sourceReferenceSchema>;
@@ -140,6 +141,14 @@ type ContributionInvestigation = Readonly<{
   contribution: string;
   applicability: "CONTEXT_SUPPORTED" | "SPECULATIVE_ANALOGY";
   explanation: string;
+  smallerDevelopments?: readonly Readonly<{
+    unit: RecursiveFunctionalSpanV0_1;
+    sense: RecursiveFunctionalSourceReferenceV0_1;
+    parentSense: RecursiveFunctionalSourceReferenceV0_1;
+    contribution: string;
+    explanation: string;
+    targetFit: "UNRESOLVED";
+  }>[];
   observedTargetContrast: FunctionalContrast | null;
   supportingComparisons: readonly FunctionalContrast[];
   competingComparisons: readonly FunctionalContrast[];
@@ -882,21 +891,25 @@ export function planRecursiveContributionUnitsV0_1(
 ) {
   const plan = planGeneralizedFunctionalDiscoveryV0_1(word);
   const end = Array.from(word.normalize("NFC")).length;
-  const targetSenses = meaningReferences(word, senses);
+  const targetKey = normalized(word);
   return (plan?.splits ?? []).flatMap(([left, right]) => [[left.span, right.span], [right.span, left.span]] as const)
     .flatMap(([candidate, unit]) => {
       const base = spans.find((span) => spanKey(span) === spanKey(candidate));
       const canonicalUnit = spans.find((span) => spanKey(span) === spanKey(unit));
       if (!base || !canonicalUnit || unit.end - unit.start > 6 || base.end - base.start < 2) return [];
       const baseSenses = meaningReferences(base.surface, senses).filter((sense) =>
-        partOfSpeechClass(sense.partOfSpeech) !== null && terms(sourceContext(sense)).length > 0);
+        partOfSpeechClass(sense.partOfSpeech) !== null && terms(sourceContext(sense)).length > 0 &&
+        !mentionsForm(sense, targetKey));
       if (!baseSenses.length) return [];
-      const direct = baseSenses.some((sense) => targetSenses.some((target) =>
-        inferTransformation(sense, target, [], [], [], true)?.develop !== undefined));
       return [{ base, unit: canonicalUnit, position: unit.end === end ? "suffix" as const : "prefix" as const,
-        score: Number(direct) * 100 + base.end - base.start }];
+        score: base.end - base.start }];
     }).sort((a, b) => b.score - a.score || a.unit.start - b.unit.start)
     .slice(0, MAX_RECURSIVE_CONTRIBUTION_UNITS_V0_1);
+}
+
+function mentionsForm(sense: RecursiveFunctionalSourceSenseV0_1, form: string) {
+  return [sense.gloss, ...sense.synonyms].some((value) =>
+    normalized(value).match(/[\p{L}]+/gu)?.includes(form));
 }
 
 function areRelatedFamilies(left: readonly RecursiveFunctionalSourceSenseV0_1[], right: readonly RecursiveFunctionalSourceSenseV0_1[]) {
@@ -940,10 +953,16 @@ function contrastFor(base: RecursiveFunctionalSourceSenseV0_1, expanded: Recursi
 function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const investigations: ContributionInvestigation[] = [];
   const frames = input.agentFrames ?? [];
-  if (new Set(frames.map(({ senseId }) => senseId)).size !== frames.length || frames.some(({ senseId, synsetId, lemma, definition }) =>
-    !/^\d{8}-n$/u.test(synsetId) || !senseId.startsWith(`${lemma.replaceAll(" ", "_")}%1:18:`) || definition.length > 1200)) return null;
+  const validFrames = (rows: readonly OewnAgentFrameV0_1[]) =>
+    new Set(rows.map(({ senseId }) => senseId)).size === rows.length && rows.every(({ senseId, synsetId, lemma, definition }) =>
+      /^\d{8}-n$/u.test(synsetId) && senseId.startsWith(`${lemma.replaceAll(" ", "_")}%1:18:`) && definition.length <= 1200);
+  if (!validFrames(frames)) return null;
+  const comparisonFrames = input.comparisonAgentFrames ?? frames;
+  const checkedComparisonFrames = validFrames(comparisonFrames) ? comparisonFrames : [];
   const planned = planRecursiveContributionUnitsV0_1(input.word, input.spans, input.sourceSenses);
   const whole = meaningReferences(input.word, input.sourceSenses);
+  const root = normalized(input.word);
+  const components = input.sourceSenses.filter((sense) => normalized(sense.form) !== root && !mentionsForm(sense, root));
   const seenUnits = new Set<string>();
   const knownSenses = new Map<string, RecursiveFunctionalSourceSenseV0_1>(
     input.sourceSenses.map((sense) => [sourceSenseKey(sense), sense]),
@@ -953,7 +972,7 @@ function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInput
     const unitKey = spanKey(group.unit);
     if (!target || seenUnits.has(unitKey)) return null;
     seenUnits.add(unitKey);
-    const bases = meaningReferences(target.base.surface, input.sourceSenses);
+    const bases = meaningReferences(target.base.surface, components);
     const comparisons = [];
     const pairKeys = new Set<string>();
     for (const pair of group.pairs) {
@@ -978,7 +997,8 @@ function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInput
         knownSenses.set(key, sense);
       }
       pairKeys.add(expanded);
-      if (areRelatedFamilies(pair.base, bases) || areRelatedFamilies(pair.expanded, whole)) continue;
+      if (areRelatedFamilies(pair.base, bases) || all.some((sense) => normalized(sense.form) === root ||
+        mentionsForm(sense, root) || sense.relatedForms.some((link) => normalized(link.form) === root))) continue;
       comparisons.push({
         pair,
         observations: pair.base.flatMap((from) => pair.expanded.map((to) => contrastFor(from, to, frames))),
@@ -987,6 +1007,24 @@ function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInput
     for (const base of bases) {
       const pos = partOfSpeechClass(base.partOfSpeech);
       if (!pos || !terms(sourceContext(base)).length) continue;
+      // A proper subspan may explain a specific participant or scope of this
+      // base action before the independently evidenced outer operation applies.
+      // Require the matched inner meaning, the parent sense, and a concrete
+      // contextual transformation. Simple orthographic/lexical overlap cannot
+      // supply the role.
+      const nested = input.spans.flatMap((unit) => {
+        if (unit.start < target.base.start || unit.end > target.base.end ||
+          unit.end - unit.start >= target.base.end - target.base.start) return [];
+        return meaningReferences(unit.surface, components).flatMap((sense) => {
+          if (sense.family !== "Kaikki" || base.family !== "Kaikki" ||
+            /\b(?:not|never|without|alternative form of)\b/iu.test(sense.gloss + " " + base.gloss)) return [];
+          const change = inferTransformation(sense, base, [], [], relationEvidenceForPair(sense, base), false);
+          if (!change?.develop || !change.baseContext?.(sourceContext(sense)) ||
+            !overlapsFunctionalContent(sourceContext(sense), sourceContext(base))) return [];
+          return [{ unit, sense: refs([sense])[0]!, parentSense: refs([base])[0]!,
+            contribution: change.develop(sense.gloss) }];
+        });
+      });
       const effects = new Map<string, TransformationV0_1>();
       for (const { observations } of comparisons) for (const { contrast, transformation } of observations) {
         if (transformation?.develop && contrast.retainedMeaning.length && partOfSpeechClass(contrast.base.partOfSpeech) === pos) {
@@ -1013,16 +1051,21 @@ function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInput
         }
         if (!supportingComparisons.length) continue;
         const sample = supportingComparisons[0]!;
-        const targetObservations = whole.map((sense) => contrastFor(base, sense, frames));
+        const targetObservations = whole.map((sense) => contrastFor(base, sense, checkedComparisonFrames));
         const contextFits = application.baseContext?.(sourceContext(base));
         const isCompatible = ({ transformation, contrast }: ReturnType<typeof contrastFor>) =>
           contextFits !== false && transformation?.label === effect && contrast.retainedMeaning.length > 0;
         const observed = targetObservations.find(isCompatible);
-        const applicability = observed || contextFits === true ? "CONTEXT_SUPPORTED" : "SPECULATIVE_ANALOGY";
+        const applicability = contextFits === true ? "CONTEXT_SUPPORTED" : "SPECULATIVE_ANALOGY";
         const expectedPos = partOfSpeechClass(sample.expanded.partOfSpeech);
         const possibleDevelopment = contextFits === false
           ? `The written span “${group.unit.surface}” suggests a more tentative analogy for “${input.word}”: ${application.contextDescription}. The base sense does not establish that context here.`
           : `The written span “${group.unit.surface}” may help express “${input.word}” as ${develop(base.gloss)}.`;
+        const smallerDevelopments = (contextFits === false ? [] : nested).slice(0, 3).map((item) => ({
+          ...item,
+          explanation: `“${item.unit.surface}” (${item.sense.gloss}) within “${target.base.surface}” (${base.gloss}) suggests ${item.contribution}. Applying the outer contribution to that reading gives ${develop(item.contribution)}.`,
+          targetFit: "UNRESOLVED" as const,
+        }));
         investigations.push({
           unit: group.unit,
           base: target.base,
@@ -1031,6 +1074,7 @@ function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInput
           contribution: effect,
           applicability,
           explanation: `A source meaning for “${target.base.surface}” is “${base.gloss}”. In “${sample.base.form}” → “${sample.expanded.form}”, the paired meanings retain “${sample.retainedMeaning.join(" / ")}”. ${possibleDevelopment}`,
+          ...(smallerDevelopments.length ? { smallerDevelopments } : {}),
           observedTargetContrast: observed?.contrast ?? null,
           supportingComparisons: supportingComparisons.slice(0, 3),
           competingComparisons: competingComparisons.slice(0, 3),
@@ -1047,14 +1091,15 @@ function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInput
     }
   }
   return investigations.sort((a, b) => b.supportingComparisons.length - a.supportingComparisons.length ||
-    Number(b.observedTargetContrast !== null) - Number(a.observedTargetContrast !== null)).slice(0, 6);
+    Number(Boolean(b.smallerDevelopments)) - Number(Boolean(a.smallerDevelopments)) ||
+    Number(b.baseMeaning.family === "Kaikki") - Number(a.baseMeaning.family === "Kaikki")).slice(0, 6);
 }
 
 export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   value: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
 ): RecursiveFunctionalEmbryoDiscoveryV0_1 | null {
   if (!value || typeof value !== "object") return null;
-  const { familyComparisons, agentFrames, ...local } = value;
+  const { familyComparisons, agentFrames, comparisonAgentFrames, ...local } = value;
   const parsed = recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.safeParse(local);
   if (!parsed.success) return null;
   const input = parsed.data;
@@ -1069,7 +1114,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     perFormCounts.set(key, count);
   }
   const comparisonInput = familyComparisons === undefined ? null :
-    recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({ ...input, familyComparisons, agentFrames });
+    recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({ ...input, familyComparisons, agentFrames, comparisonAgentFrames });
   const contributionInvestigations = comparisonInput?.success ? investigateContributions(comparisonInput.data) ?? [] : [];
 
   const allSenses = input.sourceSenses;
@@ -1315,6 +1360,11 @@ export type ContextualVoiceInvestigationV0_1 = Readonly<{
   baseMeaning: string;
   wholeMeaning: string | null;
   componentContribution: string | null;
+  functionalContrast?: Readonly<{
+    shorter: RecursiveFunctionalSourceReferenceV0_1;
+    longer: RecursiveFunctionalSourceReferenceV0_1;
+    observation: string;
+  }>;
   property: DoctrineFunctionalProfileDatumV0_1 | null;
   explanation: string;
   alternatives: readonly string[];
@@ -1500,6 +1550,10 @@ export function investigateRecursiveVoicesV0_1(
     return identities.size === 1 ? [...identities.values()][0]! : null;
   });
   for (const context of contexts.slice(0, 128)) {
+    const roleEvidence = (result.contributionInvestigations ?? []).filter((family) =>
+      spanKey(family.base) === spanKey(context.base) &&
+      sourceSenseKey(family.baseMeaning) === sourceSenseKey(context.baseSense))
+      .flatMap((family) => family.smallerDevelopments ?? []);
     for (const event of structure.inputVoiceEvents.filter(({ sourcePosition: p }) => p >= context.expanded.start && p < context.expanded.end)) {
       const retained = event.sourcePosition >= context.base.start && event.sourcePosition < context.base.end;
       const profile = getSevenVoiceDoctrineFunctionalProfileV0_1(event.voice);
@@ -1602,12 +1656,18 @@ export function investigateRecursiveVoicesV0_1(
               : "The relationship remains open for investigation")) +
             ". This comparison does not yet distinguish an individual " + event.voice + " contribution." +
             (comparisonSummary ? " " + comparisonSummary : "");
+        const position = event.sourcePosition;
+        const inner = !property && retained ? roleEvidence.find(({ unit }) => position < unit.start || position >= unit.end) : null;
+        const functionalContrast = inner ? {
+          shorter: inner.sense, longer: inner.parentSense,
+          observation: `“${inner.unit.surface}” already offers “${inner.sense.gloss}” without the ${event.voice} at ${position} in “${context.base.surface}”. The larger sense “${inner.parentSense.gloss}” suggests ${inner.contribution}. This comparison supports a role for the larger component and leaves the individual Voice contribution unresolved.`,
+        } : null;
         const investigation: ContextualVoiceInvestigationV0_1 = {
           event: { eventId: event.eventId, voice: event.voice, sourcePosition: event.sourcePosition },
           relation, base: context.base, expanded: context.expanded, component: context.component,
           neighboringText: points.slice(Math.max(0, event.sourcePosition - 2), event.sourcePosition + 3).join(""),
           baseMeaning: context.baseSense.gloss, wholeMeaning: whole, componentContribution: context.contribution,
-          property, explanation,
+          property, explanation, ...(functionalContrast ? { functionalContrast } : {}),
           alternatives: ["The whole component and its consonantal context may carry this development without a separable Voice function.",
             ...(context.change ? [] : ["The target transition is unresolved; analogy does not establish the target function."])],
           comparisons, sourceReferences: compactVoiceSourceReferences([
@@ -1649,7 +1709,21 @@ export function investigateRecursiveVoicesV0_1(
     const right = JSON.stringify(b);
     return left < right ? -1 : left > right ? 1 : 0;
   });
-  return { investigations: sorted.slice(0, 48), truncated: contextLimitReached || sorted.length > 48 };
+  // Surface one representative of each distinct Null contrast after the
+  // existing positive rows. Other senses using the same contrast share the
+  // remaining budget with the ordinary unresolved investigations.
+  const seenContrasts = new Set<string>();
+  const priority = sorted.filter(({ property, functionalContrast, event }) => {
+    if (property) return true;
+    if (!functionalContrast) return false;
+    const key = JSON.stringify([event.eventId, functionalContrast]);
+    if (seenContrasts.has(key)) return false;
+    seenContrasts.add(key);
+    return true;
+  });
+  const prioritized = new Set(priority);
+  const investigations = [...priority, ...sorted.filter((row) => !prioritized.has(row))].slice(0, 48);
+  return { investigations, truncated: contextLimitReached || sorted.length > 48 };
 }
 
 type IntegratedOperationBundleV0_1 = Readonly<{
@@ -2211,7 +2285,7 @@ export function buildIntegratedFunctionalReasoningV0_1(
     if (draft.operation === "DOMAIN_TO_AGENT_ROLE") {
       for (const candidate of recursive.contributionInvestigations ?? []) {
         const contrast = candidate.observedTargetContrast;
-        if (candidate.applicability !== "CONTEXT_SUPPORTED" || !contrast ||
+        if (!contrast ||
           sourceIdentity(contrast.expanded) !== sourceIdentity(draft.target) ||
           !contrast.agentFrames?.some((frame) => agentFrameIdentities?.includes(operationFrameIdentity(frame))) ||
           !draft.components.some((c) => c.sourceReference && sourceIdentity(c.sourceReference) === sourceIdentity(contrast.base) &&

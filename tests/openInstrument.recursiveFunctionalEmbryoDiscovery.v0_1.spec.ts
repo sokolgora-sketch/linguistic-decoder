@@ -251,6 +251,37 @@ describe("recursive functional embryo discovery v0.1", () => {
     ] })).toEqual(buildRecursiveFunctionalEmbryoDiscoveryV0_1(value));
   });
 
+  test("applies a family operation to a source-bound place role before target comparison", () => {
+    const base = sourceSense("vendos", "verb", "to place");
+    const location = sourceSense("vend", "noun", "place");
+    const decision = sourceSense("vendos", "verb", "to decide", 1);
+    const value = input("VENDOSJE", [location, base, decision]);
+    const unit = value.spans.find(({ surface }) => surface === "JE")!;
+    const pairs = [{ base: [sourceSense("hap", "verb", "to open")], expanded: [sourceSense("hapje", "noun", "opening")] }];
+    const construct = (senses: RecursiveFunctionalSourceSenseV0_1[]) =>
+      buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, sourceSenses: senses, familyComparisons: [{ unit, pairs }] })!;
+    const constructive = (senses: RecursiveFunctionalSourceSenseV0_1[]) => construct(senses).contributionInvestigations!
+      .map(({ observedTargetContrast: _contrast, targetComparisons: _comparison, ...proposal }) => proposal);
+    const original = constructive(value.sourceSenses);
+    const nested = original.find(({ baseMeaning }) => baseMeaning.gloss === "to place")?.smallerDevelopments?.[0];
+    expect(nested).toMatchObject({ unit: { surface: "VEND" }, sense: { recordId: location.recordId },
+      parentSense: { senseId: base.senseId }, targetFit: "UNRESOLVED",
+      explanation: expect.stringContaining("an event, process, or result of the action") });
+    expect(original.find(({ baseMeaning }) => baseMeaning.gloss === "to decide")?.smallerDevelopments).toBeUndefined();
+    for (const gloss of ["placement", "unrelated animal"]) {
+      const changed = [...value.sourceSenses, sourceSense("vendosje", "noun", gloss)];
+      expect(planRecursiveContributionUnitsV0_1(value.word, value.spans, changed))
+        .toEqual(planRecursiveContributionUnitsV0_1(value.word, value.spans, value.sourceSenses));
+      expect(JSON.stringify(constructive(changed))).toBe(JSON.stringify(original));
+    }
+    expect(constructive([base]).some(({ smallerDevelopments }) => smallerDevelopments?.length)).toBe(false);
+    const nounTarget = [...value.sourceSenses, sourceSense("vendosje", "noun", "act of placing")];
+    const voices = investigateRecursiveVoicesV0_1({ ...value, sourceSenses: nounTarget }, construct(nounTarget));
+    const contrasted = voices.investigations.find((voice) => voice.functionalContrast);
+    expect(contrasted).toMatchObject({ event: { voice: "O", sourcePosition: 4 }, property: null,
+      individualContribution: "UNKNOWN_OR_NULL", functionalContrast: { shorter: { gloss: "place" }, longer: { gloss: "to place" } } });
+  });
+
   test("qualifies location transfer by the base function even with no known target meaning", () => {
     const probe = (word: string, base: string, gloss: string) => {
       const value = input(word, [sourceSense(base, "noun", gloss)]);
