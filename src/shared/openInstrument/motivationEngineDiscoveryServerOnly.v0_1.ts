@@ -41,7 +41,7 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
-  THREE_STEP_RECURSIVE_REASONING_POLICY,
+  THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -51,6 +51,7 @@ import {
   planRecursiveContributionUnitsV0_1,
   investigateContributions,
   recursiveRelatedFormSchemaV0_1,
+  recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   relatedAssertionIsWellFormed,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
@@ -4099,13 +4100,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   let sourceLimitsReached = plan.capped;
   const directByForm = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
   const rootKey = generalizedFormKeyV0_1(input.word);
-  const addForForm = (form: string, facts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[]) => {
-    const senses = [
-      ...recursiveKaikkiSensesV0_1(form, facts),
-      ...(!input.explicitTargetSelection || generalizedFormKeyV0_1(form) !== rootKey
-        ? recursiveAlbaNetSensesV0_1(form, input.albanetSourceAdapter)
-        : []),
-    ].sort((left, right) => left.family.localeCompare(right.family) ||
+  const boundFormSenses = (senses: RecursiveFunctionalSourceSenseV0_1[]) => {
+    senses.sort((left, right) => left.family.localeCompare(right.family) ||
       left.recordId.localeCompare(right.recordId) || left.senseOrdinal - right.senseOrdinal ||
       left.glossOrdinal - right.glossOrdinal);
     const familyCounts = new Map<string, number>();
@@ -4116,11 +4112,19 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       if (count >= 24) sourceLimitsReached = true;
       return count < 24;
     });
-    directByForm.set(generalizedFormKeyV0_1(form), bounded.map((sense) => {
+    return bounded.map((sense) => {
       if (sense.relatedForms.length <= MAX_RECURSIVE_RELATED_FORMS_V0_1) return sense;
       sourceLimitsReached = true;
       return { ...sense, relatedForms: sense.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1) };
-    }));
+    });
+  };
+  const addForForm = (form: string, facts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[]) => {
+    directByForm.set(generalizedFormKeyV0_1(form), boundFormSenses([
+      ...recursiveKaikkiSensesV0_1(form, facts),
+      ...(!input.explicitTargetSelection || generalizedFormKeyV0_1(form) !== rootKey
+        ? recursiveAlbaNetSensesV0_1(form, input.albanetSourceAdapter)
+        : []),
+    ]));
   };
   addForForm(input.word, input.targetFacts);
 
@@ -4161,6 +4165,22 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     .flatMap(([, senses]) => senses);
   if (directSenses.length > 256) sourceLimitsReached = true;
   const boundedDirect = directSenses.slice(0, 256);
+  for (const form of planRelatedPossibilityAffixesV0_1(input.word, plan.spans, boundedDirect)) {
+    if (directByForm.has(form) || input.sourceStatus.status === "UNAVAILABLE") continue;
+    const lookup = await input.provider.queryWithMetrics(form).catch(() => null);
+    if (lookup && lookup.metrics.indexedLookupBytesRead > MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1) {
+      sourceLimitsReached = true;
+      continue;
+    }
+    if (lookup?.result.status !== "MATCHES_FOUND") continue;
+    const senses = boundFormSenses(recursiveKaikkiSensesV0_1(form, lookup.result.facts)).filter((sense) => {
+      const valid = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.shape.sourceSenses.element.safeParse(sense).success;
+      if (!valid) sourceLimitsReached = true;
+      return valid;
+    });
+    if (256 - boundedDirect.length < senses.length) sourceLimitsReached = true;
+    boundedDirect.push(...senses.slice(0, 256 - boundedDirect.length));
+  }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],

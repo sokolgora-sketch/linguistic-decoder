@@ -878,3 +878,74 @@ describe("contextual Voice investigation", () => {
     expect(events.map(({ voice }) => voice)).toEqual(["E", "E", "A", "Ë", "I"]);
   });
 });
+
+describe("partial possibility reasoning", () => {
+  const word = "UNBALKSHMËRI";
+  const derived: RecursiveFunctionalSourceSenseV0_1["relatedForms"] = [{
+    form: "balkshëm",
+    relation: "SOURCE_DERIVED_FORM",
+    entryLocator: "jsonl://word/balksh%C3%ABm",
+    sourceRelationAssertion: {
+      assertionScope: "SOURCE_RECORD",
+      sourceSenseId: null,
+      sourceSenseOrdinal: null,
+      sourceSenseIdentityStatus: "NOT_APPLICABLE",
+      sourceAssertionOrdinal: 0,
+      reasonCodes: [],
+    },
+  }];
+  const absence = sourceSense("un", "prep", "without, minus");
+  const action = sourceSense("balk", "verb", "to untangle", 0, 0, derived);
+  const possibility = sourceSense("-shëm", "suffix", "Its meaning is comparable to -able.");
+  const condition = sourceSense("-ëri", "suffix", "Forming nouns denoting the state or condition.");
+  const target = sourceSense(word.toLowerCase(), "noun", "abstract noun of unbalkshëm");
+  function investigate(senses: RecursiveFunctionalSourceSenseV0_1[], form = word) {
+    const replay = input(form, senses);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(replay)!;
+    return buildIntegratedFunctionalReasoningV0_1(replay, recursive, {}).partialInvestigations ?? [];
+  }
+
+  test("connects a cited derivative to independent possibility support without binding it to the written gap", () => {
+    const senses = [absence, action, possibility, condition, target];
+    const rows = investigate(senses);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      operation: "ABSENCE_OF_POSSIBLE_ACTION",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      wholeWordStatus: "UNRESOLVED",
+      changedState: "The resulting condition is that the entity cannot undergo the action.",
+      relatedPossibilityEvidence: {
+        derivedForm: derived[0], citedForm: "unbalkshëm",
+        affix: { recordId: possibility.recordId, senseId: possibility.senseId },
+      },
+      unresolvedComponents: [{ span: { surface: "SHM", start: 6, end: 9 }, meaning: null }],
+    });
+    expect(rows[0]!.components.map(({ span }) => span.surface)).toEqual(["UN", "BALK", "ËRI"]);
+    expect(investigate(senses)).toEqual(rows);
+  });
+
+  test("retains absence and action while leaving possibility unresolved without the independent affix", () => {
+    expect(investigate([absence, action, condition, target])).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("the possibility of performing it remains unresolved"),
+      changedState: null,
+    })]);
+    expect(investigate([absence, action, condition, target])[0]).not.toHaveProperty("relatedPossibilityEvidence");
+  });
+
+  test("cannot derive the action or derivative link from the target gloss or an incidental substring", () => {
+    const targetMeaning = sourceSense(word.toLowerCase(), "noun", "impossible to untangle", 1);
+    expect(investigate([absence, possibility, condition, target, targetMeaning])).toEqual([]);
+    expect(investigate([absence, { ...action, relatedForms: [] }, possibility, condition, target, targetMeaning])).toEqual([]);
+    expect(investigate([absence, action, possibility, condition, target], "UNABALKSHMËRI")).toEqual([]);
+  });
+
+  test("allows an exactly written possibility suffix with independently bound action and absence", () => {
+    const rows = investigate([absence, action, possibility], "UNBALKSHËM");
+    expect(rows).toEqual([expect.objectContaining({
+      operation: "ABSENCE_OF_POSSIBLE_ACTION",
+      components: expect.arrayContaining([expect.objectContaining({
+        role: "possibility", binding: "EXACT_WRITTEN_FORM", span: expect.objectContaining({ surface: "SHËM" }),
+      })]),
+    })]);
+  });
+});

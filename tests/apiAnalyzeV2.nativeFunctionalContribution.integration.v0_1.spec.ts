@@ -150,3 +150,79 @@ pinnedTest.each(["LAGËSHTI", "PAZGJIDHSHMËRI"])("does not create a three-step 
     expect(recursive.input.sourceSenses.some(({ form }: { form: string }) => /^pazgjidh(?:shm)?$/iu.test(form))).toBe(false);
   }
 }, 40_000);
+
+pinnedTest("investigates absence of solvability without inventing a carrier sense", async () => {
+  const payload = await analyzeNative("PAZGJIDHSHMËRI");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const integrated = recursive.result.integratedFunctionalReasoning;
+  expect(integrated).toMatchObject({
+    status: "SUPPORTED", userDecisionPosture: "user_decides",
+    interpretationDecisionPolicy: { multipleInterpretationsMayCoexist: true, automaticInterpretationSelection: "DISABLED" },
+  });
+  const rows = integrated.partialInvestigations as NonNullable<
+    NonNullable<ReturnType<typeof buildRecursiveFunctionalEmbryoDiscoveryV0_1>>["integratedFunctionalReasoning"]
+  >["partialInvestigations"];
+  const solving = rows?.find(({ components }) => components.some(({ sourceReference }) =>
+    sourceReference?.senseId === "en-zgjidh-sq-verb-Elwm3xxd"));
+  expect(solving).toMatchObject({
+    operation: "ABSENCE_OF_POSSIBLE_ACTION",
+    wholeWordStatus: "UNRESOLVED",
+    interaction: expect.stringContaining("whether it can be done"),
+    changedState: "The resulting condition is that the entity cannot undergo the action.",
+    relatedPossibilityEvidence: {
+      derivedForm: { form: "zgjidhshëm" },
+      citedForm: "pazgjidhshëm",
+      citations: [
+        { senseId: "en-pazgjidhshmëri-sq-noun-89gOu3DN" },
+        { senseId: "en-pazgjidhshmëri-sq-noun-KY9ZaDw0" },
+      ],
+      affix: { form: "-shëm", senseId: "en--shëm-sq-suffix-Nlpd74Zi" },
+    },
+    unresolvedComponents: [{ span: { surface: "SHM", start: 8, end: 11 }, meaning: null }],
+    writtenVoices: [
+      { voice: "A", position: 1 }, { voice: "I", position: 5 }, { voice: "Ë", position: 11 }, { voice: "I", position: 13 },
+    ],
+  });
+  expect(solving?.components.map(({ span }) => [span.surface, span.start, span.end]))
+    .toEqual([["PA", 0, 2], ["ZGJIDH", 2, 8], ["ËRI", 11, 14]]);
+  expect(rows?.some(({ components }) => components.some(({ sourceReference }) =>
+    sourceReference?.senseId === "en-zgjidh-sq-verb-opvOmxaF"))).toBe(true);
+
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const reading = vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery;
+  expect(reading?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(rows);
+  expect(adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+    ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning).toEqual(reading?.result.integratedFunctionalReasoning);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("The resulting condition is that the entity cannot undergo the action.");
+  expect(html).toContain("The affix “-shëm” supports possibility");
+  expect(html).toContain("Unresolved spans: “SHM” [8, 11)");
+
+  const altered = JSON.parse(JSON.stringify(integrated));
+  const alteredSolving = altered.partialInvestigations.find((row: { interaction: string }) => row.interaction === solving?.interaction);
+  alteredSolving.relatedPossibilityEvidence.affix.senseId = "invented-sense";
+  recursive.result.integratedFunctionalReasoning = altered;
+  const checked = () => adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value
+    ?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+  expect(checked()?.partialInvestigations).toEqual(rows?.filter((row) => row !== solving));
+
+  delete altered.partialInvestigations;
+  altered.status = "NULL";
+  const legacy = checked();
+  expect(legacy?.status).toBe("NULL");
+  expect(legacy?.partialInvestigations).toBeUndefined();
+}, 40_000);
+
+pinnedTest("keeps belief, trustworthiness and plausibility distinct when the transfer action is unbound", async () => {
+  const payload = await analyzeNative("PABESUESHËM");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([
+    expect.objectContaining({ form: "pabesueshëm", gloss: "unbelievable, implausible" }),
+    expect.objectContaining({ form: "besueshëm", gloss: "trustworthy, reliable" }),
+    expect.objectContaining({ form: "-shëm", senseId: "en--shëm-sq-suffix-Nlpd74Zi" }),
+  ]));
+  expect(recursive.input.sourceSenses).not.toEqual(expect.arrayContaining([
+    expect.objectContaining({ form: "besue", partOfSpeech: "verb" }),
+  ]));
+  expect(recursive.result.integratedFunctionalReasoning.partialInvestigations ?? []).toEqual([]);
+}, 40_000);
