@@ -19,7 +19,7 @@ import {
   automaticFunctionalExplorationResultSchemaV0_1,
   type AutomaticFunctionalExplorationResultV0_1,
 } from "./automaticFunctionalExploration.contract.v0_1";
-import { runProposerV0_2 } from "../llm/providers/proposerProvider.v0.2";
+import { runProposerV0_2, type ProposerProviderTokenUsageV0_1 } from "../llm/providers/proposerProvider.v0.2";
 import {
   AUTOMATIC_FUNCTIONAL_PARTIAL_INVESTIGATION_SCHEMA_V0_1,
   identifyAutomaticFunctionalPartialEvidenceV0_1,
@@ -29,7 +29,9 @@ import {
 
 const MAX_COMPONENT_EVIDENCE_BYTES = 16 * 1024;
 const MAX_RESPONSE_BYTES = 32 * 1024;
-const TIMEOUT_MS = 8000;
+const DEFAULT_TIMEOUT_MS = 8000;
+const MAX_TIMEOUT_MS = 90000;
+const TIMEOUT_ENV = "OPEN_INSTRUMENT_AUTO_FUNCTIONAL_EXPLORATION_TIMEOUT_MS";
 const normalize = (s: string) => s.normalize("NFC").toLocaleLowerCase("sq-AL");
 type Evidence = AutomaticFunctionalPartialEvidenceV0_1["components"][number];
 type Reading = {
@@ -49,17 +51,34 @@ export function isAutomaticFunctionalExplorationSelectedV0_1(
     process.env.OPEN_INSTRUMENT_AUTO_PROPOSER_MODE === "exploratory_partial";
 }
 
-function providerReady(): boolean {
+function providerEndpoint(): URL | null {
   if (process.env.PROPOSER_PROVIDER?.trim() !== "openai_compat" ||
-      !process.env.OPENAI_API_KEY?.trim() || !process.env.OPENAI_MODEL?.trim()) return false;
+      !process.env.OPENAI_API_KEY?.trim() || !process.env.OPENAI_MODEL?.trim()) return null;
   try {
     const url = new URL(process.env.OPENAI_BASE_URL?.trim() ?? "");
+    const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname);
     return !url.username && !url.password && !url.search && !url.hash &&
-      (url.protocol === "https:" ||
-        (url.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname)));
+      (url.protocol === "https:" || (url.protocol === "http:" && loopback)) ? url : null;
   } catch {
-    return false;
+    return null;
   }
+}
+
+export function automaticFunctionalExplorationTimeoutMsV0_1(): number | null {
+  const configured = process.env[TIMEOUT_ENV];
+  if (typeof configured === "undefined") return DEFAULT_TIMEOUT_MS;
+  if (!/^[1-9]\d*$/u.test(configured)) return null;
+  const timeoutMs = Number(configured);
+  if (!Number.isSafeInteger(timeoutMs) || timeoutMs > MAX_TIMEOUT_MS) return null;
+  if (timeoutMs > DEFAULT_TIMEOUT_MS) {
+    const endpoint = providerEndpoint();
+    if (!endpoint || !["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname)) return null;
+  }
+  return timeoutMs;
+}
+
+function providerReady(): boolean {
+  return providerEndpoint() !== null;
 }
 
 function collectComponentEvidence(word: string, reading: Reading | undefined) {
@@ -181,9 +200,73 @@ function collectComponentEvidence(word: string, reading: Reading | undefined) {
 const PROMPT = `Investigate the smallest plausible meaningful units in the exact spelling, then compare smaller spans with their expansions. Explain what function is kept, added or changed, how components interact, what they affect, and what state or relationship could result. Compare competing senses and boundaries. Leave unresolved parts local and preserve useful partial reasoning. Do not assume a complete word meaning, a closed list of operations, historical proof, an established Voice function, or a winning reading. Source records report standalone facts; any role in this word is a hypothesis. If no evidence matches a plausible span, leave it unresolved or make a clearly uncited exploratory proposal. A nearby lexical lookup supplies no extra written letters. Affix markers are source notation. A written inflection may point to a lemma, without selecting any one of its senses.
 Return only JSON. Copy schemaVersion, word, language and evidenceSha256. The only other key is alternatives (zero to 24). Each alternative contains components, interaction, affectedEntities, changedState. Each component contains span {surface,start,end}, hypothesizedFunction (text or null), and optional evidenceRef (exact matching ref, omitted when uncited). Use nonoverlapping proper exact written spans and zero-based half-open Unicode code point positions. Each alternative needs at least one hypothesized function. affectedEntities contains {role,entity} rows, with entity text or null. changedState is text or null. Omitted spans remain unresolved. Do not emit authority fields, new source metadata, or invented transformations.`;
 
+// Generation shape mirrors Stage A; the unchanged validator remains authoritative.
+const stringOrNull = { type: ["string", "null"] };
+const proposalShape = {
+  type: "object", additionalProperties: false,
+  required: ["alternatives"], properties: { alternatives: {
+    type: "array", maxItems: 24, items: {
+      type: "object", additionalProperties: false,
+      required: ["components", "interaction", "affectedEntities", "changedState"],
+      properties: {
+        components: { type: "array", minItems: 1, maxItems: 16, items: {
+          type: "object", additionalProperties: false,
+          required: ["span", "hypothesizedFunction"], properties: {
+            span: { type: "object", additionalProperties: false, required: ["surface", "start", "end"], properties: {
+              surface: { type: "string", minLength: 1, maxLength: 128 },
+              start: { type: "integer", minimum: 0 }, end: { type: "integer", minimum: 1 },
+            } },
+            evidenceRef: { type: "string", minLength: 1, maxLength: 128 },
+            hypothesizedFunction: { ...stringOrNull, maxLength: 600 },
+          },
+        } },
+        interaction: { type: "string", minLength: 1, maxLength: 1000 },
+        affectedEntities: { type: "array", maxItems: 12, items: {
+          type: "object", additionalProperties: false, required: ["role", "entity"], properties: {
+            role: { type: "string", minLength: 1, maxLength: 128 }, entity: { ...stringOrNull, maxLength: 400 },
+          },
+        } },
+        changedState: { ...stringOrNull, maxLength: 600 },
+      },
+    },
+  } },
+};
+const LOCAL_PROMPT = `Investigate small meaningful written spans and their expansions using the supplied component facts. Propose specific functions, interactions, participants and resulting states. Preserve alternatives and unresolved parts. Standalone source meanings are facts; their roles here are exploratory hypotheses. Nearby lookups add no written letters; affix markers are notation. Use exact nonoverlapping proper spans with zero-based half-open Unicode positions. Cite evidenceRef only for a matching supplied span. Do not invent source facts, transforms, authority or individual Voice functions. Return only the schema's alternatives object; trusted identity is supplied by the server. Uncited hypotheses are allowed; no complete interpretation is required.`;
+
 export type AutomaticFunctionalExplorationOutcomeV0_1 =
-  | { status: "RETAINED"; investigation: AutomaticFunctionalExplorationResultV0_1 }
-  | { status: "NOT_SELECTED" | "TRANSFER_NOT_AUTHORIZED" | "PROVIDER_UNAVAILABLE" | "TIMEOUT" | "REJECTED_OUTPUT" };
+  | { status: "RETAINED"; investigation: AutomaticFunctionalExplorationResultV0_1; diagnostic?: SafeExplorationDiagnosticV0_1 }
+  | { status: "NOT_SELECTED" | "TRANSFER_NOT_AUTHORIZED" | "PROVIDER_UNAVAILABLE" | "TIMEOUT" | "REJECTED_OUTPUT"; diagnostic?: SafeExplorationDiagnosticV0_1 };
+
+type SafeExplorationDiagnosticV0_1 = {
+  reason: "RETAINED" | "MALFORMED_OR_TRUNCATED_JSON" | "INVALID_PROPOSAL_ENVELOPE" | "EVIDENCE_IDENTITY_MISMATCH" | "VALIDATOR_REJECTED" | "REJECTED_COMPONENTS" | "NO_VALID_ALTERNATIVES" | "OUTPUT_TOO_LARGE" | "TIMEOUT" | "PROVIDER_ERROR";
+  providerDurationMs: number | null;
+  usage: ProposerProviderTokenUsageV0_1 | null;
+  completionReason: string | null;
+};
+
+function localExplorationDiagnosticV0_1(
+  local: boolean,
+  reason: SafeExplorationDiagnosticV0_1["reason"],
+  providerDurationMs: number | null = null,
+  usage: ProposerProviderTokenUsageV0_1 | null = null,
+  completionReason: string | null = null,
+): SafeExplorationDiagnosticV0_1 | undefined {
+  try {
+    if (!local || process.env.OPEN_INSTRUMENT_LOCAL_EXPLORATION_DIAGNOSTICS !== "1") return undefined;
+    const boundedDuration = typeof providerDurationMs === "number" && Number.isFinite(providerDurationMs)
+      ? Math.max(0, Math.min(90000, Math.round(providerDurationMs)))
+      : null;
+    const safeUsage = usage && [usage.promptTokens, usage.completionTokens, usage.totalTokens]
+      .every((n) => Number.isSafeInteger(n) && n >= 0 && n <= 1_000_000) ? usage : null;
+    const safeCompletionReason = ["stop", "length", "tool_calls", "content_filter"].includes(completionReason ?? "") ? completionReason : null;
+    const detail = { reason, providerDurationMs: boundedDuration, usage: safeUsage, completionReason: safeCompletionReason };
+    console.info("[analyze-v2] local functional exploration diagnostic", detail);
+    return detail;
+  } catch {
+    // Local diagnostics must never affect the Analyze result.
+    return undefined;
+  }
+}
 
 export async function investigateAutomaticFunctionalExplorationV0_1(
   word: string, reading: Reading | undefined,
@@ -193,14 +276,24 @@ export async function investigateAutomaticFunctionalExplorationV0_1(
   // Explicit approval covers the component-only projection sent to the configured provider.
   if (process.env.OPEN_INSTRUMENT_PARTIAL_COMPONENT_TRANSFER !== "1") return { status: "TRANSFER_NOT_AUTHORIZED" };
   if (!providerReady()) return { status: "PROVIDER_UNAVAILABLE" };
+  const timeoutMs = automaticFunctionalExplorationTimeoutMsV0_1();
+  if (timeoutMs === null) return { status: "PROVIDER_UNAVAILABLE" };
 
-  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const endpoint = providerEndpoint()!;
+  const local = ["127.0.0.1", "localhost", "[::1]"].includes(endpoint.hostname);
+  const structured = local && process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION === "1";
+  const signal = AbortSignal.timeout(timeoutMs);
+  let startedAt: number | null = null;
+  let providerDurationMs: number | null = null;
+  let responseMeta: { usage: ProposerProviderTokenUsageV0_1 | null; completionReason: string | null } = { usage: null, completionReason: null };
   try {
     const { evidence, evidenceLimitsReached } = collectComponentEvidence(word, reading);
     const evidenceSha256 = identifyAutomaticFunctionalPartialEvidenceV0_1(evidence);
     if (!evidenceSha256) return { status: "REJECTED_OUTPUT" };
+    startedAt = performance.now();
     const response = await runProposerV0_2({
-      word, mode: "open", systemPrompt: PROMPT,
+      word, mode: "open", systemPrompt: structured ? LOCAL_PROMPT : PROMPT,
+      ...(structured ? { responseFormat: { type: "json_schema" as const, json_schema: { name: "functional_partial", strict: true, schema: proposalShape } } } : {}),
       userPayload: {
         schemaVersion: AUTOMATIC_FUNCTIONAL_PARTIAL_INVESTIGATION_SCHEMA_V0_1,
         ...evidence, evidenceSha256, evidenceLimitsReached,
@@ -210,17 +303,33 @@ export async function investigateAutomaticFunctionalExplorationV0_1(
       signal,
       rejectRedirects: true,
     }, "openai_compat");
-    if (Buffer.byteLength(response.rawText) > MAX_RESPONSE_BYTES) return { status: "REJECTED_OUTPUT" };
-    const validated = validateAutomaticFunctionalPartialInvestigationV0_1(JSON.parse(response.rawText), evidence);
-    if (!validated.result) return { status: "REJECTED_OUTPUT" };
+    providerDurationMs = performance.now() - startedAt;
+    responseMeta = { usage: response.usage ?? null, completionReason: typeof response.meta?.completionReason === "string" ? response.meta.completionReason : null };
+    const diag = (reason: SafeExplorationDiagnosticV0_1["reason"]) => localExplorationDiagnosticV0_1(local, reason, providerDurationMs, responseMeta.usage, responseMeta.completionReason);
+    if (Buffer.byteLength(response.rawText) > MAX_RESPONSE_BYTES) return { status: "REJECTED_OUTPUT", diagnostic: diag("OUTPUT_TOO_LARGE") };
+    const generated = JSON.parse(response.rawText);
+    if (structured && (!generated || typeof generated !== "object" || Array.isArray(generated) || Object.keys(generated).length !== 1 || !Array.isArray(generated.alternatives))) return { status: "REJECTED_OUTPUT", diagnostic: diag("INVALID_PROPOSAL_ENVELOPE") };
+    const proposal = structured ? { schemaVersion: AUTOMATIC_FUNCTIONAL_PARTIAL_INVESTIGATION_SCHEMA_V0_1, word, language: evidence.language, evidenceSha256, alternatives: generated.alternatives } : generated;
+    const validated = validateAutomaticFunctionalPartialInvestigationV0_1(proposal, evidence);
+    if (!validated.result) {
+      const reason = validated.status === "EVIDENCE_MISMATCH" ? "EVIDENCE_IDENTITY_MISMATCH" : validated.status === "NO_VALID_ALTERNATIVES" ? "NO_VALID_ALTERNATIVES" : "VALIDATOR_REJECTED";
+      return { status: "REJECTED_OUTPUT", diagnostic: diag(reason) };
+    }
     const output = automaticFunctionalExplorationResultSchemaV0_1.safeParse({
       ...validated.result, evidenceLimitsReached,
     });
-    return output.success ? { status: "RETAINED", investigation: output.data } : { status: "REJECTED_OUTPUT" };
+    if (!output.success) return { status: "REJECTED_OUTPUT", diagnostic: diag("REJECTED_COMPONENTS") };
+    const diagnostic = diag("RETAINED");
+    return { status: "RETAINED", investigation: output.data, ...(diagnostic ? { diagnostic } : {}) };
   } catch (error) {
-    if (signal.aborted || (error instanceof DOMException && error.name === "TimeoutError")) {
-      return { status: "TIMEOUT" };
+    const isTimeout = signal.aborted || (error instanceof DOMException && error.name === "TimeoutError");
+    const reason = error instanceof SyntaxError ? "MALFORMED_OR_TRUNCATED_JSON" : isTimeout ? "TIMEOUT" : "PROVIDER_ERROR";
+    providerDurationMs ??= startedAt === null ? null : performance.now() - startedAt;
+    const diagnostic = localExplorationDiagnosticV0_1(local, reason, providerDurationMs, responseMeta.usage, responseMeta.completionReason);
+
+    if (isTimeout) {
+      return { status: "TIMEOUT", ...(diagnostic ? { diagnostic } : {}) };
     }
-    return { status: error instanceof SyntaxError ? "REJECTED_OUTPUT" : "PROVIDER_UNAVAILABLE" };
+    return { status: error instanceof SyntaxError ? "REJECTED_OUTPUT" : "PROVIDER_UNAVAILABLE", ...(diagnostic ? { diagnostic } : {}) };
   }
 }
