@@ -80,6 +80,25 @@ describe("recursive functional embryo discovery v0.1", () => {
     expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons)).toEqual(result);
   });
 
+  test("does not corroborate a property change through a related family or incidental overlap", () => {
+    const value = input("KALTËROJ", [
+      sourceSense("kaltër", "adj", "blue"),
+      sourceSense("kaltëroj", "verb", "to make blue"),
+    ]);
+    const unit = value.spans.find(({ surface }) => surface === "OJ")!;
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, familyComparisons: [{
+      unit, pairs: [{
+        base: [sourceSense("rikaltër", "adj", "blue")],
+        expanded: [sourceSense("rikaltëroj", "verb", "to make blue")],
+      }, {
+        base: [sourceSense("shkurt", "adj", "short")],
+        expanded: [sourceSense("shkurtoj", "verb", "to make fun of short")],
+      }],
+    }] });
+    expect(result?.alternatives.length).toBeGreaterThan(0);
+    expect(result?.contributionInvestigations).toBeUndefined();
+  });
+
   test("connects compatible generalized evidence to an exact recursive target sense without selecting a winner", () => {
     const general = {
       word: "RIPUNOJ",

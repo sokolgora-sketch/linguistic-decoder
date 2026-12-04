@@ -48,6 +48,7 @@ import {
   MAX_RECURSIVE_FAMILY_PAIRS_V0_1,
   MAX_RECURSIVE_RELATED_FORMS_V0_1,
   planRecursiveContributionUnitsV0_1,
+  investigateContributions,
   recursiveRelatedFormSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   relatedAssertionIsWellFormed,
@@ -3980,6 +3981,104 @@ async function collectRecursiveFamilyComparisons(
   return groups;
 }
 
+type RecursiveFamilyGroup = NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["familyComparisons"]>[number];
+type RecursiveAgentFrames = NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["agentFrames"]>;
+
+// Additional work across all planned units in one analysis. Records and bytes are
+// reserved against exact indexed ranges before any additional source reads.
+const MAX_CONTINUATION_KEYS = 768;
+const MAX_CONTINUATION_RECORDS = 400;
+const MAX_CONTINUATION_BYTES = 4 * 1024 * 1024;
+
+async function continueRecursiveFamilyComparisons(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  first: readonly RecursiveFamilyGroup[],
+  frames: RecursiveAgentFrames,
+  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1,
+) {
+  const { continueExpansionPairs, queryWithinExpansionBudget } = provider;
+  if (!continueExpansionPairs || !queryWithinExpansionBudget) return { groups: first, limited: false, frames };
+  const budget = { records: MAX_CONTINUATION_RECORDS, bytes: MAX_CONTINUATION_BYTES };
+  let keysRemaining = MAX_CONTINUATION_KEYS;
+  let limited = false;
+  const root = generalizedFormKeyV0_1(input.word);
+  const groups = [...first];
+  const cache = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
+  const lookup = async (form: string) => {
+    const cached = cache.get(form);
+    if (cached) return cached;
+    const result = await queryWithinExpansionBudget(form, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1);
+    if (!result) limited = true;
+    const senses = result?.status === "MATCHES_FOUND" ? recursiveKaikkiSensesV0_1(form, result.facts)
+      .filter((sense) => /^(?:verb|noun|adj|adjective)$/u.test(sense.partOfSpeech ?? ""))
+      .slice(0, 4).map((sense) => ({
+        ...sense, synonyms: sense.synonyms.slice(0, 24),
+        relatedForms: sense.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1),
+      })) : [];
+    cache.set(form, senses);
+    return senses;
+  };
+  const sameUnit = (a: RecursiveFamilyGroup["unit"], b: RecursiveFamilyGroup["unit"]) =>
+    a.start === b.start && a.end === b.end;
+  const unresolved: RecursiveFamilyGroup[] = [];
+  const existing = investigateContributions({ ...input, familyComparisons: [...first], agentFrames: frames }) ?? [];
+  for (const { base, unit, position } of planRecursiveContributionUnitsV0_1(input.word, input.spans, input.sourceSenses)) {
+    if (existing.some((candidate) => sameUnit(candidate.unit, unit) && candidate.observedTargetContrast)) continue;
+    const unitKey = generalizedFormKeyV0_1(unit.surface);
+    const baseKey = generalizedFormKeyV0_1(base.surface);
+    const page = await continueExpansionPairs(unitKey, position, keysRemaining);
+    keysRemaining -= page.examined;
+    limited ||= page.limited;
+    const pairs: RecursiveFamilyGroup["pairs"][number][] = [];
+    for (const pair of page.pairs) {
+      if (pair.expanded === root || pair.base.startsWith(baseKey) || pair.base.endsWith(baseKey) ||
+        baseKey.startsWith(pair.base) || baseKey.endsWith(pair.base)) continue;
+      const boundary = Array.from(position === "prefix" ? unitKey : pair.base).length;
+      if (!planGeneralizedFunctionalDiscoveryV0_1(pair.expanded)?.boundaries.includes(boundary)) continue;
+      const from = await lookup(pair.base);
+      if (!from.length) continue;
+      const to = await lookup(pair.expanded);
+      if (to.length) pairs.push({ base: from, expanded: to });
+    }
+    if (pairs.length) unresolved.push({ unit, pairs });
+  }
+
+  // Give noun pairs a frame lookup before ranking them. Preserve the original
+  // first-pass frames and fit additional frames within the existing replay cap.
+  const nounGlosses = [...new Set(unresolved.flatMap(({ pairs }) => pairs
+    .filter(({ base }) => base.some(({ partOfSpeech }) => partOfSpeech === "noun"))
+    .flatMap(({ expanded }) => expanded.filter(({ partOfSpeech }) => partOfSpeech === "noun").map(({ gloss }) => gloss))))];
+  if (nounGlosses.length > 16) limited = true;
+  const extraFrames = nounGlosses.length
+    ? (await lookupOewnAgentFramesServerOnlyV0_1(nounGlosses.slice(0, 16)).catch(() => []))
+      .filter(({ definition }) => definition.length <= 1200)
+    : [];
+  const uniqueFrames = [...new Map([...frames, ...extraFrames].map((frame) => [JSON.stringify(frame), frame])).values()];
+  if (uniqueFrames.length > 64) limited = true;
+  const allFrames = uniqueFrames.slice(0, 64);
+
+  for (const group of unresolved) {
+    const priorIndex = groups.findIndex(({ unit }) => sameUnit(unit, group.unit));
+    const prior = groups[priorIndex]?.pairs ?? [];
+    const ranked = group.pairs.flatMap((pair) => {
+      const candidates = investigateContributions({
+        ...input, agentFrames: allFrames, familyComparisons: [{ unit: group.unit, pairs: [pair] }],
+      }) ?? [];
+      if (!candidates.length) return [];
+      return [{ pair, compatible: candidates.some(({ observedTargetContrast }) => observedTargetContrast !== null) }];
+    }).sort((left, right) => Number(right.compatible) - Number(left.compatible));
+    if (!ranked.length) continue;
+    const additions = ranked.filter(({ compatible }) => compatible).slice(0, MAX_RECURSIVE_FAMILY_PAIRS_V0_1);
+    const pairs = [...additions.map(({ pair }) => pair), ...prior,
+      ...ranked.filter(({ compatible }) => !compatible).map(({ pair }) => pair)];
+    if (pairs.length > MAX_RECURSIVE_FAMILY_PAIRS_V0_1) limited = true;
+    const retained = { unit: group.unit, pairs: pairs.slice(0, MAX_RECURSIVE_FAMILY_PAIRS_V0_1) };
+    if (priorIndex < 0) groups.push(retained);
+    else groups[priorIndex] = retained;
+  }
+  return { groups, limited, frames: allFrames };
+}
+
 async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   word: string;
   targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
@@ -4069,6 +4168,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);
+  let agentFrames: RecursiveAgentFrames = [];
   if (familyComparisons.length) {
     // One bounded lookup reuses the existing noun.person source and its verified archive cache.
     const humanRoleProbes = familyComparisons.flatMap(({ pairs }) => pairs
@@ -4079,14 +4179,24 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
         family === "Kaikki" && partOfSpeech === "noun" && generalizedFormKeyV0_1(form) === rootKey).map(({ gloss }) => gloss),
       ...humanRoleProbes,
     ])].slice(0, 16) : [];
-    const agentFrames = agentGlosses.length ? (await lookupOewnAgentFramesServerOnlyV0_1(agentGlosses).catch(() => []))
+    agentFrames = agentGlosses.length ? (await lookupOewnAgentFramesServerOnlyV0_1(agentGlosses).catch(() => []))
       .filter(({ definition }) => definition.length <= 1200).slice(0, 64) : [];
-    const withComparisons = { ...recursiveInput, familyComparisons, ...(agentFrames.length ? { agentFrames } : {}) };
+  }
+  const continuation = input.sourceStatus.status !== "UNAVAILABLE"
+    ? await continueRecursiveFamilyComparisons(recursiveInput, familyComparisons, agentFrames, input.provider)
+      .catch(() => ({ groups: familyComparisons, frames: agentFrames, limited: true }))
+    : { groups: familyComparisons, frames: agentFrames, limited: false };
+  const boundedInput = { ...recursiveInput, sourceLimitsReached: sourceLimitsReached || continuation.limited };
+  if (continuation.groups.length) {
+    const withComparisons = {
+      ...boundedInput, familyComparisons: [...continuation.groups],
+      ...(continuation.frames.length ? { agentFrames: continuation.frames } : {}),
+    };
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons);
     if (result?.contributionInvestigations?.length) return { input: withComparisons, result };
   }
-  const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
-  return result ? { input: recursiveInput, result } : undefined;
+  const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(boundedInput);
+  return result ? { input: boundedInput, result } : undefined;
 }
 
 const MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 = 64 * 1024;
