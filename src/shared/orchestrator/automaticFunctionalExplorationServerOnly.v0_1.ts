@@ -5,15 +5,17 @@ import {
 } from "../openInstrument/albanianKaikkiExactLexicalSourceIdentity.v0_1";
 import {
   generalizedPluralLemmaV0_1,
+  planGeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedSourceSenseV0_1,
 } from "../openInstrument/generalizedFunctionalDiscovery.v0_1";
 import { reviewedSeparativeEmbryosV0_1 } from "../openInstrument/nativeSeparativeEventToState.v0_1";
 import { publicBetaModelExecutionBlockReasonV0_1 } from "../openInstrument/publicBetaSafety.v0_1";
-import type {
-  RecursiveFunctionalEmbryoDiscoveryInputV0_1,
-  RecursiveFunctionalEmbryoDiscoveryV0_1,
-  RecursiveFunctionalSourceReferenceV0_1,
+import {
+  planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  type RecursiveFunctionalEmbryoDiscoveryV0_1,
+  type RecursiveFunctionalSourceReferenceV0_1,
 } from "../openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 import {
   automaticFunctionalExplorationResultSchemaV0_1,
@@ -197,6 +199,77 @@ function collectComponentEvidence(word: string, reading: Reading | undefined) {
   };
 }
 
+// Additional wire bytes only. Never evict trusted evidence to fit a hint.
+const MAX_INVESTIGATION_HINT_BYTES = 4096;
+
+function projectInvestigationPaths({ word, components }: AutomaticFunctionalPartialEvidenceV0_1) {
+  const points = [...word];
+  const key = ({ start, end }: Evidence["span"]) => start + ":" + end;
+  const grouped = new Map<string, { span: Evidence["span"]; evidenceRefs: string[] }>();
+  for (const { ref, span } of components) {
+    const id = key(span);
+    const group = grouped.get(id);
+    if (group) group.evidenceRefs.push(ref);
+    else grouped.set(id, { span, evidenceRefs: [ref] });
+  }
+  const spans: Record<string, { span: Evidence["span"]; evidenceRefs: string[]; meaning?: null }> = {};
+  const combinations: [string, string][] = [];
+  const expansions: [string, string][] = [];
+  const hints = { spans, combinations, expansions, omitted: false };
+  const fits = () => Buffer.byteLength(JSON.stringify({ investigationPaths: { ...hints, omitted: false } }))
+    <= MAX_INVESTIGATION_HINT_BYTES;
+  const exact = ({ start, end, surface }: Evidence["span"]) =>
+    points.slice(start, end).join("") === surface && end <= points.length &&
+    !/^\p{M}$/u.test(points[start] ?? "") && !/^\p{M}$/u.test(points[end] ?? "");
+
+  for (const [id, group] of grouped) {
+    spans[id] = group;
+    if (!fits()) {
+      delete spans[id];
+      hints.omitted = true;
+      break;
+    }
+  }
+  const generalized = planGeneralizedFunctionalDiscoveryV0_1(word);
+  const recursive = planRecursiveFunctionalEmbryoDiscoveryV0_1(word);
+  hints.omitted ||= recursive?.capped === true;
+  const seenCombinations = new Set<string>();
+  splits: for (const [left, right] of generalized?.splits ?? []) {
+    for (const leftSpan of [left.span, ...left.smaller]) {
+      for (const rightSpan of [right.span, ...right.smaller]) {
+        const a = key(leftSpan);
+        const b = key(rightSpan);
+        if (!exact(leftSpan) || !exact(rightSpan) || !spans[a] || !spans[b] ||
+            leftSpan.end > rightSpan.start || seenCombinations.has(a + "/" + b)) continue;
+        combinations.push([a, b]);
+        if (!fits()) {
+          combinations.pop();
+          hints.omitted = true;
+          break splits;
+        }
+        seenCombinations.add(a + "/" + b);
+      }
+    }
+  }
+  for (const { base, expanded } of recursive?.edges ?? []) {
+    const from = key(base);
+    const to = key(expanded);
+    if (!spans[from]?.evidenceRefs.length || !exact(base) || !exact(expanded)) continue;
+    const isNew = !spans[to];
+    if (isNew) {
+      const { start, end, surface } = expanded;
+      spans[to] = { span: { start, end, surface }, evidenceRefs: [], meaning: null };
+    }
+    expansions.push([from, to]);
+    if (!fits()) {
+      expansions.pop();
+      if (isNew) delete spans[to];
+      hints.omitted = true;
+    }
+  }
+  return hints;
+}
+
 const PROMPT = `Investigate the smallest plausible meaningful units in the exact spelling, then compare smaller spans with their expansions. Explain what function is kept, added or changed, how components interact, what they affect, and what state or relationship could result. Compare competing senses and boundaries. Leave unresolved parts local and preserve useful partial reasoning. Do not assume a complete word meaning, a closed list of operations, historical proof, an established Voice function, or a winning reading. Source records report standalone facts; any role in this word is a hypothesis. If no evidence matches a plausible span, leave it unresolved or make a clearly uncited exploratory proposal. A nearby lexical lookup supplies no extra written letters. Affix markers are source notation. A written inflection may point to a lemma, without selecting any one of its senses.
 Return only JSON. Copy schemaVersion, word, language and evidenceSha256. The only other key is alternatives (zero to 24). Each alternative contains components, interaction, affectedEntities, changedState. Each component contains span {surface,start,end}, hypothesizedFunction (text or null), and optional evidenceRef (exact matching ref, omitted when uncited). Use nonoverlapping proper exact written spans and zero-based half-open Unicode code point positions. Each alternative needs at least one hypothesized function. affectedEntities contains {role,entity} rows, with entity text or null. changedState is text or null. Omitted spans remain unresolved. Do not emit authority fields, new source metadata, or invented transformations.`;
 
@@ -231,7 +304,7 @@ const proposalShape = {
     },
   } },
 };
-const LOCAL_PROMPT = `Investigate small meaningful written spans and their expansions using the supplied component facts. Propose specific functions, interactions, participants and resulting states. Preserve alternatives and unresolved parts. Standalone source meanings are facts; their roles here are exploratory hypotheses. Nearby lookups add no written letters; affix markers are notation. Use exact nonoverlapping proper spans with zero-based half-open Unicode positions. Cite evidenceRef only for a matching supplied span. Do not invent source facts, transforms, authority or individual Voice functions. Return only the schema's alternatives object; trusted identity is supplied by the server. Uncited hypotheses are allowed; no complete interpretation is required.`;
+const LOCAL_PROMPT = `Investigate small meaningful written spans and their expansions using the supplied component facts. Propose specific functions, interactions, participants and resulting states. Preserve alternatives and unresolved parts. Standalone source meanings are facts; their roles here are exploratory hypotheses. Nearby lookups add no written letters; affix markers are notation. Use exact nonoverlapping proper spans with zero-based half-open Unicode positions. Cite evidenceRef only for a matching supplied span. Do not invent source facts, transforms, authority or individual Voice functions. Return only the schema's alternatives object; trusted identity is supplied by the server. Uncited hypotheses are allowed; no complete interpretation is required. Use investigationPaths to compare competing senses at the same span in separate readings, try single spans or nonoverlapping combinations, and investigate embryo-to-expansion paths. An expansion with no references has unresolved meaning. In interaction, explain what the expansion retains, adds or changes and how it might contribute to the word. Identify the affected entity, property or relationship and the action or resulting state. Describe nesting in the explanation or in separate alternatives; never submit overlapping components or the whole word as a component.`;
 
 export type AutomaticFunctionalExplorationOutcomeV0_1 =
   | { status: "RETAINED"; investigation: AutomaticFunctionalExplorationResultV0_1; diagnostic?: SafeExplorationDiagnosticV0_1 }
@@ -290,6 +363,7 @@ export async function investigateAutomaticFunctionalExplorationV0_1(
     const { evidence, evidenceLimitsReached } = collectComponentEvidence(word, reading);
     const evidenceSha256 = identifyAutomaticFunctionalPartialEvidenceV0_1(evidence);
     if (!evidenceSha256) return { status: "REJECTED_OUTPUT" };
+    const investigationPaths = structured ? projectInvestigationPaths(evidence) : null;
     startedAt = performance.now();
     const response = await runProposerV0_2({
       word, mode: "open", systemPrompt: structured ? LOCAL_PROMPT : PROMPT,
@@ -297,6 +371,7 @@ export async function investigateAutomaticFunctionalExplorationV0_1(
       userPayload: {
         schemaVersion: AUTOMATIC_FUNCTIONAL_PARTIAL_INVESTIGATION_SCHEMA_V0_1,
         ...evidence, evidenceSha256, evidenceLimitsReached,
+        ...(investigationPaths ? { investigationPaths } : {}),
         attribution: `Kaikki.org Albanian dictionary data projected from ${ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1} (Wiktionary via Wiktextract; see https://kaikki.org/dictionary/#copyright-and-license). Reviewed citations apply to standalone meanings only.`,
       },
       maximumOutputTokens: 2048,
