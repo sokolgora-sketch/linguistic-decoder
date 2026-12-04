@@ -53,6 +53,7 @@ import {
   recursiveRelatedFormSchemaV0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
   relatedAssertionIsWellFormed,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalEmbryoDiscoveryV0_1,
@@ -4185,6 +4186,18 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     });
     if (256 - boundedDirect.length < senses.length) sourceLimitsReached = true;
     boundedDirect.push(...senses.slice(0, 256 - boundedDirect.length));
+  }
+  const eventProbes = planComparativeActionEventProbesV0_1(plan, input.word, boundedDirect);
+  const eventArchive = eventProbes.size && boundedDirect.length < 256
+    ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
+  if (eventArchive) {
+    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1([...eventProbes.keys()], eventArchive);
+    const optional = projectComparativeActionEventSensesV0_1(comparisons.senses, eventProbes);
+    if (optional.length) {
+      const capacity = 256 - boundedDirect.length;
+      if (comparisons.capped || optional.length > capacity) sourceLimitsReached = true;
+      boundedDirect.push(...optional.slice(0, capacity));
+    }
   }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,

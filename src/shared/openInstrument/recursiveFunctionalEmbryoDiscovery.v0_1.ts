@@ -700,6 +700,75 @@ const releaseContext = (meaning: string) =>
   /\b(?:from|out of)\b[^.;]{0,100}\b(?:state|closed|folded|covered|shut|contained)\b/iu.test(meaning) ||
   /\b(?:open|unfold|unroll|release|free)\w*\b/iu.test(meaning);
 
+const COMPARATIVE_ACTION_EVENT = "an independently reported action is expressed as the compared event";
+
+function comparativeEventPredicate(gloss: string): string | undefined {
+  return /^(?:the )?(?:act|action|event) of ([a-z]+(?: [a-z]+){0,9})\.?$/iu.exec(gloss.trim())?.[1]?.toLowerCase();
+}
+
+function comparableActionClauses(gloss: string): string[] {
+  // Preserve qualifiers: an annotated or scoped gloss should not become a bare verb.
+  if (/[()[\]]/u.test(gloss) || /\b(?:not|never|without|only|figuratively|form of)\b/iu.test(gloss)) return [];
+  return gloss.toLowerCase().split(/[,;]/u).map((clause) => clause.trim())
+    .filter((clause) => /^to [a-z]+(?: [a-z]+){0,9}$/u.test(clause));
+}
+
+function actionMatchesEventPredicate(action: string, predicate: string): boolean {
+  const [, verb, tail = ""] = /^to ([a-z]+)( .+)?$/u.exec(action) ?? [];
+  if (!verb) return false;
+  const gerund = verb === "be" ? "being" :
+    verb.endsWith("e") && !/(?:ee|oe|ye)$/u.test(verb) ? verb.slice(0, -1) + "ing" : verb + "ing";
+  if (predicate === gerund + tail) return true;
+  // An unspecified object in the witness need not appear in a bare verb gloss.
+  // Specific objects, prepositions, passive voice and direction must agree.
+  return verb !== "be" && !tail &&
+    (predicate === gerund + " someone or something" || predicate === gerund + " something or someone");
+}
+
+export function planComparativeActionEventProbesV0_1(
+  plan: RecursiveFunctionalEmbryoPlanV0_1,
+  word: string,
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const length = [...word.normalize("NFC")].length;
+  const baseForms = new Set(plan.edges.filter(({ expanded }) => expanded.start === 0 && expanded.end === length)
+    .map(({ base }) => normalized(base.surface)));
+  const verbs = senses.filter((sense) => sense.family === "Kaikki" && sense.senseId &&
+    sense.partOfSpeech === "verb" && baseForms.has(normalized(sense.form)) &&
+    comparableActionClauses(sense.gloss).length > 0);
+  const pairs = new Map<string, string[]>();
+  if (!verbs.length) return pairs;
+  for (const sense of senses) {
+    if (sense.family !== "Kaikki" || !sense.senseId || sense.partOfSpeech !== "noun" ||
+        normalized(sense.form) !== normalized(word) || !/^[a-z]+$/iu.test(sense.gloss.trim())) continue;
+    const lemma = sense.gloss.trim().toLowerCase();
+    if (pairs.has(lemma)) continue;
+    const clauses = verbs.filter((verb) => !overlapsFunctionalContent(sourceContext(verb), sourceContext(sense)))
+      .flatMap((verb) => comparableActionClauses(verb.gloss));
+    if (clauses.length) pairs.set(lemma, clauses);
+    if (pairs.size === 2) break;
+  }
+  return pairs;
+}
+
+export function projectComparativeActionEventSensesV0_1(
+  rows: readonly GeneralizedSourceSenseV0_1[],
+  probes: ReadonlyMap<string, readonly string[]>,
+): RecursiveFunctionalSourceSenseV0_1[] {
+  const unique = new Map<string, RecursiveFunctionalSourceSenseV0_1>();
+  for (const row of rows) {
+    if (row.family !== "OEWN" || row.partOfSpeech !== "noun") continue;
+    const predicate = comparativeEventPredicate(row.gloss);
+    if (!predicate || !probes.get(row.form)?.some((clause) => actionMatchesEventPredicate(clause, predicate))) continue;
+    const parsed = sourceReferenceSchema.safeParse({ ...row, synonyms: [], relatedForms: [] });
+    if (parsed.success && validReference(parsed.data)) {
+      const key = sourceSenseKey(parsed.data);
+      if (!unique.has(key)) unique.set(key, parsed.data);
+    }
+  }
+  return [...unique.values()].slice(0, 16);
+}
+
 function inferTransformation(
   base: RecursiveFunctionalSourceSenseV0_1,
   expanded: RecursiveFunctionalSourceSenseV0_1,
@@ -733,6 +802,23 @@ function inferTransformation(
       ...evidence("an action is expressed as an event, process, or result",
         "the added component may help express the action as this event or result"),
       develop: (meaning) => `an event, process, or result of the action “${meaning}”`,
+    };
+  }
+
+  if (expandsToWholeWord && base.family === "Kaikki" && expanded.family === "Kaikki" &&
+      base.senseId && expanded.senseId && basePos === "verb" && expandedPos === "noun") {
+    const clauses = comparableActionClauses(base.gloss);
+    const witness = all.find((sense) => {
+      if (sense.family !== "OEWN" || sense.partOfSpeech !== "noun" ||
+          sense.form !== expanded.gloss.trim().toLowerCase() || !validReference(sense)) return false;
+      const predicate = comparativeEventPredicate(sense.gloss);
+      return !!predicate && clauses.some((clause) => actionMatchesEventPredicate(clause, predicate));
+    });
+    if (witness) return {
+      ...evidence(COMPARATIVE_ACTION_EVENT,
+        "the expansion may name the event of this action in context",
+        "SUPPORTED_EXPLORATORY", [witness]),
+      contributionIsContextualOnly: true,
     };
   }
 
@@ -1240,7 +1326,10 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const orderedSteps = [...edgeSteps].sort((a, b) => Number(isSpecific(b)) - Number(isSpecific(a)));
   const completeKeys = new Set<string>();
   const alternatives: RecursiveFunctionalEmbryoAlternativeV0_1[] = [];
-  const firstSteps = orderedSteps.filter((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY");
+  // Keep comparative event readings local to this exact pair. They do not
+  // compete with existing complete chains or supply evidence for onward joins.
+  const firstSteps = orderedSteps.filter((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" &&
+    step.transformation !== COMPARATIVE_ACTION_EVENT);
   const lastSteps = firstSteps.filter(({ to }) => to.start === rootSpan.start && to.end === rootSpan.end);
   const canJoin = (first: RecursiveFunctionalEmbryoStepV0_1, second: RecursiveFunctionalEmbryoStepV0_1) =>
     spanKey(first.to) === spanKey(second.from) &&
@@ -1328,7 +1417,12 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     Number(chainIntermediates.has(spanKey(step.from)) || chainIntermediates.has(spanKey(step.to))) * 4 +
     Number(isSpecific(step)) * 2 +
     Number(step.baseSense.family === step.expandedSense.family);
-  const orderedPartials = [...orderedSteps].sort((a, b) => partialScore(b) - partialScore(a));
+  const partialPriority = (step: RecursiveFunctionalEmbryoStepV0_1) =>
+    step.transformation === COMPARATIVE_ACTION_EVENT ? 1 :
+      step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" ? 2 : 0;
+  const hasComparativeEvent = edgeSteps.some((step) => step.transformation === COMPARATIVE_ACTION_EVENT);
+  const orderedPartials = [...orderedSteps].sort((a, b) =>
+    (hasComparativeEvent ? partialPriority(b) - partialPriority(a) : 0) || partialScore(b) - partialScore(a));
   for (const step of orderedPartials) {
     const key = sourceSensePairKey(step.baseSense,
       step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to);

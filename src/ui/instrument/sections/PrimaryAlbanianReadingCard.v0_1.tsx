@@ -507,7 +507,8 @@ export function PrimaryAlbanianReadingCardV0_1({
                         <p>{step.explanation}</p>
                         {step.sourceReferences.map((source, sourceIndex) => (
                           <p key={`${source.recordId}:${source.senseOrdinal}:${source.glossOrdinal}:${sourceIndex}`}>
-                            Source-reported meaning · {source.family} · {source.form} · {source.gloss} · {source.recordId} · {source.locator}
+                            {source.family === "OEWN" ? "Comparative definition" : "Source-reported meaning"}
+                            {" "}· {source.family} · {source.form} · {source.gloss} · {source.recordId} · {source.locator}
                           </p>
                         ))}
                         {step.sourceRelationEvidence.map((relation, relationIndex) => (
