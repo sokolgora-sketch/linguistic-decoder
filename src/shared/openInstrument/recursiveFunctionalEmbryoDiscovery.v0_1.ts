@@ -664,6 +664,7 @@ type TransformationV0_1 = Readonly<{
   relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[];
   relationshipStatus: "SUPPORTED_EXPLORATORY" | "UNRESOLVED";
   develop?: (base: string) => string;
+  retainedProperty?: string;
   baseContext?: (meaning: string) => boolean;
   contextDescription?: string;
 }>;
@@ -714,6 +715,36 @@ function inferTransformation(
       ...evidence("an action is expressed as an event, process, or result",
         "the added component may help express the action as this event or result"),
       develop: (meaning) => `an event, process, or result of the action “${meaning}”`,
+    };
+  }
+
+  if (basePos === "adj" && expandedPos === "verb" &&
+    !/\b(?:not|never|no|without)\b/iu.test(expanded.gloss)) {
+    const clauses = (gloss: string) => gloss.toLocaleLowerCase("en").split(/[,;]/u).map((clause) => clause.trim());
+    const properties = new Set(clauses(base.gloss).filter((clause) => /^\p{L}+(?:[ -]\p{L}+)*$/u.test(clause)));
+    // Require a result predicate from the expansion and the same independently
+    // reported property from the base. Overlap anywhere in the gloss is insufficient.
+    const frames = new Map<string, string>(clauses(expanded.gloss).flatMap((clause) => {
+      const [, operation, result] = /^(?:to )?(make|become) (.+)$/u.exec(clause) ?? [];
+      if (!operation || !result) return [];
+      if (properties.has(result)) return [[operation, result]];
+      const baseProperty = result.slice(0, -2);
+      return operation === "make" && /^[a-z]{4,}er$/u.test(result) && properties.has(baseProperty)
+        ? [[operation, baseProperty]] : [];
+    }));
+    const made = frames.get("make");
+    const acquired = frames.get("become");
+    if (made && !acquired) return {
+      ...evidence("an action brings about the retained property in an affected entity",
+        "the expansion may add an action that makes an affected entity take on or increase the base property"),
+      retainedProperty: made,
+      develop: (meaning) => `an action that brings about the property “${meaning}” in an affected entity`,
+    };
+    if (acquired && !made) return {
+      ...evidence("an affected entity comes to have the retained property",
+        "the expansion may add a change into the base property"),
+      retainedProperty: acquired,
+      develop: (meaning) => `a change in which an affected entity becomes “${meaning}”`,
     };
   }
 
@@ -920,8 +951,6 @@ function contrastFor(base: RecursiveFunctionalSourceSenseV0_1, expanded: Recursi
       }))
       .filter(({ terms }) => terms.length > 0)
     : [];
-  const retainedMeaning = matches.length ? [...new Set(matches.flatMap(({ terms }) => terms))] :
-    sharedFunctionalContent(sourceContext(base), sourceContext(expanded));
   const transformation: TransformationV0_1 | null = matches.length ? {
     label: "the base supplies the domain or activity of a human role",
     contribution: "the added span may express a person associated with the base domain or activity",
@@ -929,6 +958,9 @@ function contrastFor(base: RecursiveFunctionalSourceSenseV0_1, expanded: Recursi
     develop: (meaning) => `a person whose activity or domain is connected to “${meaning}”`,
     contextDescription: "the base supplies a domain or activity that a person can take part in",
   } : inferTransformation(base, expanded, [], [], relationEvidence, true);
+  const retainedMeaning = matches.length ? [...new Set(matches.flatMap(({ terms }) => terms))] :
+    transformation?.retainedProperty ? [transformation.retainedProperty] :
+      sharedFunctionalContent(sourceContext(base), sourceContext(expanded));
   const contrast: FunctionalContrast = {
     base: refs([base])[0]!, expanded: refs([expanded])[0]!, retainedMeaning,
     functionalChange: transformation?.contribution ? transformation.label : null,
