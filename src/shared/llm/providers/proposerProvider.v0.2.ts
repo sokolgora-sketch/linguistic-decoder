@@ -24,6 +24,7 @@ export type ProposerRequestV0_2 = {
    * Omitted by default so existing proposer lanes preserve historical behavior.
    */
   maximumOutputTokens?: number;
+  responseFormat?: { type: "json_schema"; json_schema: { name: string; strict: boolean; schema: Record<string, unknown> } };
   signal?: AbortSignal;
   rejectRedirects?: boolean;
 };
@@ -180,6 +181,7 @@ async function proposeOpenAICompat(req: ProposerRequestV0_2): Promise<ProposerRe
   const body = {
     model,
     temperature: 0,
+    ...(req.responseFormat ? { response_format: req.responseFormat } : {}),
     ...(typeof maximumOutputTokens === "number"
       ? { max_tokens: maximumOutputTokens }
       : {}),
@@ -215,7 +217,7 @@ async function proposeOpenAICompat(req: ProposerRequestV0_2): Promise<ProposerRe
   return {
     provider: "openai_compat",
     rawText,
-    meta: { model, baseUrl },
+    meta: { model, baseUrl, completionReason: typeof j?.choices?.[0]?.finish_reason === "string" ? j.choices[0].finish_reason : null },
     ...(hasValidUsage
       ? {
           usage: {

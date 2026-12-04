@@ -121,6 +121,25 @@ describe("proposerProvider v0.2 real-provider readiness guard", () => {
     }
   });
 
+  it("passes an explicitly supplied structured format and extracts completion metadata", async () => {
+    process.env.OPENAI_API_KEY = "fake-key";
+    process.env.OPENAI_MODEL = "fake-model";
+    process.env.OPENAI_BASE_URL = "http://localhost:11434/v1";
+    const responseFormat = { type: "json_schema" as const, json_schema: {
+      name: "test", strict: true, schema: { type: "object" },
+    } };
+    const spy = jest.spyOn(global, "fetch").mockImplementation(async (_url, init) => {
+      expect(JSON.parse(String(init?.body)).response_format).toEqual(responseFormat);
+      return Response.json({ choices: [{ finish_reason: "length", message: { content: "{}" } }],
+        usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 } });
+    });
+    try {
+      const output = await runProposerV0_2({ word: "test", mode: "open", systemPrompt: "JSON", responseFormat }, "openai_compat");
+      expect(output.meta?.completionReason).toBe("length");
+      expect(output.usage?.totalTokens).toBe(30);
+    } finally { spy.mockRestore(); }
+  });
+
   it("maps explicit maximumOutputTokens to OpenAI-compatible max_tokens", async () => {
     process.env.OPENAI_API_KEY = "fake-key";
     process.env.OPENAI_MODEL = "fake-model";
