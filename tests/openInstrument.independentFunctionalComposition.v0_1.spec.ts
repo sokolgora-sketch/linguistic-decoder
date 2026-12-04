@@ -310,3 +310,53 @@ describe("target-independent partial investigations", () => {
     expect(rejected?.status).toBe("NULL");
   });
 });
+
+it.each(["related forms", "senses"])("bounds optional affix %s without losing the recursive result", async (overflow) => {
+  const relation = (form: string, index: number) => ({
+    form,
+    relation: "SOURCE_DERIVED_FORM" as const,
+    entryLocator: `jsonl://word/${encodeURIComponent(form)}`,
+    sourceRelationAssertion: {
+      assertionScope: "SOURCE_RECORD" as const,
+      sourceSenseId: null,
+      sourceSenseOrdinal: null,
+      sourceSenseIdentityStatus: "NOT_APPLICABLE" as const,
+      sourceAssertionOrdinal: index,
+      reasonCodes: [],
+    },
+  });
+  const affix = fact("-shëm", "suffix", [
+    "Its meaning is comparable to -able.",
+    ...Array.from({ length: overflow === "senses" ? 24 : 0 }, (_, index) => `Other sense ${index + 1}`),
+  ]);
+  fixtureProvider = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+    facts: [
+      fact("un", "prep", ["without, minus"]),
+      { ...fact("balk", "verb", ["to untangle"]), relatedForms: [relation("balkshëm", 0)] },
+      fact("unbalkshmëri", "noun", ["abstract noun of unbalkshëm"]),
+      fact("-ëri", "suffix", ["Forming nouns denoting the state or condition."]),
+      {
+        ...affix,
+        relatedForms: Array.from({ length: overflow === "related forms" ? 25 : 0 },
+          (_, index) => relation(`balkshëm${index}`, index)),
+      },
+    ],
+  });
+  const payload = await analyze("UNBALKSHMËRI");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive?.input.sourceLimitsReached).toBe(true);
+  const retained = recursive.input.sourceSenses.filter(({ form }: { form: string }) => form === "-shëm");
+  expect(retained).toHaveLength(overflow === "senses" ? 24 : 1);
+  expect(retained[0].relatedForms).toHaveLength(overflow === "related forms" ? 24 : 0);
+  expect(retained[0].senseId).toBe(affix.senses[0]?.senseId);
+  expect(recursive.result.integratedFunctionalReasoning.partialInvestigations).toEqual([expect.objectContaining({
+    operation: "ABSENCE_OF_POSSIBLE_ACTION",
+    relatedPossibilityEvidence: expect.objectContaining({ affix: expect.objectContaining({ form: "-shëm" }) }),
+    unresolvedComponents: [{ span: { surface: "SHM", start: 6, end: 9, reductionIds: [] }, meaning: null }],
+  })]);
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+    ?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(
+    recursive.result.integratedFunctionalReasoning.partialInvestigations,
+  );
+});
