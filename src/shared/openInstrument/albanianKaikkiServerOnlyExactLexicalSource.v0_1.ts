@@ -278,14 +278,20 @@ export type AlbanianKaikkiServerOnlyExactLexicalSourceLookupMetricsV0_1 = Readon
   indexedLookupBytesRead: number;
 }>;
 
+type ExpansionPair = Readonly<{ base: string; expanded: string }>;
+
 export type AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1 = Readonly<{
   providerId: typeof ALBANIAN_KAIKKI_SERVER_ONLY_EXACT_LEXICAL_SOURCE_PROVIDER_ID_V0_1;
   runtimeBoundary: "SERVER_ONLY";
   query: (query: unknown) => Promise<AlbanianKaikkiExactLexicalSourceLookupResultV0_1>;
-  findExpansionPairs?: (unit: string, position: "prefix" | "suffix") => Promise<readonly Readonly<{
-    base: string;
-    expanded: string;
-  }>[]>;
+  findExpansionPairs?: (unit: string, position: "prefix" | "suffix") => Promise<readonly ExpansionPair[]>;
+  continueExpansionPairs?: (unit: string, position: "prefix" | "suffix", maxKeys: number) =>
+    Promise<Readonly<{ pairs: readonly ExpansionPair[]; examined: number; limited: boolean }>>;
+  queryWithinExpansionBudget?: (
+    form: string,
+    budget: { records: number; bytes: number },
+    maxFormBytes: number,
+  ) => Promise<AlbanianKaikkiExactLexicalSourceLookupResultV0_1 | null>;
   queryWithMetrics: (
     query: unknown,
   ) => Promise<Readonly<{
@@ -359,8 +365,8 @@ function compareExpansionKey(left: string, right: string, position: "prefix" | "
   return partial && left.length >= right.length ? 0 : left.length - right.length;
 }
 
-function findExpansionPairs(index: SourceIndexStateV0_1, unit: string, position: "prefix" | "suffix") {
-  if (!/^\p{L}{1,6}$/u.test(unit)) return [];
+function expansionKeyRange(index: SourceIndexStateV0_1, unit: string, position: "prefix" | "suffix") {
+  if (!/^\p{L}{1,6}$/u.test(unit)) return null;
   const orders = expansionKeyOrders.get(index) ?? {};
   expansionKeyOrders.set(index, orders);
   const keys = orders[position] ??= [...index.byLookupKey.keys()]
@@ -379,12 +385,22 @@ function findExpansionPairs(index: SourceIndexStateV0_1, unit: string, position:
   };
   const start = bound(false);
   const size = bound(true) - start;
-  const count = Math.min(size, MAX_EXPANSION_KEYS_EXAMINED);
-  const pairs: { base: string; expanded: string }[] = [];
+  return { keys, start, size, count: Math.min(size, MAX_EXPANSION_KEYS_EXAMINED) };
+}
+
+function expansionPair(index: SourceIndexStateV0_1, expanded: string, unit: string, position: "prefix" | "suffix") {
+  const base = position === "prefix" ? expanded.slice(unit.length) : expanded.slice(0, -unit.length);
+  return base.length >= 2 && index.byLookupKey.has(base) ? { base, expanded } : null;
+}
+
+function findExpansionPairs(index: SourceIndexStateV0_1, unit: string, position: "prefix" | "suffix") {
+  const range = expansionKeyRange(index, unit, position);
+  if (!range) return [];
+  const { keys, start, size, count } = range;
+  const pairs: ExpansionPair[] = [];
   for (let i = 0; i < count; i++) {
-    const expanded = keys[start + Math.floor(i * size / count)]!;
-    const base = position === "prefix" ? expanded.slice(unit.length) : expanded.slice(0, -unit.length);
-    if (base.length >= 2 && index.byLookupKey.has(base)) pairs.push({ base, expanded });
+    const pair = expansionPair(index, keys[start + Math.floor(i * size / count)]!, unit, position);
+    if (pair) pairs.push(pair);
   }
   // Sample the full matched range before capping, so its first subfamily cannot fill the result.
   return pairs.length <= MAX_EXPANSION_PAIRS ? pairs : Array.from({ length: MAX_EXPANSION_PAIRS }, (_, i) =>
@@ -1015,6 +1031,36 @@ function indexedProviderV0_1(
       if (!sameSourceFileFingerprintV0_1(index.sourceFileFingerprint,
         sourceFileFingerprintV0_1(await stat(sourcePath)))) return [];
       return findExpansionPairs(index, lookupKeyV0_1(unit), position);
+    },
+    async continueExpansionPairs(unit: string, position: "prefix" | "suffix", maxKeys: number) {
+      const index = await getSourceIndexV0_1(sourcePath, sourceIdentity, diagnosticContext);
+      if (!sameSourceFileFingerprintV0_1(index.sourceFileFingerprint,
+        sourceFileFingerprintV0_1(await stat(sourcePath)))) throw new Error("ALBANIAN_SOURCE_IDENTITY_MISMATCH");
+      const lookupUnit = lookupKeyV0_1(unit);
+      const range = expansionKeyRange(index, lookupUnit, position);
+      const pairs: ExpansionPair[] = [];
+      if (!range) return { pairs, examined: 0, limited: false };
+      const { keys, start, size, count } = range;
+      const sampled = new Set(Array.from({ length: count }, (_, i) => Math.floor(i * size / count)));
+      let examined = 0;
+      for (let i = 0; i < size; i++) {
+        if (sampled.has(i)) continue;
+        if (examined >= maxKeys) return { pairs, examined, limited: true };
+        examined++;
+        const pair = expansionPair(index, keys[start + i]!, lookupUnit, position);
+        if (pair) pairs.push(pair);
+      }
+      return { pairs, examined, limited: false };
+    },
+    async queryWithinExpansionBudget(form: string, budget: { records: number; bytes: number }, maxFormBytes: number) {
+      const index = await getSourceIndexV0_1(sourcePath, sourceIdentity, diagnosticContext);
+      const entries = index.byLookupKey.get(lookupKeyV0_1(form)) ?? [];
+      const bytes = entries.reduce((total, entry) => total + entry.recordByteLength, 0);
+      if (entries.length > budget.records || bytes > budget.bytes || bytes > maxFormBytes) return null;
+      // Reserve before opening the source. Failed or partial reads keep their reservation.
+      budget.records -= entries.length;
+      budget.bytes -= bytes;
+      return (await lookupIndexedSourceFileV0_1(index, form)).result;
     },
   });
 }

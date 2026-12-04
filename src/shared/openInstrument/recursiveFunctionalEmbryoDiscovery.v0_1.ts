@@ -969,7 +969,7 @@ function contrastFor(base: RecursiveFunctionalSourceSenseV0_1, expanded: Recursi
   return { contrast, transformation };
 }
 
-function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+export function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const investigations: ContributionInvestigation[] = [];
   const frames = input.agentFrames ?? [];
   if (new Set(frames.map(({ senseId }) => senseId)).size !== frames.length || frames.some(({ senseId, synsetId, lemma, definition }) =>

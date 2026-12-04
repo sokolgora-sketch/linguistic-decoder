@@ -4827,6 +4827,31 @@ describe("real Albanian exact lexical source integration v0.1", () => {
     });
   });
 
+  it("continues an unsampled JE range and reserves exact record bytes before reading", async () => {
+    const bases = Array.from({ length: 65 }, (_, i) => `b${String.fromCharCode(97 + i % 26)}${String.fromCharCode(97 + Math.floor(i / 26))}`);
+    const records = bases.flatMap((base) => [base, base + "je"]).map((word) => ({
+      word, lang_code: "sq" as const, pos: "noun", senses: [{ glosses: [word] }], sounds: [],
+    }));
+    await withSyntheticSourceFileV0_1(records, async ({ provider }) => {
+      expect(await provider.continueExpansionPairs?.("JE", "suffix", 0)).toEqual({
+        examined: 0, limited: true, pairs: [],
+      });
+      const page = await provider.continueExpansionPairs!("JE", "suffix", 1);
+      expect(page).toEqual({ examined: 1, limited: false, pairs: [{ base: bases[64], expanded: bases[64] + "je" }] });
+      const form = page.pairs[0]!.expanded;
+      const bytes = Buffer.byteLength(JSON.stringify(records.at(-1)));
+      const budget = { records: 1, bytes: bytes - 1 };
+      expect(await provider.queryWithinExpansionBudget?.(form, budget, bytes)).toBeNull();
+      expect(budget).toEqual({ records: 1, bytes: bytes - 1 });
+      budget.bytes++;
+      expect(await provider.queryWithinExpansionBudget?.(form, budget, bytes)).toMatchObject({
+        status: "MATCHES_FOUND", facts: [{ form }],
+      });
+      expect(budget).toEqual({ records: 0, bytes: 0 });
+      expect(await provider.queryWithinExpansionBudget?.(form, budget, bytes)).toBeNull();
+    });
+  });
+
   it("preserves Ë, ë, and Y lookup identity and returns explicit Null for a miss", async () => {
     await withSyntheticSourceFileV0_1(indexedFixtureRecordsV0_1, async ({ provider }) => {
       const decomposedDrite = await provider.query("DRIT" + "E\u0308");
