@@ -949,3 +949,51 @@ describe("partial possibility reasoning", () => {
     })]);
   });
 });
+
+describe("source-linked possibility action", () => {
+  const word = "UNPLOCKUESHËM";
+  const verb = sourceSense("plockoj", "verb", "to fold");
+  const owner = sourceSense(word.toLowerCase(), "adj", "unfoldable");
+  const relation: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number] = {
+    form: verb.form,
+    relation: "SOURCE_RELATED_FORM",
+    entryLocator: "jsonl://word/plockoj",
+    sourceRelationAssertion: {
+      assertionScope: "SOURCE_SENSE",
+      sourceSenseId: owner.senseId,
+      sourceSenseOrdinal: owner.senseOrdinal,
+      sourceSenseIdentityStatus: "VERIFIED",
+      sourceAssertionOrdinal: 0,
+      reasonCodes: [],
+    },
+  };
+  const linkedOwner = { ...owner, relatedForms: [relation] };
+  const anchors = [sourceSense("un", "prep", "without, minus"), sourceSense("-shëm", "suffix", "Comparable to -able.")];
+  function investigate(senses: RecursiveFunctionalSourceSenseV0_1[]) {
+    const grounded = input(word, [...anchors, ...senses]);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(grounded);
+    return recursive ? buildIntegratedFunctionalReasoningV0_1(grounded, recursive, {}).partialInvestigations ?? [] : [];
+  }
+
+  test("preserves the source-owned relation and the verb sense outside the written bindings", () => {
+    expect(investigate([linkedOwner, verb, { ...verb, senseOrdinal: 1, senseId: "unrelated", gloss: "to swim" }]))
+      .toEqual([expect.objectContaining({
+        relatedActionEvidence: { binding: "NEARBY_LEXICAL_PROBE", owner: expect.objectContaining({ senseId: owner.senseId }),
+          assertion: relation, verb: expect.objectContaining({ senseId: verb.senseId }) },
+        components: [expect.objectContaining({ role: "absence" }), expect.objectContaining({ role: "possibility" })],
+        unresolvedComponents: [{ span: { surface: "PLOCKUE", start: 2, end: 9, reductionIds: [] }, meaning: null }],
+      })]);
+  });
+
+  test("requires the cited verb and valid ownership rather than spelling or a target gloss alone", () => {
+    expect(investigate([linkedOwner])).toEqual([]);
+    expect(investigate([owner, verb])).toEqual([]);
+    expect(investigate([linkedOwner, { ...verb, gloss: "to swim" }])).toEqual([]);
+    expect(investigate([{ ...owner, relatedForms: [{
+      ...relation, sourceRelationAssertion: { ...relation.sourceRelationAssertion, sourceSenseIdentityStatus: "UNKNOWN_OR_NULL" },
+    }] }, verb])).toEqual([]);
+    expect(investigate([{ ...owner, relatedForms: [{
+      ...relation, sourceRelationAssertion: { ...relation.sourceRelationAssertion, sourceSenseId: "different-sense" },
+    }] }, verb])).toEqual([]);
+  });
+});

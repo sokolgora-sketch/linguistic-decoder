@@ -257,6 +257,12 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION";
+  relatedActionEvidence?: Readonly<{
+    binding: "NEARBY_LEXICAL_PROBE";
+    owner: RecursiveFunctionalSourceReferenceV0_1;
+    assertion: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
+    verb: RecursiveFunctionalSourceReferenceV0_1;
+  }>;
   relatedPossibilityEvidence?: Readonly<{
     derivedForm: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
     citedForm: string;
@@ -1950,11 +1956,33 @@ function possibilityAffix(source: RecursiveFunctionalSourceSenseV0_1) {
     /\b(?:comparable|equivalent) to -able\b|\b(?:able|capable) to be\b/iu.test(source.gloss);
 }
 
+function isPossibilityAction({ partOfSpeech, gloss }: RecursiveFunctionalSourceSenseV0_1) {
+  return partOfSpeech === "verb" && /^to [a-z]/iu.test(gloss) && !/\b(?:not|without|form of)\b/iu.test(gloss);
+}
+
+// A source link nominates the verb. An explicit ability gloss on its owner
+// corroborates the verb sense, conservatively excluding unrelated homographs.
+function abilityGlossSupportsAction(ownerGloss: string, actionGloss: string, negativeOwner: boolean) {
+  const action = /^to ([a-z]+)$/iu.exec(actionGloss.trim())?.[1]?.toLowerCase();
+  if (!action) return false;
+  const pattern = negativeOwner ? /^un([a-z]+)(?:able|ible)$/u : /^([a-z]+)(?:able|ible)$/u;
+  return ownerGloss.toLowerCase().split(/[,;]/u).some((gloss) => {
+    const stem = pattern.exec(gloss.trim())?.[1];
+    return !!stem && stem.length >= 3 && (
+      stem === action || stem + "e" === action || stem.replace(/([b-df-hj-np-tv-z])\1$/u, "$1") === action
+    );
+  });
+}
+
 type PossibilityCandidate = Readonly<{
   modifierSpan: RecursiveFunctionalSpanV0_1;
   absence: RecursiveFunctionalSourceSenseV0_1;
   actionSpan: RecursiveFunctionalSpanV0_1;
   action: RecursiveFunctionalSourceSenseV0_1;
+  linkedAction?: Readonly<{
+    owner: RecursiveFunctionalSourceSenseV0_1;
+    assertion: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
+  }>;
   affixSpan?: RecursiveFunctionalSpanV0_1;
   affix?: RecursiveFunctionalSourceSenseV0_1;
   related?: Readonly<{
@@ -1971,6 +1999,7 @@ function possibilityCandidates(
   word: string,
   spans: readonly RecursiveFunctionalSpanV0_1[],
   sourceSenses: readonly RecursiveFunctionalSourceSenseV0_1[],
+  actionLookupForms = new Set<string>(),
 ) {
   const whole = normalized(word);
   const length = [...word.normalize("NFC")].length;
@@ -1983,17 +2012,35 @@ function possibilityCandidates(
   const modifierSpan = spans.find((span) => span.start === 0 && span.end < length && exact(span).some(isAbsence));
   if (!modifierSpan) return [];
   const absence = exact(modifierSpan).find(isAbsence)!;
-  return spans.filter((span) => span.start === modifierSpan.end && span.end < length).flatMap((actionSpan) => {
-    const actions = exact(actionSpan).filter(({ partOfSpeech, gloss }) =>
-      partOfSpeech === "verb" && /^to [a-z]/iu.test(gloss) && !/\b(?:not|without|form of)\b/iu.test(gloss));
-    if (!actions.length) return [];
+  return spans.filter((span) => span.start === modifierSpan.end && span.end < length).flatMap<PossibilityCandidate>((actionSpan) => {
+    const exactActions = exact(actionSpan).filter(isPossibilityAction);
     const endSpans = spans.filter((span) => span.start >= actionSpan.end && span.end === length);
     const affixSpan = endSpans.find((span) => span.start === actionSpan.end && exact(span).some(possibilityAffix));
+    if (!exactActions.length) {
+      if (!affixSpan || exact(actionSpan).some(({ partOfSpeech }) => partOfSpeech === "verb")) return [];
+      const affix = exact(affixSpan).find(possibilityAffix)!;
+      const embedded = spans.find((span) => span.start === actionSpan.start && span.end === length);
+      const owners = senses.filter((sense) => /^(?:adj|adjective)$/u.test(sense.partOfSpeech ?? "") &&
+        (normalized(sense.form) === whole || (embedded && normalized(sense.form) === normalized(embedded.surface))));
+      return owners.flatMap((owner) => owner.relatedForms.flatMap((assertion) => {
+        const identity = assertion.sourceRelationAssertion;
+        if (assertion.relation !== "SOURCE_RELATED_FORM" || identity.assertionScope !== "SOURCE_SENSE" ||
+            identity.sourceSenseIdentityStatus !== "VERIFIED" || !relatedAssertionIsWellFormed(owner, assertion)) return [];
+        const form = normalized(assertion.form);
+        if (!/^\p{L}{2,24}$/u.test(form) || form === whole || form === normalized(actionSpan.surface) ||
+            (!actionLookupForms.has(form) && actionLookupForms.size >= 4)) return [];
+        actionLookupForms.add(form);
+        return senses.filter((sense) => normalized(sense.form) === form && isPossibilityAction(sense) &&
+          abilityGlossSupportsAction(owner.gloss, sense.gloss, normalized(owner.form) === whole)).map((action) => ({
+          modifierSpan, absence, actionSpan, action, affixSpan, affix, linkedAction: { owner, assertion },
+        }));
+      }));
+    }
     const isCondition = ({ partOfSpeech, gloss }: RecursiveFunctionalSourceSenseV0_1) =>
       partOfSpeech === "suffix" && /\bforming nouns denoting the (?:state|condition)\b/iu.test(gloss);
     const conditionSpan = endSpans.find((span) => span.start > actionSpan.end && exact(span).some(isCondition));
     const condition = conditionSpan && exact(conditionSpan).find(isCondition);
-    return actions.flatMap<PossibilityCandidate>((action) => {
+    return exactActions.flatMap<PossibilityCandidate>((action) => {
       const common = { modifierSpan, absence, actionSpan, action };
       if (affixSpan) return [{ ...common, affixSpan, affix: exact(affixSpan).find(possibilityAffix), related: undefined }];
       if (!conditionSpan || !condition) return [];
@@ -2031,6 +2078,16 @@ export function planRelatedPossibilityAffixesV0_1(
     related ? [related.affixForm] : []))].sort().slice(0, 4);
 }
 
+export function planRelatedPossibilityActionsV0_1(
+  word: string,
+  spans: readonly RecursiveFunctionalSpanV0_1[],
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+): string[] {
+  const forms = new Set<string>();
+  possibilityCandidates(word, spans, senses, forms);
+  return [...forms];
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -2047,6 +2104,7 @@ function buildPartialInvestigations(
     interaction: string,
     changedState: string | null,
     relatedPossibilityEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedPossibilityEvidence"],
+    relatedActionEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedActionEvidence"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2063,7 +2121,8 @@ function buildPartialInvestigations(
     }
     gap(cursor, letters.length);
     results.push({ operation, components, writtenVoices, unresolvedComponents: uncovered, interaction,
-      changedState, ...(relatedPossibilityEvidence ? { relatedPossibilityEvidence } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      changedState, ...(relatedPossibilityEvidence ? { relatedPossibilityEvidence } : {}),
+      ...(relatedActionEvidence ? { relatedActionEvidence } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -2103,7 +2162,7 @@ function buildPartialInvestigations(
       : "Participants may coordinate their activities so that one contribution works with another.",
     temporal ? null : "Contributions could form a shared activity.");
   }
-  for (const { modifierSpan, absence, actionSpan, action, affixSpan, affix, related } of
+  for (const { modifierSpan, absence, actionSpan, action, affixSpan, affix, related, linkedAction } of
       possibilityCandidates(input.word, input.spans, input.sourceSenses)) {
     const bound = (span: RecursiveFunctionalSpanV0_1, source: RecursiveFunctionalSourceSenseV0_1,
       role: string, contributionHypothesis: string): IntegratedFunctionalPartialInvestigationV0_1["components"][number] => ({
@@ -2112,10 +2171,21 @@ function buildPartialInvestigations(
     });
     const components = [
       bound(modifierSpan, absence, "absence", "Consider what the absence applies to."),
-      bound(actionSpan, action, "action", "Consider an entity or relationship that could undergo this action."),
+      ...(!linkedAction ? [bound(actionSpan, action, "action", "Consider an entity or relationship that could undergo this action.")] : []),
       ...(affix && affixSpan ? [bound(affixSpan, affix, "possibility", "Consider whether the action can be performed.")] : []),
       ...(related ? [bound(related.conditionSpan, related.condition, "condition", "Express the resulting relationship as a condition.")] : []),
     ];
+    if (linkedAction) {
+      add("ABSENCE_OF_POSSIBLE_ACTION", components,
+        `The related action “${action.gloss}” raises the question of whether it can be carried out here. The absence function may express difficulty or contextual implausibility. Absolute inability remains unresolved.`,
+        null, undefined, {
+          binding: "NEARBY_LEXICAL_PROBE",
+          owner: refs([linkedAction.owner])[0]!,
+          assertion: linkedAction.assertion,
+          verb: refs([action])[0]!,
+        });
+      continue;
+    }
     add("ABSENCE_OF_POSSIBLE_ACTION", components, affix
       ? `For an entity subject to “${action.gloss}”, the ability reading shifts attention from performing the action to whether it can be done. The absence function may deny that possibility, even if nobody has attempted the action.`
       : `The absence function and “${action.gloss}” are independently supported here. Whether absence applies to performing the action or to the possibility of performing it remains unresolved.`,

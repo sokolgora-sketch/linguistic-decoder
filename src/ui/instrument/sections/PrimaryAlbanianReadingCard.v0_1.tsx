@@ -327,6 +327,17 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.relatedActionEvidence ? (
+                    <p className="mt-1 text-xs [overflow-wrap:anywhere]">
+                      Nearby action: “{partial.relatedActionEvidence.verb.form}” · {partial.relatedActionEvidence.verb.gloss}
+                      {" "}({partial.relatedActionEvidence.verb.locator} · {partial.relatedActionEvidence.verb.senseId}).
+                      Relation owner: “{partial.relatedActionEvidence.owner.form}”
+                      {" "}({partial.relatedActionEvidence.owner.locator} · {partial.relatedActionEvidence.owner.senseId}).
+                      Assertion: {partial.relatedActionEvidence.assertion.relation} · sense-owned ·
+                      {" "}#{partial.relatedActionEvidence.assertion.sourceRelationAssertion.sourceAssertionOrdinal}
+                      {" "}→ {partial.relatedActionEvidence.assertion.entryLocator}.
+                    </p>
+                  ) : null}
                   {partial.relatedPossibilityEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Related evidence: the action record lists “{partial.relatedPossibilityEvidence.derivedForm.form}”
