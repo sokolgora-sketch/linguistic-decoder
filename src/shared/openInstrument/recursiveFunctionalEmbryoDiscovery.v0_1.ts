@@ -67,6 +67,9 @@ export const recursiveRelatedFormSchemaV0_1 = z.object({
   entryLocator: z.string().min(1).max(640),
   sourceRelationAssertion: sourceRelationAssertionSchema,
 }).strict();
+const alternativeVerbAssertionSchema = recursiveRelatedFormSchemaV0_1.extend({
+  relation: z.literal("SOURCE_ALTERNATIVE_FORM"),
+});
 const sourceReferenceSchema = z.object({
   family: z.enum(["Kaikki", "AlbaNet", "OEWN"]),
   form: z.string().min(1).max(80),
@@ -79,6 +82,7 @@ const sourceReferenceSchema = z.object({
   gloss: text,
   synonyms: z.array(z.string().min(1).max(240)).max(24),
   relatedForms: z.array(recursiveRelatedFormSchemaV0_1).max(MAX_RECURSIVE_RELATED_FORMS_V0_1),
+  alternativeVerbAssertion: alternativeVerbAssertionSchema.optional().catch(undefined),
 }).strict();
 
 const linkedActivityEvidenceSchema = z.object({
@@ -88,6 +92,12 @@ const linkedActivityEvidenceSchema = z.object({
 }).strict();
 
 export type LinkedActivityEvidenceV0_1 = z.infer<typeof linkedActivityEvidenceSchema>;
+
+const relationalPointerEvidenceSchema = z.object({
+  actions: z.array(sourceReferenceSchema).min(1).max(MAX_RECURSIVE_SENSES_PER_FORM_V0_1),
+  comparisons: z.array(sourceReferenceSchema).min(1).max(16),
+}).strict();
+export type RelationalPointerEvidenceV0_1 = z.infer<typeof relationalPointerEvidenceSchema>;
 
 const spanSchema = z.object({
   surface: z.string().min(1).max(80),
@@ -277,7 +287,17 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 }>;
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
-  operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION";
+  operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
+    "SOURCE_LINKED_RELATIONAL_ACTION";
+  relationalPointerEvidence?: Readonly<{
+    writtenAction: RecursiveFunctionalSpanV0_1;
+    expansion: RecursiveFunctionalSpanV0_1;
+    owner: RecursiveFunctionalSourceReferenceV0_1;
+    assertion: z.infer<typeof alternativeVerbAssertionSchema>;
+    action: RecursiveFunctionalSourceReferenceV0_1;
+    target: RecursiveFunctionalSourceReferenceV0_1;
+    comparison: RecursiveFunctionalSourceReferenceV0_1;
+  }>;
   linkedActivityEvidence?: Readonly<{
     noun: RecursiveFunctionalSourceReferenceV0_1;
     assertion: LinkedActivityEvidenceV0_1["assertion"];
@@ -471,7 +491,7 @@ function sameSourceSense(
 
 export function relatedAssertionIsWellFormed(
   source: RecursiveFunctionalSourceSenseV0_1,
-  related: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number],
+  related: Omit<RecursiveFunctionalSourceSenseV0_1["relatedForms"][number], "relation">,
 ) {
   if (source.family !== "Kaikki" || related.entryLocator !== "jsonl://word/" + encodeURIComponent(related.form)) return false;
   const assertion = related.sourceRelationAssertion;
@@ -2048,6 +2068,7 @@ type IntegratedOperationBundleV0_1 = Readonly<{
   independentCompositionInput?: unknown;
   partialComponentRecords?: unknown;
   linkedActivityEvidence?: unknown;
+  relationalPointerEvidence?: unknown;
   nativeDomainToAgent?: unknown;
   nativeDomainToAgentSourceDerivedInput?: unknown;
   nativeDomainToAgentComponentReading?: unknown;
@@ -2362,10 +2383,95 @@ export function planRelatedPossibilityActionsV0_1(
   return [...forms];
 }
 
+const spatialRelations = new Map([
+  ["above", "above"], ["over", "above"], ["below", "beneath"],
+  ["beneath", "beneath"], ["under", "beneath"], ["underneath", "beneath"],
+]);
+
+function pointerMatchesOwner(owner: RecursiveFunctionalSourceSenseV0_1) {
+  const assertion = owner.alternativeVerbAssertion;
+  if (!assertion || owner.partOfSpeech !== "verb" || !owner.senseId ||
+    !validReference(owner) || !relatedAssertionIsWellFormed(owner, assertion) ||
+    assertion.sourceRelationAssertion.assertionScope !== "SOURCE_SENSE" ||
+    assertion.sourceRelationAssertion.sourceSenseIdentityStatus !== "VERIFIED" ||
+    assertion.sourceRelationAssertion.sourceAssertionOrdinal !== 0) return false;
+  const cited = /^alternative form of (\p{L}+)(?: \([^)]+\))?\.?$/u.exec(normalized(owner.gloss))?.[1];
+  return cited === normalized(assertion.form) && cited !== normalized(owner.form) &&
+    /^\p{L}{2,24}$/u.test(assertion.form);
+}
+
+export function planRelationalPointerV0_1(
+  plan: RecursiveFunctionalEmbryoPlanV0_1,
+  word: string,
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const points = Array.from(word.normalize("NFC"));
+  const targets = meaningReferences(word, senses).flatMap((target) => {
+    if (target.family !== "Kaikki" || target.partOfSpeech !== "verb" || !target.senseId || !validReference(target)) return [];
+    const lemmas = coordinatedBareLemmas(target.gloss, "to ");
+    return lemmas.length === 1 ? [{ target, lemma: lemmas[0]! }] : [];
+  });
+  const pointerOwners = senses.filter(pointerMatchesOwner);
+  if (!targets.length || !pointerOwners.length) return null;
+  for (const edge of plan.edges) {
+    if (edge.expanded.start !== 0 || edge.expanded.end !== points.length) continue;
+    const owners = pointerOwners.filter(({ form }) => normalized(form) === normalized(edge.base.surface));
+    if (owners.length !== 1 || !owners[0]?.alternativeVerbAssertion) continue;
+    if (normalized(owners[0].alternativeVerbAssertion.form) === normalized(word)) continue;
+    const additions = addedSpans(points, edge.base, edge.expanded, plan.spans);
+    const [added] = additions;
+    if (additions.length !== 1 || !added || !plan.spans.some((span) => spanKey(span) === spanKey(added))) continue;
+    const modifiers = meaningReferences(added.surface, senses).filter((sense) =>
+      sense.family === "Kaikki" && !!sense.senseId && validReference(sense) &&
+      (sense.partOfSpeech === "adv" && normalized(sense.gloss) === "together" ||
+        sense.partOfSpeech === "prep" && spatialRelations.has(normalized(sense.gloss))));
+    if (!modifiers.length) continue;
+    return {
+      edge, added, modifiers, targets, owner: owners[0], assertion: owners[0].alternativeVerbAssertion,
+      lemmas: [...new Set(targets.map(({ lemma }) => lemma))],
+    };
+  }
+  return null;
+}
+
+function relationalActionComparison(
+  action: RecursiveFunctionalSourceSenseV0_1,
+  modifier: RecursiveFunctionalSourceSenseV0_1,
+  comparison: RecursiveFunctionalSourceSenseV0_1,
+) {
+  const definition = comparison.gloss.trim().toLowerCase().replace(/\.$/u, "");
+  if (modifier.partOfSpeech === "adv") {
+    const predicates = coordinatedBareLemmas(action.gloss, "to ");
+    // Require an explicitly attested contact action, an exact conjunction sense, and a causal result witness.
+    const contact = predicates.some((predicate) => /^(?:glue|fasten)$/u.test(predicate)) ||
+      predicates.filter((predicate) => /^(?:adhere|stick|bond|join|attach|connect)$/u.test(predicate)).length >= 2;
+    const result = /^cause to be (attached|joined|connected|fastened|bonded)$/u.exec(definition)?.[1];
+    if (contact && result) return {
+      contribution: "The added component can relate the affected entities as together.",
+      interaction: `The action “${action.gloss}” may bring affected entities together in an attachment relationship.`,
+      changedState: `The affected entities may be ${result} to one another.`,
+    };
+    return null;
+  }
+  const spatial = spatialRelations.get(normalized(modifier.gloss));
+  const [, verb, article, object] = /^to ([a-z]+) (a|an) ([a-z]+)$/u.exec(action.gloss.trim().toLowerCase()) ?? [];
+  // Match a retained action and object before the witnessed relative position, e.g. singular or plural marks.
+  const [, witnessedVerb, witnessedArticle, witnessedObject, plural, direction] =
+    /^([a-z]+) (a|an) ([a-z]+)(?: or ([a-z]+))? (above|over|below|beneath|under|underneath)(?: to [a-z ]+)?$/u.exec(definition) ?? [];
+  if (!spatial || !object || verb !== witnessedVerb || article !== witnessedArticle || object !== witnessedObject ||
+    (plural && plural !== object + "s") || !direction || spatialRelations.get(direction) !== spatial) return null;
+  return {
+    contribution: `The added component specifies a position ${spatial} the affected material.`,
+    interaction: `The action “${action.gloss}” is retained, with the ${object} placed ${spatial} the affected material.`,
+    changedState: `The ${object} may lie ${spatial} the affected material.`,
+  };
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
   linkedActivityEvidence: unknown,
+  relationalPointerEvidence: unknown,
 ): IntegratedFunctionalPartialInvestigationV0_1[] {
   const letters = [...input.word.normalize("NFC")];
   const writtenVoices = letters.flatMap((letter, position) => {
@@ -2381,6 +2487,7 @@ function buildPartialInvestigations(
     relatedPossibilityEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedPossibilityEvidence"],
     relatedActionEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedActionEvidence"],
     linkedActivity?: IntegratedFunctionalPartialInvestigationV0_1["linkedActivityEvidence"],
+    relationalPointer?: IntegratedFunctionalPartialInvestigationV0_1["relationalPointerEvidence"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2399,7 +2506,8 @@ function buildPartialInvestigations(
     results.push({ operation, components, writtenVoices, unresolvedComponents: uncovered, interaction,
       changedState, ...(relatedPossibilityEvidence ? { relatedPossibilityEvidence } : {}),
       ...(relatedActionEvidence ? { relatedActionEvidence } : {}),
-      ...(linkedActivity ? { linkedActivityEvidence: linkedActivity } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      ...(linkedActivity ? { linkedActivityEvidence: linkedActivity } : {}),
+      ...(relationalPointer ? { relationalPointerEvidence: relationalPointer } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -2484,6 +2592,35 @@ function buildPartialInvestigations(
     related && affix ? { derivedForm: related.derivedForm, citedForm: related.citedForm,
       citations: refs(related.citations), affix: refs([affix])[0]! } : undefined);
   }
+  const relational = relationalPointerEvidenceSchema.safeParse(relationalPointerEvidence);
+  const plan = relational.success ? planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word) : null;
+  const pointer = plan ? planRelationalPointerV0_1(plan, input.word, input.sourceSenses) : null;
+  if (relational.success && pointer && identityIsUnique(relational.data.actions) &&
+    identityIsUnique(relational.data.comparisons) &&
+    relational.data.actions.every((action) =>
+      action.family === "Kaikki" && action.partOfSpeech === "verb" && !!action.senseId &&
+      normalized(action.form) === normalized(pointer.assertion.form) && !action.alternativeVerbAssertion &&
+      !/\bform of\b/iu.test(action.gloss)) &&
+    relational.data.comparisons.every((row) => row.family === "OEWN" && row.partOfSpeech === "verb")) {
+    const { edge, added, modifiers, owner, assertion, targets } = pointer;
+    for (const { target, lemma } of targets) {
+      for (const comparison of relational.data.comparisons.filter((row) => row.form === lemma)) {
+        for (const action of relational.data.actions) for (const modifier of modifiers) {
+          const reading = relationalActionComparison(action, modifier, comparison);
+          if (!reading) continue;
+          add("SOURCE_LINKED_RELATIONAL_ACTION", [{
+            span: added, role: "relationship", sourceForm: modifier.form, sourceMeaning: modifier.gloss,
+            sourceReference: refs([modifier])[0]!, sourceStatus: "SOURCE_REPORTED", evidenceReference: null,
+            binding: "EXACT_WRITTEN_FORM", contributionHypothesis: reading.contribution,
+          }], reading.interaction, reading.changedState, undefined, undefined, undefined, {
+            writtenAction: edge.base, expansion: edge.expanded, owner: refs([owner])[0]!, assertion,
+            action: refs([action])[0]!, target: refs([target])[0]!, comparison: refs([comparison])[0]!,
+          });
+        }
+      }
+    }
+  }
+
   const keyed = results.map((item) => [JSON.stringify(item), item] as const)
     .sort(([a, left], [b, right]) =>
       Number(!!left.linkedActivityEvidence) - Number(!!right.linkedActivityEvidence) ||
@@ -2879,7 +3016,9 @@ export function buildIntegratedFunctionalReasoningV0_1(
     left.span.start - right.span.start || left.span.end - right.span.end ||
     left.role.localeCompare(right.role, "en"),
   ).slice(0, 48);
-  const partialInvestigations = buildPartialInvestigations(input, operations.partialComponentRecords, operations.linkedActivityEvidence);
+  const partialInvestigations = buildPartialInvestigations(
+    input, operations.partialComponentRecords, operations.linkedActivityEvidence, operations.relationalPointerEvidence,
+  );
   return {
     schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
     inputForm: input.word,

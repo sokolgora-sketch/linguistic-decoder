@@ -445,14 +445,106 @@ pinnedTest("renders separate linked conversation hypotheses and retains the writ
   expect(html).toContain("record-level (sense alignment unresolved)");
   expect(html).toContain("en-bisedoj-sq-verb-UQfd2DO0");
   expect(html).toContain("Unresolved spans: “IM” [11, 13)");
+  reading.relationalPointerEvidence = { actions: "malformed" };
+  expect(integratedReplay(payload)?.partialInvestigations).toEqual(rows);
 }, 40_000);
 
-pinnedTest("keeps BASHKËNGJIS unresolved when the written verb has only a form pointer", async () => {
+pinnedTest("investigates attachment from a form pointer while keeping the joint-activity lane separate", async () => {
   const payload = await analyzeNative("BASHKËNGJIS");
   const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
   expect(reading.partialComponentRecords).toEqual(expect.arrayContaining([expect.objectContaining({
     form: "ngjis", senses: [{ senseId: "en-ngjis-sq-verb-MNmruvW8", glosses: ["alternative form of ngjit"] }],
   })]));
   expect(reading.linkedActivityEvidence).toBeUndefined();
-  expect(reading.result.integratedFunctionalReasoning.partialInvestigations).toBeUndefined();
+  const rows = reading.result.integratedFunctionalReasoning.partialInvestigations;
+  expect(rows).toEqual([expect.objectContaining({
+    operation: "SOURCE_LINKED_RELATIONAL_ACTION",
+    interaction: "The action “to stick, glue, adhere” may bring affected entities together in an attachment relationship.",
+    changedState: "The affected entities may be attached to one another.",
+    wholeWordStatus: "UNRESOLVED",
+    claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    components: [expect.objectContaining({
+      binding: "EXACT_WRITTEN_FORM", sourceForm: "bashkë",
+      sourceReference: expect.objectContaining({ senseId: "en-bashkë-sq-adv-DCRzTXv1" }),
+    })],
+    unresolvedComponents: [{ span: { surface: "NGJIS", start: 6, end: 11, reductionIds: [] }, meaning: null }],
+    relationalPointerEvidence: expect.objectContaining({
+      owner: expect.objectContaining({ senseId: "en-ngjis-sq-verb-MNmruvW8" }),
+      action: expect.objectContaining({ form: "ngjit", senseId: "en-ngjit-sq-verb-~XJQOpnT" }),
+      target: expect.objectContaining({ senseId: "en-bashkëngjis-sq-verb-t3EN0ky9" }),
+      comparison: expect.objectContaining({ senseId: "attach%2:35:01::" }),
+    }),
+  })]);
+  expect(reading.input.sourceSenses).toEqual(expect.arrayContaining([
+    expect.objectContaining({ form: "ngjis", senseId: "00155143-v" }),
+    expect.objectContaining({ form: "bashkëngjis", senseId: "en-bashkëngjis-sq-verb-4zH1r-tT" }),
+  ]));
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+    ?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("The affected entities may be attached to one another.");
+  expect(html).toContain("en-ngjit-sq-verb-~XJQOpnT");
+}, 40_000);
+
+const integratedReplay = (payload: Awaited<ReturnType<typeof analyzeNative>>) =>
+  adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+    ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+
+pinnedTest("renders spatial placement and rejects altered replay provenance while preserving the legacy result", async () => {
+  const payload = await analyzeNative("NËNVIZOJ");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const integrated = recursive.result.integratedFunctionalReasoning;
+  const rows = integrated.partialInvestigations;
+  expect(rows).toEqual([expect.objectContaining({
+    operation: "SOURCE_LINKED_RELATIONAL_ACTION",
+    interaction: "The action “to draw a line” is retained, with the line placed beneath the affected material.",
+    changedState: "The line may lie beneath the affected material.",
+    wholeWordStatus: "UNRESOLVED",
+    components: [expect.objectContaining({
+      span: { surface: "NËN", start: 0, end: 3, reductionIds: [] },
+      sourceReference: expect.objectContaining({ senseId: "en-nën-sq-prep-12d0imA3" }),
+    })],
+    unresolvedComponents: [{ span: { surface: "VIZOJ", start: 3, end: 8, reductionIds: [] }, meaning: null }],
+    relationalPointerEvidence: expect.objectContaining({
+      owner: expect.objectContaining({ senseId: "en-vizoj-sq-verb-Gk8~teeL" }),
+      action: expect.objectContaining({ form: "vijëzoj", senseId: "en-vijëzoj-sq-verb-NZj3Aka6" }),
+      target: expect.objectContaining({ senseId: "en-nënvizoj-sq-verb-fjjRNV3d" }),
+      comparison: expect.objectContaining({ senseId: "underline%2:32:03::", recordId: "01006280-v" }),
+    }),
+  })]);
+  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([
+    expect.objectContaining({ senseId: "en-nënvizoj-sq-verb-n298aFye" }),
+  ]));
+  expect(integratedReplay(payload)?.partialInvestigations).toEqual(rows);
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("The line may lie beneath the affected material.");
+  expect(html).toContain("oewn:2025:01006280-v#underline%2:32:03::");
+
+  const proof = rows[0].relationalPointerEvidence;
+  const approvedSense = proof.action.senseId;
+  proof.action.senseId = "altered-sense";
+  const altered = integratedReplay(payload);
+  expect(altered?.partialInvestigations).toBeUndefined();
+  expect(altered?.connections).toEqual(integrated.connections);
+  proof.action.senseId = approvedSense;
+  recursive.relationalPointerEvidence = { actions: "malformed" };
+  const malformed = integratedReplay(payload);
+  expect(malformed?.partialInvestigations).toBeUndefined();
+  expect(malformed?.connections).toEqual(integrated.connections);
+  expect(malformed).toMatchObject({ status: "NULL", userDecisionPosture: "user_decides" });
+}, 40_000);
+
+pinnedTest("does not promote the separate drowning pointer to flooding, sinking or overthrow", async () => {
+  const payload = await analyzeNative("PËRMBYS");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      senseId: "en-mbys-sq-verb-K05B2S1k",
+      alternativeVerbAssertion: expect.objectContaining({ form: "mbyt" }),
+    }),
+  ]));
+  expect(recursive.relationalPointerEvidence).toBeUndefined();
+  expect(integratedReplay(payload)?.partialInvestigations).toBeUndefined();
 }, 40_000);

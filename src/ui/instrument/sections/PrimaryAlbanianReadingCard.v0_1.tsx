@@ -340,6 +340,22 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {" "}· {partial.linkedActivityEvidence.verb.locator} · {partial.linkedActivityEvidence.verb.senseId}.
                     </p>
                   ) : null}
+                  {partial.relationalPointerEvidence ? (
+                    <p className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      Written action span “{partial.relationalPointerEvidence.writtenAction.surface}”
+                      {" "}[{partial.relationalPointerEvidence.writtenAction.start}, {partial.relationalPointerEvidence.writtenAction.end}).
+                      Source-owned alternative form: {partial.relationalPointerEvidence.owner.senseId}
+                      {" "}· {partial.relationalPointerEvidence.owner.locator}
+                      {" "}· assertion #{partial.relationalPointerEvidence.assertion.sourceRelationAssertion.sourceAssertionOrdinal}
+                      {" "}→ {partial.relationalPointerEvidence.assertion.entryLocator}.
+                      Referenced action: “{partial.relationalPointerEvidence.action.form}”
+                      {" "}· {partial.relationalPointerEvidence.action.senseId} · {partial.relationalPointerEvidence.action.locator}.
+                      Expansion sense: “{partial.relationalPointerEvidence.target.gloss}”
+                      {" "}· {partial.relationalPointerEvidence.target.senseId} · {partial.relationalPointerEvidence.target.locator}.
+                      Comparative witness: “{partial.relationalPointerEvidence.comparison.gloss}”
+                      {" "}· {partial.relationalPointerEvidence.comparison.locator}.
+                    </p>
+                  ) : null}
                   {partial.relatedActionEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Nearby action: “{partial.relatedActionEvidence.verb.form}” · {partial.relatedActionEvidence.verb.gloss}
