@@ -54,6 +54,7 @@ import {
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
+  planComparativePassiveResultProbesV0_1, projectComparativePassiveResultSensesV0_1, planPassiveResultVerbLookupV0_1,
   relatedAssertionIsWellFormed,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalEmbryoDiscoveryV0_1,
@@ -63,7 +64,7 @@ import {
   lookupOewnAgentFramesServerOnlyV0_1,
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
-  lookupOewnDefinitionComparisonsServerOnlyV0_1,
+  lookupOewnDefinitionComparisonsServerOnlyV0_1, lookupOewnVerbFormsServerOnlyV0_1,
   resolveOewnArchivePathServerOnlyV0_1,
 } from "./oewnAgentFramesServerOnly.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
@@ -4188,15 +4189,22 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     boundedDirect.push(...senses.slice(0, 256 - boundedDirect.length));
   }
   const eventProbes = planComparativeActionEventProbesV0_1(plan, input.word, boundedDirect);
-  const eventArchive = eventProbes.size && boundedDirect.length < 256
+  const passiveProbes = planComparativePassiveResultProbesV0_1(plan, input.word, boundedDirect, [...eventProbes.keys()]);
+  const comparisonArchive = passiveProbes.lemmas.length && boundedDirect.length < 256
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
-  if (eventArchive) {
-    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1([...eventProbes.keys()], eventArchive);
-    const optional = projectComparativeActionEventSensesV0_1(comparisons.senses, eventProbes);
+  let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
+  if (comparisonArchive) {
+    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(passiveProbes.lemmas, comparisonArchive);
+    const events = projectComparativeActionEventSensesV0_1(comparisons.senses, eventProbes);
+    const capacity = 256 - boundedDirect.length;
+    const verbProbe = events.length < capacity ? planPassiveResultVerbLookupV0_1(comparisons.senses, passiveProbes) : null;
+    const verbForms = verbProbe ? await lookupOewnVerbFormsServerOnlyV0_1(verbProbe, comparisonArchive) : [];
+    const passive = projectComparativePassiveResultSensesV0_1(comparisons.senses, passiveProbes, verbForms);
+    const optional = [...events, ...passive.senses];
     if (optional.length) {
-      const capacity = 256 - boundedDirect.length;
       if (comparisons.capped || optional.length > capacity) sourceLimitsReached = true;
       boundedDirect.push(...optional.slice(0, capacity));
+      if (events.length < capacity) passiveResultMorphology = passive.morphology;
     }
   }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
@@ -4205,6 +4213,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     sourceSenses: boundedDirect,
     sourceLimitsReached,
     reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY,
+    ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);

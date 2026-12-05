@@ -6,6 +6,7 @@ import {
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
+  planComparativePassiveResultProbesV0_1, planPassiveResultVerbLookupV0_1, projectComparativePassiveResultSensesV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
@@ -1067,5 +1068,96 @@ describe("comparative action to event", () => {
     const local = input(word, [action, event, sourceSense("balkje", "noun", "birth", 1), sourceSense("balkje", "noun", "birthplace", 2)]);
     expect([...planComparativeActionEventProbesV0_1(planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!, word, local.sourceSenses).keys()])
       .toEqual(["loss", "birth"]);
+  });
+});
+
+describe("comparative passive results", () => {
+  const word = "BALKJE";
+  const choice = {
+    family: "OEWN" as const, form: "choice", partOfSpeech: "noun", recordId: "05798247-n",
+    locator: "oewn:2025:05798247-n#choice%1:09:00::", senseId: "choice%1:09:00::",
+    senseOrdinal: 0, glossOrdinal: 0, gloss: "the person or thing chosen or selected",
+  };
+  const grammar = {
+    family: "OEWN", lemma: "choose", form: "chosen", formOrdinal: 1,
+    locator: "oewn:2025:entries-c.json#/choose/v/form/1",
+  };
+  function setup(actionGloss = "to choose", nounGloss = "choice, selection") {
+    const local = input(word, [sourceSense("balk", "verb", actionGloss), sourceSense("balkje", "noun", nounGloss)]);
+    const planner = planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!;
+    const events = planComparativeActionEventProbesV0_1(planner, word, local.sourceSenses);
+    const plan = planComparativePassiveResultProbesV0_1(planner, word, local.sourceSenses, [...events.keys()]);
+    return { local, plan };
+  }
+
+  test("combines coordinated glosses with attested irregular morphology and an affected entity", () => {
+    const { local, plan } = setup();
+    expect(plan.lemmas).toEqual(["choice", "selection"]);
+    expect(planPassiveResultVerbLookupV0_1([choice], plan)).toBe("choose");
+    const { senses, morphology } = projectComparativePassiveResultSensesV0_1([choice], plan, [
+      { ...grammar, form: "chose", formOrdinal: 0, locator: "oewn:2025:entries-c.json#/choose/v/form/0" }, grammar,
+    ]);
+    expect(morphology).toEqual(grammar);
+    const payload = { ...local, sourceSenses: [...local.sourceSenses, ...senses], passiveResultMorphology: morphology };
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(payload)!;
+    expect(result.alternatives[0]).toMatchObject({
+      status: "PARTIAL_CHAIN",
+      steps: [{
+        transformation: "the noun may name the entity affected by the action",
+        comparativeGrammarEvidence: grammar,
+        sourceReferences: expect.arrayContaining([choice]),
+        addedComponents: [expect.objectContaining({ independentMeaning: null, sourceMeanings: [] })],
+      }],
+    });
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(payload)).toEqual(result);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...payload, passiveResultMorphology: undefined })?.alternatives).toEqual([]);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({
+      ...payload, passiveResultMorphology: { ...morphology!, locator: "invalid" },
+    })?.alternatives).toEqual([]);
+  });
+
+  test("uses the state reading of a coordinated action without an extra verb read", () => {
+    const { local, plan } = setup("to bind, connect, tie, fasten", "connection");
+    const state = { ...choice, form: "connection", senseId: "connection%1:26:00::", recordId: "14442568-n",
+      locator: "oewn:2025:14442568-n#connection%1:26:00::", gloss: "the state of being connected" };
+    expect(planPassiveResultVerbLookupV0_1([state], plan)).toBeNull();
+    const { senses, morphology } = projectComparativePassiveResultSensesV0_1([state], plan, []);
+    expect(morphology).toBeUndefined();
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({
+      ...local, sourceSenses: [...local.sourceSenses, ...senses],
+    })?.alternatives[0]?.steps[0]?.transformation)
+      .toBe("an action may leave an entity or relationship in the compared condition");
+  });
+
+  test.each([
+    "one of a number of things from which only one can be chosen",
+    "an instrumentality that connects",
+    "an open or empty space in or between things",
+    "the rising of the sun",
+    "the person or thing choosing",
+    "the person or thing chosen by the winner",
+    "the person or thing chose",
+  ])("rejects an incompatible comparative definition: %s", (gloss) => {
+    const { plan } = setup();
+    expect(projectComparativePassiveResultSensesV0_1([{ ...choice, gloss }], plan, [grammar]).senses).toEqual([]);
+  });
+
+  test("rejects missing, incorrect or mislocated inflection and noun evidence", () => {
+    const { plan } = setup();
+    expect(projectComparativePassiveResultSensesV0_1([choice], plan, []).senses).toEqual([]);
+    expect(projectComparativePassiveResultSensesV0_1([choice], plan, [{ ...grammar, form: "chose" }]).senses).toEqual([]);
+    expect(projectComparativePassiveResultSensesV0_1([choice], plan, [{ ...grammar, formOrdinal: 0 }]).senses).toEqual([]);
+    expect(projectComparativePassiveResultSensesV0_1([{ ...choice, locator: "wrong" }], plan, [grammar]).senses).toEqual([]);
+    expect(projectComparativePassiveResultSensesV0_1([choice], setup("to choose (in an election)").plan, [grammar]).senses).toEqual([]);
+    expect(projectComparativePassiveResultSensesV0_1([choice], setup("to be chosen").plan, [grammar]).senses).toEqual([]);
+  });
+
+  test("keeps existing event probes ahead of extra noun alternatives under the shared cap", () => {
+    const { plan } = setup("to choose", "choice, selection, preference");
+    expect(planComparativePassiveResultProbesV0_1(
+      planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!, word,
+      setup("to choose", "choice, selection, preference").local.sourceSenses, ["election"],
+    ).lemmas).toEqual(["election", "choice"]);
+    expect(plan.lemmas).toHaveLength(2);
   });
 });

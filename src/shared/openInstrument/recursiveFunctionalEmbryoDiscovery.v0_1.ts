@@ -98,12 +98,24 @@ const familyComparisonSchema = z.object({
   pairs: z.array(comparisonPairSchema).max(MAX_RECURSIVE_FAMILY_PAIRS_V0_1),
 }).strict();
 
+const passiveMorphologySchema = z.object({
+  family: z.literal("OEWN"),
+  lemma: z.string().regex(/^[a-z]{2,32}$/u),
+  form: z.string().regex(/^[a-z]{2,30}en$/u),
+  formOrdinal: z.number().int().min(0).max(7),
+  locator: z.string().max(96),
+}).strict().refine(({ lemma, form, formOrdinal, locator }) =>
+  lemma !== form && locator === `oewn:2025:entries-${lemma[0]}.json#/${lemma}/v/form/${formOrdinal}`);
+
+type PassiveMorphology = z.infer<typeof passiveMorphologySchema>;
+
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   word: z.string().min(4).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
   sourceSenses: z.array(sourceReferenceSchema).max(MAX_RECURSIVE_SOURCE_SENSES_V0_1),
   sourceLimitsReached: z.boolean(),
   reasoningPolicy: z.literal(THREE_STEP_RECURSIVE_REASONING_POLICY).optional(),
+  passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.extend({
@@ -184,6 +196,7 @@ export type RecursiveFunctionalEmbryoStepV0_1 = Readonly<{
   }>[];
   sourceReferences: readonly RecursiveFunctionalSourceReferenceV0_1[];
   sourceRelationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[];
+  comparativeGrammarEvidence?: PassiveMorphology;
   senseRelationshipStatus: "SUPPORTED_EXPLORATORY" | "UNRESOLVED";
   claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS";
 }>;
@@ -679,6 +692,7 @@ type TransformationV0_1 = Readonly<{
   supportingSenses: readonly RecursiveFunctionalSourceSenseV0_1[];
   relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[];
   relationshipStatus: "SUPPORTED_EXPLORATORY" | "UNRESOLVED";
+  comparativeGrammarEvidence?: PassiveMorphology;
   develop?: (base: string) => string;
   retainedProperty?: string;
   contributionIsContextualOnly?: true;
@@ -769,6 +783,110 @@ export function projectComparativeActionEventSensesV0_1(
   return [...unique.values()].slice(0, 16);
 }
 
+const COMPARATIVE_PASSIVE_STATE = "an action may leave an entity or relationship in the compared condition";
+const COMPARATIVE_PASSIVE_ENTITY = "the noun may name the entity affected by the action";
+
+function isLocalComparativeTransformation(label: string) {
+  return label === COMPARATIVE_ACTION_EVENT || label === COMPARATIVE_PASSIVE_STATE || label === COMPARATIVE_PASSIVE_ENTITY;
+}
+
+function coordinatedBareLemmas(gloss: string, prefix: string): string[] {
+  const fragments = gloss.trim().toLowerCase().split(/,\s*/u);
+  if (!fragments[0]?.startsWith(prefix) || fragments.length > 6) return [];
+  fragments[0] = fragments[0].slice(prefix.length);
+  return fragments.every((fragment) => /^[a-z]{2,32}$/u.test(fragment) &&
+    !/(?:ly|ing)$/u.test(fragment) && !/^(?:not|never|only|be|get)$/u.test(fragment)) ? fragments : [];
+}
+
+function passiveResultDefinition(gloss: string) {
+  const text = gloss.trim().toLowerCase();
+  const state = /^(?:the|a) (?:state|condition) of being ([a-z]+)\.?$/u.exec(text)?.[1];
+  if (state) return { kind: "STATE" as const, forms: [state] };
+  const entity = /^(?:the|a) (?:person or thing|person|thing|object|entity) (?:(?:that has been|that was) )?([a-z]+)(?: or ([a-z]+))?\.?$/u.exec(text);
+  return entity ? { kind: "ENTITY" as const, forms: [entity[1]!, ...(entity[2] ? [entity[2]] : [])] } : null;
+}
+
+function passiveMatch(
+  forms: readonly string[],
+  lemmas: readonly string[],
+  morphology?: PassiveMorphology,
+): { grammar?: PassiveMorphology } | null {
+  // Cover only ordinary unmodified stems. A passive frame must still attest
+  // the shape in context. Do not treat the OEWN form list as tagged morphology.
+  if (lemmas.some((lemma) => !lemma.endsWith("e") && forms.includes(lemma + "ed"))) return {};
+  return morphology && lemmas.includes(morphology.lemma) && forms.includes(morphology.form)
+    ? { grammar: morphology } : null;
+}
+
+export function planComparativePassiveResultProbesV0_1(
+  plan: RecursiveFunctionalEmbryoPlanV0_1,
+  word: string,
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+  eventLemmas: readonly string[],
+) {
+  const length = [...word.normalize("NFC")].length;
+  const bases = new Set(plan.edges.filter(({ expanded }) => expanded.start === 0 && expanded.end === length)
+    .map(({ base }) => normalized(base.surface)));
+  const actions = [...new Set(senses.filter(({ family, senseId, partOfSpeech, form }) =>
+    family === "Kaikki" && senseId && partOfSpeech === "verb" && bases.has(normalized(form)),
+  ).flatMap(({ gloss }) => coordinatedBareLemmas(gloss, "to ")))];
+  const lemmas = new Set(eventLemmas);
+  const passiveLemmas = new Set<string>();
+  if (actions.length) for (const sense of senses) {
+    if (sense.family !== "Kaikki" || !sense.senseId || sense.partOfSpeech !== "noun" ||
+        normalized(sense.form) !== normalized(word)) continue;
+    for (const lemma of coordinatedBareLemmas(sense.gloss, "")) {
+      if (!lemmas.has(lemma) && lemmas.size >= 2) continue;
+      lemmas.add(lemma);
+      passiveLemmas.add(lemma);
+    }
+  }
+  return { lemmas: [...lemmas], passiveLemmas, actions };
+}
+
+export function planPassiveResultVerbLookupV0_1(
+  rows: readonly GeneralizedSourceSenseV0_1[],
+  plan: ReturnType<typeof planComparativePassiveResultProbesV0_1>,
+): string | null {
+  // Only a well-formed passive frame with an unresolved -en form may justify
+  // the single extra lookup. The archive must link the token to the local lemma.
+  const candidates = rows.flatMap((row) => {
+    if (row.family !== "OEWN" || row.partOfSpeech !== "noun" || !plan.passiveLemmas.has(row.form)) return [];
+    const frame = passiveResultDefinition(row.gloss);
+    if (!frame || passiveMatch(frame.forms, plan.actions)) return [];
+    return frame.forms.filter((form) => /en$/u.test(form));
+  });
+  return candidates.length ? plan.actions.find((lemma) =>
+    candidates.some((form) => form !== lemma && form.slice(0, 2) === lemma.slice(0, 2))) ?? null : null;
+}
+
+export function projectComparativePassiveResultSensesV0_1(
+  rows: readonly GeneralizedSourceSenseV0_1[],
+  plan: ReturnType<typeof planComparativePassiveResultProbesV0_1>,
+  verbForms: readonly unknown[],
+) {
+  const grammar = verbForms.flatMap((row) => {
+    const parsed = passiveMorphologySchema.safeParse(row);
+    return parsed.success ? [parsed.data] : [];
+  });
+  let morphology: PassiveMorphology | undefined;
+  const unique = new Map<string, RecursiveFunctionalSourceSenseV0_1>();
+  for (const row of rows) {
+    if (row.family !== "OEWN" || row.partOfSpeech !== "noun" || !plan.passiveLemmas.has(row.form)) continue;
+    const frame = passiveResultDefinition(row.gloss);
+    if (!frame) continue;
+    const proof = morphology ?? grammar.find((form) => frame.forms.includes(form.form) && plan.actions.includes(form.lemma));
+    const match = passiveMatch(frame.forms, plan.actions, proof);
+    if (!match) continue;
+    const parsed = sourceReferenceSchema.safeParse({ ...row, synonyms: [], relatedForms: [] });
+    if (!parsed.success || !validReference(parsed.data)) continue;
+    const key = sourceSenseKey(parsed.data);
+    if (!unique.has(key)) unique.set(key, parsed.data);
+    morphology ??= match.grammar;
+  }
+  return { senses: [...unique.values()].slice(0, 16), morphology };
+}
+
 function inferTransformation(
   base: RecursiveFunctionalSourceSenseV0_1,
   expanded: RecursiveFunctionalSourceSenseV0_1,
@@ -777,6 +895,7 @@ function inferTransformation(
   relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[],
   expandsToWholeWord: boolean,
   allowPlacementChange = false,
+  passiveMorphology?: PassiveMorphology,
 ) : TransformationV0_1 | null {
   const baseText = sourceContext(base);
   const expandedText = sourceContext(expanded);
@@ -820,6 +939,24 @@ function inferTransformation(
         "SUPPORTED_EXPLORATORY", [witness]),
       contributionIsContextualOnly: true,
     };
+    const active = coordinatedBareLemmas(base.gloss, "to ");
+    const nouns = coordinatedBareLemmas(expanded.gloss, "");
+    for (const candidate of all) {
+      if (candidate.family !== "OEWN" || candidate.partOfSpeech !== "noun" ||
+          !nouns.includes(candidate.form) || !validReference(candidate)) continue;
+      const frame = passiveResultDefinition(candidate.gloss);
+      const match = frame && passiveMatch(frame.forms, active, passiveMorphology);
+      if (!frame || !match) continue;
+      const isState = frame.kind === "STATE";
+      return {
+        ...evidence(isState ? COMPARATIVE_PASSIVE_STATE : COMPARATIVE_PASSIVE_ENTITY,
+          isState ? "the expansion may describe the condition associated with the action" :
+            "the expansion may refer to the entity in the affected role",
+          "SUPPORTED_EXPLORATORY", [candidate]),
+        contributionIsContextualOnly: true,
+        ...(match.grammar ? { comparativeGrammarEvidence: match.grammar } : {}),
+      };
+    }
   }
 
   if (basePos === "adj" && expandedPos === "verb" &&
@@ -1262,7 +1399,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       const relationEvidence = relationEvidenceForPair(base, expanded);
       const expandsToWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
       const transformation = inferTransformation(base, expanded, addedSenses.flat(),
-        allSenses, relationEvidence, expandsToWholeWord, threeStep && additions.length === 1);
+        allSenses, relationEvidence, expandsToWholeWord, threeStep && additions.length === 1, input.passiveResultMorphology);
       if (!transformation) continue;
       const displayedAddedSenses = addedSenses.map((senses) => transformation.contributionIsContextualOnly
         ? [] : relevantComponentSenses(senses, base, expanded, transformation));
@@ -1310,6 +1447,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
         addedComponents: addedComponentResults,
         sourceReferences: refs(used),
         sourceRelationEvidence: transformation.relationEvidence,
+        ...(transformation.comparativeGrammarEvidence ? { comparativeGrammarEvidence: transformation.comparativeGrammarEvidence } : {}),
         senseRelationshipStatus: transformation.relationshipStatus,
         claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
       });
@@ -1329,7 +1467,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   // Keep comparative event readings local to this exact pair. They do not
   // compete with existing complete chains or supply evidence for onward joins.
   const firstSteps = orderedSteps.filter((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" &&
-    step.transformation !== COMPARATIVE_ACTION_EVENT);
+    !isLocalComparativeTransformation(step.transformation));
   const lastSteps = firstSteps.filter(({ to }) => to.start === rootSpan.start && to.end === rootSpan.end);
   const canJoin = (first: RecursiveFunctionalEmbryoStepV0_1, second: RecursiveFunctionalEmbryoStepV0_1) =>
     spanKey(first.to) === spanKey(second.from) &&
@@ -1418,11 +1556,11 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     Number(isSpecific(step)) * 2 +
     Number(step.baseSense.family === step.expandedSense.family);
   const partialPriority = (step: RecursiveFunctionalEmbryoStepV0_1) =>
-    step.transformation === COMPARATIVE_ACTION_EVENT ? 1 :
+    isLocalComparativeTransformation(step.transformation) ? 1 :
       step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" ? 2 : 0;
-  const hasComparativeEvent = edgeSteps.some((step) => step.transformation === COMPARATIVE_ACTION_EVENT);
+  const hasLocalComparative = edgeSteps.some((step) => isLocalComparativeTransformation(step.transformation));
   const orderedPartials = [...orderedSteps].sort((a, b) =>
-    (hasComparativeEvent ? partialPriority(b) - partialPriority(a) : 0) || partialScore(b) - partialScore(a));
+    (hasLocalComparative ? partialPriority(b) - partialPriority(a) : 0) || partialScore(b) - partialScore(a));
   for (const step of orderedPartials) {
     const key = sourceSensePairKey(step.baseSense,
       step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to);

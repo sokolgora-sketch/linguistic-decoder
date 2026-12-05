@@ -37,7 +37,7 @@ export async function resolveOewnArchivePathServerOnlyV0_1(): Promise<string | n
 
 type LexicalEntries = Record<string, {
   n?: { sense?: { id: string; synset: string }[] };
-  v?: { sense?: { id: string; synset: string }[] };
+  v?: { sense?: { id: string; synset: string }[]; form?: string[] };
 }>;
 type DefinitionSynsets = Record<string, { definition?: string[] }>;
 type FrameLookup = (glosses: readonly string[]) => Promise<OewnAgentFrameV0_1[]>;
@@ -47,11 +47,19 @@ type OewnDefinitionComparisons = Readonly<{
   senses: GeneralizedSourceSenseV0_1[];
   capped: boolean;
 }>;
+export type OewnVerbFormV0_1 = Readonly<{
+  family: "OEWN";
+  lemma: string;
+  form: string;
+  formOrdinal: number;
+  locator: string;
+}>;
 type OewnLookups = Readonly<{
   agent: FrameLookup;
   cognitive: CognitiveFrameLookup;
   composition: CompositionLookup;
   definitions: (lemmas: readonly string[]) => Promise<OewnDefinitionComparisons>;
+  verbForms: (lemma: string) => Promise<OewnVerbFormV0_1[]>;
 }>;
 
 // WordNet lexicographer file numbers 03–43, in sense-key order.
@@ -204,7 +212,17 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
       }
       return { senses: results, capped };
     };
-    return { agent, cognitive, composition, definitions };
+    const verbForms: OewnLookups["verbForms"] = async (lemma) => {
+      if (!/^[a-z]{2,32}$/u.test(lemma)) return [];
+      const initial = lemma[0]!;
+      const forms = (await lexicalEntry(lemma, initial))?.v?.form;
+      if (!Array.isArray(forms) || forms.length > 8) return [];
+      return forms.flatMap((form, formOrdinal) => typeof form === "string" && /^[a-z]{2,32}$/u.test(form)
+        ? [{ family: "OEWN", lemma, form, formOrdinal,
+          locator: `oewn:2025:entries-${initial}.json#/${lemma}/v/form/${formOrdinal}` }]
+        : []);
+    };
+    return { agent, cognitive, composition, definitions, verbForms };
   } catch {
     return null;
   }
@@ -276,5 +294,18 @@ export async function lookupOewnDefinitionComparisonsServerOnlyV0_1(
     return lookups ? await lookups.definitions(lemmas) : unavailable;
   } catch {
     return unavailable;
+  }
+}
+
+export async function lookupOewnVerbFormsServerOnlyV0_1(
+  lemma: string,
+  archivePath: string,
+): Promise<OewnVerbFormV0_1[]> {
+  if (!isAbsolute(archivePath) || !/^[a-z]{2,32}$/u.test(lemma)) return [];
+  if (cached?.path !== archivePath) cached = { path: archivePath, lookup: openFrameLookup(archivePath) };
+  try {
+    return await (await cached.lookup)?.verbForms(lemma) ?? [];
+  } catch {
+    return [];
   }
 }
