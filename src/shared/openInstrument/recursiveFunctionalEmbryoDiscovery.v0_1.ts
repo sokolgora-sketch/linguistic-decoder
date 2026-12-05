@@ -81,6 +81,14 @@ const sourceReferenceSchema = z.object({
   relatedForms: z.array(recursiveRelatedFormSchemaV0_1).max(MAX_RECURSIVE_RELATED_FORMS_V0_1),
 }).strict();
 
+const linkedActivityEvidenceSchema = z.object({
+  noun: sourceReferenceSchema,
+  assertion: recursiveRelatedFormSchemaV0_1,
+  verb: sourceReferenceSchema,
+}).strict();
+
+export type LinkedActivityEvidenceV0_1 = z.infer<typeof linkedActivityEvidenceSchema>;
+
 const spanSchema = z.object({
   surface: z.string().min(1).max(80),
   start: z.number().int().nonnegative().max(80),
@@ -270,6 +278,11 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION";
+  linkedActivityEvidence?: Readonly<{
+    noun: RecursiveFunctionalSourceReferenceV0_1;
+    assertion: LinkedActivityEvidenceV0_1["assertion"];
+    verb: RecursiveFunctionalSourceReferenceV0_1;
+  }>;
   relatedActionEvidence?: Readonly<{
     binding: "NEARBY_LEXICAL_PROBE";
     owner: RecursiveFunctionalSourceReferenceV0_1;
@@ -477,6 +490,34 @@ export function relatedAssertionIsWellFormed(
   }
   return assertion.sourceSenseIdentityStatus === "UNKNOWN_OR_NULL" &&
     assertion.sourceSenseId === null && assertion.sourceSenseOrdinal === null;
+}
+
+function linkedActivityAction(nounGloss: string, verbGloss: string): string | undefined {
+  const noun = nounGloss.trim().toLowerCase();
+  const ending = ["ation", "ition", "ion", "ment", "ing"].find((suffix) => noun.endsWith(suffix));
+  const stem = ending ? noun.slice(0, -ending.length) : "";
+  // The relation nominates the verb, while an overt action nominalization
+  // corroborates the selected sense. Neither witness is sufficient alone.
+  if (!/^[a-z]{4,}$/u.test(stem) || /\b(?:not|never|without|only|figuratively|form of)\b/iu.test(verbGloss)) return undefined;
+  const clauses = verbGloss.trim().toLowerCase().split(/,\s*/u);
+  if (!clauses[0]?.startsWith("to ")) return undefined;
+  return clauses.map((clause) => clause.replace(/^to /u, ""))
+    .find((clause) => /^[a-z]{4,}$/u.test(clause) && (clause === stem || clause === stem + "e"));
+}
+
+export function validatedLinkedActivityV0_1(value: unknown) {
+  const parsed = linkedActivityEvidenceSchema.safeParse(value);
+  if (!parsed.success) return null;
+  const { noun, verb, assertion } = parsed.data;
+  if (noun.family !== "Kaikki" || verb.family !== "Kaikki" || noun.partOfSpeech !== "noun" || verb.partOfSpeech !== "verb" ||
+      !noun.senseId || !verb.senseId || !validReference(noun) || !validReference(verb) ||
+      assertion.relation !== "SOURCE_DERIVED_FORM" || !relatedAssertionIsWellFormed(noun, assertion) ||
+      (assertion.sourceRelationAssertion.assertionScope !== "SOURCE_RECORD" &&
+        assertion.sourceRelationAssertion.sourceSenseIdentityStatus !== "VERIFIED") ||
+      !noun.relatedForms.some((relation) => JSON.stringify(relation) === JSON.stringify(assertion)) ||
+      normalized(assertion.form) !== normalized(verb.form) || normalized(noun.form) === normalized(verb.form)) return null;
+  const action = linkedActivityAction(noun.gloss, verb.gloss);
+  return action ? { noun, verb, assertion, action } : null;
 }
 
 function validReference(source: RecursiveFunctionalSourceReferenceV0_1) {
@@ -2006,6 +2047,7 @@ type IntegratedOperationBundleV0_1 = Readonly<{
   independentComposition?: unknown;
   independentCompositionInput?: unknown;
   partialComponentRecords?: unknown;
+  linkedActivityEvidence?: unknown;
   nativeDomainToAgent?: unknown;
   nativeDomainToAgentSourceDerivedInput?: unknown;
   nativeDomainToAgentComponentReading?: unknown;
@@ -2323,6 +2365,7 @@ export function planRelatedPossibilityActionsV0_1(
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
+  linkedActivityEvidence: unknown,
 ): IntegratedFunctionalPartialInvestigationV0_1[] {
   const letters = [...input.word.normalize("NFC")];
   const writtenVoices = letters.flatMap((letter, position) => {
@@ -2337,6 +2380,7 @@ function buildPartialInvestigations(
     changedState: string | null,
     relatedPossibilityEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedPossibilityEvidence"],
     relatedActionEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedActionEvidence"],
+    linkedActivity?: IntegratedFunctionalPartialInvestigationV0_1["linkedActivityEvidence"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2354,7 +2398,8 @@ function buildPartialInvestigations(
     gap(cursor, letters.length);
     results.push({ operation, components, writtenVoices, unresolvedComponents: uncovered, interaction,
       changedState, ...(relatedPossibilityEvidence ? { relatedPossibilityEvidence } : {}),
-      ...(relatedActionEvidence ? { relatedActionEvidence } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      ...(relatedActionEvidence ? { relatedActionEvidence } : {}),
+      ...(linkedActivity ? { linkedActivityEvidence: linkedActivity } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -2384,8 +2429,22 @@ function buildPartialInvestigations(
     sourceStatus: "SOURCE_REPORTED", evidenceReference: null, contributionHypothesis,
     binding: normalized(surface) === normalized(record.form) ? "EXACT_WRITTEN_FORM" : "NEARBY_LEXICAL_PROBE",
   });
-  for (const { modifier, activity, temporal } of investigateLocalJointActivityV0_1(input.word, partialComponentRecords)) {
+  const linked = validatedLinkedActivityV0_1(linkedActivityEvidence);
+  for (const { modifier, activity, temporal, sourceLinked } of
+      investigateLocalJointActivityV0_1(input.word, partialComponentRecords, linked?.noun)) {
     const contribution = temporal ? "Relate occasions by time." : "Relate participants through what they do.";
+    if (sourceLinked && linked) {
+      add("JOINT_PARTICIPATION", [
+        component(modifier, temporal ? "temporal modifier" : "joint modifier", contribution),
+        component(activity, "nearby activity noun", `Investigate “${activity.gloss}” through the independently reported action “${linked.verb.gloss}”.`),
+      ], temporal
+        ? `Participants may ${linked.action} at the same time. Their activities can remain independent.`
+        : `Participants may ${linked.action} together and coordinate their contributions to the activity.`,
+      null, undefined, undefined, {
+        noun: refs([linked.noun])[0]!, assertion: linked.assertion, verb: refs([linked.verb])[0]!,
+      });
+      continue;
+    }
     add("JOINT_PARTICIPATION", [
       component(modifier, temporal ? "temporal modifier" : "joint modifier", contribution),
       component(activity, "possible activity", `The activity may draw on “${activity.gloss}”.`),
@@ -2427,6 +2486,7 @@ function buildPartialInvestigations(
   }
   const keyed = results.map((item) => [JSON.stringify(item), item] as const)
     .sort(([a, left], [b, right]) =>
+      Number(!!left.linkedActivityEvidence) - Number(!!right.linkedActivityEvidence) ||
       Number(left.operation === "ABSENCE_OF_POSSIBLE_ACTION") - Number(right.operation === "ABSENCE_OF_POSSIBLE_ACTION") ||
       (a < b ? -1 : a > b ? 1 : 0));
   return [...new Map(keyed).values()].slice(0, 24);
@@ -2819,7 +2879,7 @@ export function buildIntegratedFunctionalReasoningV0_1(
     left.span.start - right.span.start || left.span.end - right.span.end ||
     left.role.localeCompare(right.role, "en"),
   ).slice(0, 48);
-  const partialInvestigations = buildPartialInvestigations(input, operations.partialComponentRecords);
+  const partialInvestigations = buildPartialInvestigations(input, operations.partialComponentRecords, operations.linkedActivityEvidence);
   return {
     schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
     inputForm: input.word,

@@ -327,6 +327,19 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.linkedActivityEvidence ? (
+                    <p className="mt-1 text-xs [overflow-wrap:anywhere]">
+                      Nearby activity noun: “{partial.linkedActivityEvidence.noun.form}”
+                      {" "}· {partial.linkedActivityEvidence.noun.locator} · {partial.linkedActivityEvidence.noun.senseId}.
+                      Source relation: {partial.linkedActivityEvidence.assertion.relation} ·
+                      {" "}{partial.linkedActivityEvidence.assertion.sourceRelationAssertion.assertionScope === "SOURCE_RECORD"
+                        ? "record-level (sense alignment unresolved)" : "verified sense-owned"}
+                      {" "}· assertion #{partial.linkedActivityEvidence.assertion.sourceRelationAssertion.sourceAssertionOrdinal}
+                      {" "}→ {partial.linkedActivityEvidence.assertion.entryLocator}.
+                      Related verb: “{partial.linkedActivityEvidence.verb.form}” · {partial.linkedActivityEvidence.verb.gloss}
+                      {" "}· {partial.linkedActivityEvidence.verb.locator} · {partial.linkedActivityEvidence.verb.senseId}.
+                    </p>
+                  ) : null}
                   {partial.relatedActionEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Nearby action: “{partial.relatedActionEvidence.verb.form}” · {partial.relatedActionEvidence.verb.gloss}

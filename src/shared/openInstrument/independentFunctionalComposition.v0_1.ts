@@ -138,7 +138,7 @@ function activityReadings(
   });
 }
 
-export function investigateLocalJointActivityV0_1(word: string, evidence: unknown) {
+function localJointActivityCandidates(word: string, evidence: unknown) {
   if (!Array.isArray(evidence) || evidence.length > 64) return [];
   const sources = evidence.flatMap((row) => {
     const parsed = partialCompositionRecord.safeParse(row);
@@ -164,18 +164,46 @@ export function investigateLocalJointActivityV0_1(word: string, evidence: unknow
       .filter(({ gloss }) => local(gloss) &&
         (jointnessKind(gloss) !== null || /^simultaneously$/iu.test(gloss.trim()))).slice(0, 8);
     if (!modifiers.length) return [];
-    const activities = activityReadings(right, forForm).filter(({ record, gloss, terms, senseOrdinal }) =>
+    const eligible = activityReadings(right, forForm).filter(({ record, gloss, senseOrdinal }) =>
       local(gloss) && record.senses[senseOrdinal]?.senseId &&
-      !/\b(?:not|without|alternative form|chemical element)\b/iu.test(gloss) &&
-      (record.partOfSpeech === "verb" || terms.some((term) =>
-        /^(?:work|labou?r|job|activity|action|live|practice|process|exercise|movement)$/u.test(term))),
-    ).slice(0, 8);
-    return modifiers.flatMap((modifier) =>
-      activities.map((activity) => ({
+      !/\b(?:not|without|alternative form|chemical element)\b/iu.test(gloss));
+    const direct = eligible.filter(({ record, terms }) => record.partOfSpeech === "verb" || terms.some((term) =>
+      /^(?:work|labou?r|job|activity|action|live|practice|process|exercise|movement)$/u.test(term))).slice(0, 8);
+    const nearby = direct.length ? [] : eligible.filter(({ record, covered }) => record.partOfSpeech === "noun" &&
+      independentCompositionFormKeyV0_1(record.form) !== independentCompositionFormKeyV0_1([...right].slice(0, covered).join("")));
+    return [{ modifiers, direct, nearby, left, right, end }];
+  });
+}
+
+type ActivityNounIdentity = Readonly<{
+  recordId: string;
+  senseId: string | null;
+  senseOrdinal: number;
+  glossOrdinal: number;
+  gloss: string;
+}>;
+
+export function planLocalLinkedActivityNounsV0_1(word: string, evidence: unknown): ActivityNounIdentity[] {
+  return localJointActivityCandidates(word, evidence).flatMap(({ modifiers, nearby }) =>
+    modifiers.some(({ record, senseOrdinal }) => record.senses[senseOrdinal]?.senseId)
+      ? nearby.map(({ record, gloss, senseOrdinal, glossOrdinal }) => ({
+        recordId: record.sourceRecordId, senseId: record.senses[senseOrdinal]!.senseId, senseOrdinal, glossOrdinal, gloss,
+      })) : []);
+}
+
+export function investigateLocalJointActivityV0_1(word: string, evidence: unknown, linkedNoun?: ActivityNounIdentity) {
+  return localJointActivityCandidates(word, evidence).flatMap(({ modifiers, direct, nearby, left, right, end }) => {
+    const fallback = linkedNoun && nearby.find(({ record, gloss, senseOrdinal, glossOrdinal }) =>
+      record.sourceRecordId === linkedNoun.recordId && record.senses[senseOrdinal]?.senseId === linkedNoun.senseId &&
+      senseOrdinal === linkedNoun.senseOrdinal && glossOrdinal === linkedNoun.glossOrdinal && gloss === linkedNoun.gloss);
+    const activities = fallback ? [fallback] : direct;
+    return modifiers.filter(({ record, senseOrdinal }) => !fallback || !!record.senses[senseOrdinal]?.senseId)
+      .flatMap((modifier) => activities.map((activity) => ({
         modifier: { ...modifier, surface: left, start: 0, end },
         activity: { ...activity, surface: [...right].slice(0, activity.covered).join(""),
           start: end, end: end + activity.covered },
         temporal: /^simultaneously$/iu.test(modifier.gloss.trim()),
+        sourceLinked: !!fallback,
       })));
   });
 }

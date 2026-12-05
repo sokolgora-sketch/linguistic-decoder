@@ -404,3 +404,55 @@ comparativePinnedTest.each([
   expect(adaptAnalysisToTelemetryVM(altered).motivationDiscoveryV0_2?.value?.albanianLexicalReading
     ?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toBeUndefined();
 }, 40_000);
+
+pinnedTest("renders separate linked conversation hypotheses and retains the written gap in BASHKËBISEDIM", async () => {
+  const payload = await analyzeNative("BASHKËBISEDIM");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const rows = reading.result.integratedFunctionalReasoning.partialInvestigations;
+  expect(rows).toHaveLength(2);
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      interaction: "Participants may converse together and coordinate their contributions to the activity.",
+    }),
+    expect.objectContaining({
+      interaction: "Participants may converse at the same time. Their activities can remain independent.",
+    }),
+  ]));
+  for (const row of rows) {
+    expect(row).toMatchObject({
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      wholeWordStatus: "UNRESOLVED",
+      changedState: null,
+      components: [
+        { span: { surface: "BASHKË", start: 0, end: 6 }, binding: "EXACT_WRITTEN_FORM" },
+        { span: { surface: "BISED", start: 6, end: 11 }, sourceForm: "bisedë", binding: "NEARBY_LEXICAL_PROBE" },
+      ],
+      unresolvedComponents: [{ span: { surface: "IM", start: 11, end: 13 }, meaning: null }],
+      linkedActivityEvidence: {
+        noun: { form: "bisedë", senseId: "en-bisedë-sq-noun-izTbwsBe" },
+        assertion: {
+          form: "bisedoj", relation: "SOURCE_DERIVED_FORM",
+          sourceRelationAssertion: { assertionScope: "SOURCE_RECORD", sourceSenseId: null },
+        },
+        verb: { form: "bisedoj", senseId: "en-bisedoj-sq-verb-UQfd2DO0", gloss: "to talk, to converse" },
+      },
+    });
+  }
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+    ?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("record-level (sense alignment unresolved)");
+  expect(html).toContain("en-bisedoj-sq-verb-UQfd2DO0");
+  expect(html).toContain("Unresolved spans: “IM” [11, 13)");
+}, 40_000);
+
+pinnedTest("keeps BASHKËNGJIS unresolved when the written verb has only a form pointer", async () => {
+  const payload = await analyzeNative("BASHKËNGJIS");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(reading.partialComponentRecords).toEqual(expect.arrayContaining([expect.objectContaining({
+    form: "ngjis", senses: [{ senseId: "en-ngjis-sq-verb-MNmruvW8", glosses: ["alternative form of ngjit"] }],
+  })]));
+  expect(reading.linkedActivityEvidence).toBeUndefined();
+  expect(reading.result.integratedFunctionalReasoning.partialInvestigations).toBeUndefined();
+}, 40_000);

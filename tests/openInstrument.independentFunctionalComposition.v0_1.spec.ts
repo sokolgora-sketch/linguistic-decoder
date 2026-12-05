@@ -69,8 +69,10 @@ async function analyze(word: string) {
 // The application caches its provider for the process lifetime. Keep that
 // provider stable while replacing the synthetic source snapshot per scenario.
 let fixtureProvider: ReturnType<typeof createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1>;
+let fixtureLookups: unknown[];
 
 beforeEach(() => {
+  fixtureLookups = [];
   jest.replaceProperty(process, "env", {
     ...process.env,
     OPEN_INSTRUMENT_PUBLIC_BETA_MODE: "deterministic_only",
@@ -83,7 +85,10 @@ beforeEach(() => {
   jest.mocked(sourceDelivery.createAlbanianKaikkiServerOnlyProductionProviderV0_1).mockResolvedValue({
     ...fixtureProvider,
     query: (form) => fixtureProvider.query(form),
-    queryWithMetrics: (form) => fixtureProvider.queryWithMetrics(form),
+    queryWithMetrics: (form) => {
+      fixtureLookups.push(form);
+      return fixtureProvider.queryWithMetrics(form);
+    },
   });
   jest.mocked(oewn.lookupOewnCompositionComparisonsServerOnlyV0_1).mockResolvedValue([
     { lemma: "interaction", senseId: "interaction%1:04:00::", synsetId: "00039759-n", definition: "a mutual or reciprocal action" },
@@ -358,5 +363,101 @@ it.each(["related forms", "senses"])("bounds optional affix %s without losing th
   expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
     ?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(
     recursive.result.integratedFunctionalReasoning.partialInvestigations,
+  );
+});
+
+describe("source-linked local activities", () => {
+  const target = "tokbisedim";
+  const noun = fact("bisedë", "noun", ["conversation", "discussion"]);
+  const verb = fact("bisedoj", "verb", ["to talk, to converse", "to swim"]);
+  const assertion: NonNullable<AlbanianKaikkiExactLexicalSourceFactV0_1["relatedForms"]>[number] = {
+    form: verb.form, relation: "SOURCE_DERIVED_FORM", entryLocator: "jsonl://word/bisedoj",
+    sourceRelationAssertion: {
+      assertionScope: "SOURCE_RECORD", sourceSenseId: null, sourceSenseOrdinal: null,
+      sourceSenseIdentityStatus: "NOT_APPLICABLE", sourceAssertionOrdinal: 0, reasonCodes: [],
+    },
+  };
+  const derivedNoun = { ...noun, relatedForms: [assertion] };
+  function install(owner: AlbanianKaikkiExactLexicalSourceFactV0_1, action = verb) {
+    fixtureProvider = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({
+      facts: [...components, fact(target, "noun", ["conference"]), owner, action],
+    });
+  }
+  const recursive = (result: Awaited<ReturnType<typeof analyze>>) =>
+    result.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+
+  it.each(["record", "sense"])("retains distinct readings with %s ownership and one related lookup", async (scope) => {
+    const relation = scope === "record" ? assertion : {
+      ...assertion, sourceRelationAssertion: {
+        ...assertion.sourceRelationAssertion, assertionScope: "SOURCE_SENSE" as const,
+        sourceSenseId: noun.senses[0]!.senseId, sourceSenseOrdinal: 0, sourceSenseIdentityStatus: "VERIFIED" as const,
+      },
+    };
+    install({ ...noun, relatedForms: [relation, {
+      ...relation, form: "dialogoj", entryLocator: "jsonl://word/dialogoj",
+      sourceRelationAssertion: { ...relation.sourceRelationAssertion, sourceAssertionOrdinal: 1 },
+    }] });
+    const result = await analyze(target.toUpperCase());
+    expect(fixtureLookups.filter((word) => word === verb.form)).toHaveLength(1);
+    expect(fixtureLookups).not.toContain("dialogoj");
+    const reading = recursive(result);
+    const rows = reading.result.integratedFunctionalReasoning.partialInvestigations;
+    expect(rows).toHaveLength(2);
+    expect(rows.map(({ interaction }: { interaction: string }) => interaction)).toEqual(expect.arrayContaining([
+      "Participants may converse together and coordinate their contributions to the activity.",
+      "Participants may converse at the same time. Their activities can remain independent.",
+    ]));
+    expect(rows).toEqual(Array.from({ length: 2 }, () => expect.objectContaining({
+      components: [
+        expect.objectContaining({ binding: "EXACT_WRITTEN_FORM", span: expect.objectContaining({ surface: "TOK" }) }),
+        expect.objectContaining({ binding: "NEARBY_LEXICAL_PROBE", sourceForm: noun.form,
+          span: expect.objectContaining({ surface: "BISED", start: 3, end: 8 }) }),
+      ],
+      unresolvedComponents: [{ span: { surface: "IM", start: 8, end: 10, reductionIds: [] }, meaning: null }],
+      wholeWordStatus: "UNRESOLVED",
+      linkedActivityEvidence: {
+        noun: expect.objectContaining({ senseId: noun.senses[0]!.senseId }),
+        assertion: relation,
+        verb: expect.objectContaining({ senseId: verb.senses[0]!.senseId }),
+      },
+    })));
+    const replay = () => adaptAnalysisToTelemetryVM(result).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+      ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+    expect(replay()?.partialInvestigations).toEqual(rows);
+    expect(replay()?.partialInvestigations).toEqual(rows);
+
+    const altered = JSON.parse(JSON.stringify(rows));
+    altered[0].linkedActivityEvidence.verb.locator = "invented";
+    reading.result.integratedFunctionalReasoning.partialInvestigations = altered;
+    expect(replay()?.partialInvestigations).toEqual([rows[1]]);
+    reading.result.integratedFunctionalReasoning.partialInvestigations = rows;
+    expect(replay()?.partialInvestigations).toEqual(rows);
+
+    reading.linkedActivityEvidence.assertion = { ...relation, form: "invented" };
+    expect(replay()?.partialInvestigations).toBeUndefined();
+  });
+
+  it.each(["missing", "reversed", "invalid ownership", "unrelated action", "unidentified verb", "mismatched record"])(
+    "preserves the legacy result with %s evidence", async (invalid) => {
+      install(noun);
+      const before = recursive(await analyze(target.toUpperCase()));
+      const mismatched = { ...verb, sourceRecordId: noun.sourceRecordId };
+      if (invalid === "reversed") install(noun, { ...verb, relatedForms: [{
+        ...assertion, form: noun.form, entryLocator: `jsonl://word/${encodeURIComponent(noun.form)}`,
+      }] });
+      else if (invalid === "invalid ownership") install({
+        ...noun, relatedForms: [{ ...assertion, sourceRelationAssertion: {
+          ...assertion.sourceRelationAssertion, assertionScope: "SOURCE_SENSE",
+          sourceSenseIdentityStatus: "VERIFIED", sourceSenseId: "invented", sourceSenseOrdinal: 0,
+        } }],
+      });
+      else if (invalid === "unrelated action") install(derivedNoun, fact(verb.form, "verb", ["to swim"]));
+      else if (invalid === "unidentified verb") install(derivedNoun, {
+        ...verb, senses: [{ senseId: null, glosses: ["to converse"] }],
+      });
+      else if (invalid === "mismatched record") install(derivedNoun, mismatched);
+      const after = recursive(await analyze(target.toUpperCase()));
+      expect(after).toEqual(before);
+    },
   );
 });
