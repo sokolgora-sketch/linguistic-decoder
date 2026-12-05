@@ -548,3 +548,50 @@ pinnedTest("does not promote the separate drowning pointer to flooding, sinking 
   expect(recursive.relationalPointerEvidence).toBeUndefined();
   expect(integratedReplay(payload)?.partialInvestigations).toBeUndefined();
 }, 40_000);
+
+pinnedTest.each([
+  ["GDHENDJE", "GDHEND", 6, "en-gdhend-sq-verb-OVweo9d5", "en-gdhendje-sq-noun-88OmRIMC",
+    "removing material to create a shape", ["carving%1:06:00::", "carving%1:04:01::"]],
+  ["MIHJE", "MIH", 3, "en-mih-sq-verb-MhVX3VNi", "en-mihje-sq-noun-LXeq1VpT",
+    "molding", ["molding%1:06:02::"]],
+] as const)("renders the local created product for %s with exact replay provenance", async (
+  word, writtenBase, boundary, baseId, targetId, operation, witnesses,
+) => {
+  const payload = await analyzeNative(word);
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const label = "the expansion may name a product created through the action";
+  const steps = recursive.result.alternatives.flatMap((alternative: {
+    steps: Array<{ transformation: string }>;
+  }) => alternative.steps).filter(({ transformation }: { transformation: string }) => transformation === label);
+  expect(steps).toEqual([expect.objectContaining({
+    from: expect.objectContaining({ surface: writtenBase, start: 0, end: boundary }),
+    to: expect.objectContaining({ surface: word }),
+    baseSense: expect.objectContaining({ senseId: baseId }),
+    expandedSense: expect.objectContaining({ senseId: targetId }),
+    addedComponents: [expect.objectContaining({
+      span: expect.objectContaining({ surface: "JE" }), sourceMeanings: [], independentMeaning: null,
+    })],
+    explanation: expect.stringContaining(`The formation operation is ${operation}`),
+  })]);
+  expect(steps[0].sourceReferences.map(({ senseId }: { senseId: string }) => senseId))
+    .toEqual([baseId, targetId, ...witnesses]);
+  expect(recursive.result.alternatives.filter(({ status }: { status: string }) => status === "COMPLETE_CHAIN")
+    .flatMap(({ steps }: { steps: Array<{ transformation: string }> }) => steps)
+    .some(({ transformation }: { transformation: string }) => transformation === label)).toBe(false);
+  expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursive.input)?.alternatives).toEqual(recursive.result.alternatives);
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("may name the resulting sculpture");
+  for (const witness of witnesses) expect(html).toContain(witness);
+  steps[0].sourceReferences.at(-1).senseId = "altered";
+  const altered = adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+    ?.recursiveFunctionalEmbryoDiscovery?.result.alternatives ?? [];
+  expect(altered.flatMap(({ steps }) => steps).some(({ transformation }) => transformation === label)).toBe(false);
+}, 40_000);
+
+pinnedTest.each(["SHOSHË", "RRËNOJË", "DJEGJE"])("keeps %s outside the created-product comparison", async (word) => {
+  const payload = await analyzeNative(word);
+  const result = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery?.result;
+  expect(result).toBeDefined();
+  expect(JSON.stringify(result)).not.toContain("the expansion may name a product created through the action");
+}, 40_000);

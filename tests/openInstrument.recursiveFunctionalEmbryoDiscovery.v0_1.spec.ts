@@ -5,6 +5,7 @@ import {
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
+  planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
   planComparativePassiveResultProbesV0_1, planPassiveResultVerbLookupV0_1, projectComparativePassiveResultSensesV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
@@ -1246,5 +1247,73 @@ describe("sense-owned alternative verb relation", () => {
     for (const verb of [direct, cycle, sourceSense("lumo", "verb", "to paint a label")]) {
       expect(check(undefined, { actions: [verb], comparisons: [comparison] }).partialInvestigations).toBeUndefined();
     }
+  });
+});
+
+describe("created product comparisons", () => {
+  const word = "FASKOJE";
+  const base = sourceSense("fasko", "verb", "to paint");
+  const target = sourceSense("faskoje", "noun", "painting, paint");
+  const value = input(word, [base, target]);
+  const label = "the expansion may name a product created through the action";
+  const witness = (recordId: string, lexicalFile: string, gloss: string, senseOrdinal = 0): RecursiveFunctionalSourceSenseV0_1 => ({
+    ...sourceSense("painting", "noun", gloss, senseOrdinal),
+    family: "OEWN", recordId, senseId: `painting%1:${lexicalFile}:00::`,
+    locator: `oewn:2025:${recordId}#painting%1:${lexicalFile}:00::`,
+  });
+  const product = witness("99999901-n", "06", "a picture created by painting");
+  const inferredSteps = (evidence: RecursiveFunctionalSourceSenseV0_1[]) =>
+    buildRecursiveFunctionalEmbryoDiscoveryV0_1({
+      ...value, sourceSenses: [...value.sourceSenses, ...evidence],
+    })!.alternatives;
+
+  test("retains a generated artifact beside a generic transformation without promoting the product into a chain", () => {
+    expect(planComparativeCreatedProductProbesV0_1(
+      planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!, word, value.sourceSenses,
+    )).toEqual(["painting"]);
+    const alternatives = inferredSteps([product]);
+    const row = alternatives.find(({ steps }) => steps.some((step) => step.transformation === label));
+    expect(row).toMatchObject({
+      status: "PARTIAL_CHAIN",
+      explanation: expect.stringContaining("may name the resulting picture"),
+      steps: [expect.objectContaining({
+        baseSense: expect.objectContaining({ senseId: base.senseId }),
+        expandedSense: expect.objectContaining({ senseId: target.senseId }),
+        addedComponents: [expect.objectContaining({ independentMeaning: null, sourceMeaningMatch: "UNKNOWN_OR_NULL" })],
+      })],
+    });
+    expect(alternatives).toEqual(expect.arrayContaining(inferredSteps([])));
+    expect(inferredSteps([product])).toEqual(alternatives);
+  });
+
+  test("rejects processes, existing entities, mismatching methods and invalid references", () => {
+    for (const row of [
+      witness("99999901-n", "04", "a picture created by painting"),
+      witness("99999901-n", "06", "a surface that was painted"),
+      witness("99999901-n", "06", "a picture created by engraving"),
+    ]) {
+      expect(inferredSteps([row]).flatMap(({ steps }) => steps).some(({ transformation }) => transformation === label)).toBe(false);
+    }
+    const invalid = { ...product, locator: "oewn:2025:wrong" };
+    expect(projectComparativeCreatedProductSensesV0_1([invalid], ["painting"], [], 2).senses).toEqual([]);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...value, sourceSenses: [...value.sourceSenses, invalid] })).toBeNull();
+  });
+
+  test("retains dependent process and artifact witnesses together and deduplicates their existing identities", () => {
+    const artifact = witness("99999901-n", "06", "a figure created by shaping material to create a shape");
+    const process = witness("99999902-n", "04", "shaping hard material to create a desired shape", 1);
+    const wrongProcess = { ...process, gloss: "heating hard material to create a desired shape" };
+    expect(projectComparativeCreatedProductSensesV0_1([artifact, process], ["painting"], [], 1))
+      .toEqual({ capped: true, senses: [] });
+    expect(projectComparativeCreatedProductSensesV0_1([artifact, process, process], ["painting"], [process], 1))
+      .toEqual({ capped: false, senses: [artifact] });
+    expect(projectComparativeCreatedProductSensesV0_1([artifact, wrongProcess], ["painting"], [], 2).senses)
+      .toEqual([]);
+    expect(inferredSteps([artifact]).flatMap(({ steps }) => steps).some(({ transformation }) => transformation === label)).toBe(false);
+    const retained = inferredSteps([artifact, process]).flatMap(({ steps }) => steps)
+      .find(({ transformation }) => transformation === label);
+    expect(retained?.sourceReferences.map(({ senseId }) => senseId)).toEqual([
+      base.senseId, target.senseId, artifact.senseId, process.senseId,
+    ]);
   });
 });
