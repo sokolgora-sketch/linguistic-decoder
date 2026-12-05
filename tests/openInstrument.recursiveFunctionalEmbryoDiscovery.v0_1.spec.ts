@@ -5,6 +5,7 @@ import {
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
+  planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
@@ -995,5 +996,76 @@ describe("source-linked possibility action", () => {
     expect(investigate([{ ...owner, relatedForms: [{
       ...relation, sourceRelationAssertion: { ...relation.sourceRelationAssertion, sourceSenseId: "different-sense" },
     }] }, verb])).toEqual([]);
+  });
+});
+
+describe("comparative action to event", () => {
+  const word = "BALKJE";
+  const action = sourceSense("balk", "verb", "to lose, misplace");
+  const event = sourceSense("balkje", "noun", "loss");
+  const witness = {
+    family: "OEWN" as const, form: "loss", partOfSpeech: "noun", recordId: "00068346-n",
+    locator: "oewn:2025:00068346-n#loss%1:04:00::", senseId: "loss%1:04:00::",
+    senseOrdinal: 2, glossOrdinal: 0, gloss: "the act of losing someone or something",
+  };
+  const label = "an independently reported action is expressed as the compared event";
+  function build(base = action, comparison = witness) {
+    const local = input(word, [base, event]);
+    const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!;
+    const probes = planComparativeActionEventProbesV0_1(plan, word, local.sourceSenses);
+    const withEvidence = {
+      ...local,
+      sourceSenses: [...local.sourceSenses, ...projectComparativeActionEventSensesV0_1([comparison], probes)],
+    };
+    return buildRecursiveFunctionalEmbryoDiscoveryV0_1(withEvidence)!;
+  }
+
+  test("records a sense-specific event comparison while leaving JE independently unresolved", () => {
+    const result = build();
+    const steps = result.alternatives.flatMap(({ steps }) => steps);
+    expect(steps).toEqual([expect.objectContaining({
+      transformation: label, senseRelationshipStatus: "SUPPORTED_EXPLORATORY",
+      baseSense: expect.objectContaining({ senseId: action.senseId }),
+      expandedSense: expect.objectContaining({ senseId: event.senseId }),
+      sourceReferences: expect.arrayContaining([witness]),
+      addedComponents: [expect.objectContaining({
+        span: expect.objectContaining({ surface: "JE", start: 4, end: 6 }),
+        sourceMeanings: [], sourceMeaningMatch: "UNKNOWN_OR_NULL", independentMeaning: null,
+      })],
+    })]);
+    expect(build()).toEqual(result);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(input(word, [action, event]))?.alternatives).toEqual([]);
+  });
+
+  test.each([
+    ["incidental vocabulary", action.gloss, "the value lost in a transaction"],
+    ["role reversal", "to get lost", witness.gloss],
+    ["different participant", "to lose a race", witness.gloss],
+    ["scope restriction", "to lose (in a competition)", witness.gloss],
+    ["specific additional entity", "to lose", "the act of losing money in business"],
+    ["incompatible voice", "to lose", "the event of being lost"],
+  ])("rejects %s", (_label, gloss, definition) => {
+    expect(build({ ...action, gloss }, { ...witness, gloss: definition }).alternatives.flatMap(({ steps }) => steps)
+      .some(({ transformation }) => transformation === label)).toBe(false);
+  });
+
+  test("does not substitute a birth kinship relation for the event of being born", () => {
+    const local = input(word, [sourceSense("balk", "verb", "to be born"), sourceSense("balkje", "noun", "birth")]);
+    const probes = planComparativeActionEventProbesV0_1(planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!, word, local.sourceSenses);
+    const kinship = { ...witness, form: "birth", senseId: "birth%1:24:00::", recordId: "13835977-n",
+      locator: "oewn:2025:13835977-n#birth%1:24:00::", gloss: "the kinship relation of an offspring to the parents" };
+    expect(projectComparativeActionEventSensesV0_1([kinship], probes)).toEqual([]);
+  });
+
+  test("drops invalid witness identity and preserves the no-evidence result", () => {
+    const legacy = buildRecursiveFunctionalEmbryoDiscoveryV0_1(input(word, [action, event]));
+    expect(build(action, { ...witness, locator: "oewn:2025:99999999-n#loss%1:04:00::" })).toEqual(legacy);
+    expect(build(action, { ...witness, form: "other", senseId: "other%1:04:00::" })).toEqual(legacy);
+  });
+
+  test("plans at most two noun probes anchored to a written verb expansion", () => {
+    const local = input(word, [action, event, sourceSense("balkje", "noun", "birth", 1), sourceSense("balkje", "noun", "birthplace", 2)]);
+    expect([...planComparativeActionEventProbesV0_1(planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!, word, local.sourceSenses).keys()])
+      .toEqual(["loss", "birth"]);
   });
 });
