@@ -3878,6 +3878,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           const expected = buildIntegratedFunctionalReasoningV0_1(parsed.data, recursiveResult, {
             predicateFrames: frames.success ? frames.data : undefined,
             partialComponentRecords: isRecord(recursiveOptional) ? recursiveOptional.partialComponentRecords : undefined,
+            linkedActivityEvidence: isRecord(recursiveOptional) ? recursiveOptional.linkedActivityEvidence : undefined,
             generalized: safeGeneralized,
             independentComposition: reading.independentFunctionalComposition,
             independentCompositionInput: reading.independentFunctionalCompositionInput,
