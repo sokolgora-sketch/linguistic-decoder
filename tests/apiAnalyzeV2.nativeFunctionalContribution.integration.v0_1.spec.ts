@@ -347,3 +347,60 @@ comparativePinnedTest.each(["HAPJE", "ZGJIDHJE"])("does not promote an aperture 
       senseRelationshipStatus === "UNRESOLVED")).toBe(true);
   }
 }, 40_000);
+
+comparativePinnedTest.each([
+  ["LIDHJE", "en-lidh-sq-verb-brKn01~j", "en-lidhje-sq-noun-s42dFow6", "connection%1:26:00::", "14442568-n",
+    "an action may leave an entity or relationship in the compared condition", "the state of being connected", 4],
+  ["ZGJEDHJE", "en-zgjedh-sq-verb-icCivRd5", "en-zgjedhje-sq-noun-1Z2-ma9O", "choice%1:09:00::", "05798247-n",
+    "the noun may name the entity affected by the action", "the person or thing chosen or selected", 6],
+])("renders the exact passive result comparison for %s", async (word, verb, noun, witnessId, recordId, transformation, definition, start) => {
+  const payload = await analyzeNative(word);
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  type Step = NonNullable<ReturnType<typeof buildRecursiveFunctionalEmbryoDiscoveryV0_1>>["alternatives"][number]["steps"][number];
+  const allSteps: Step[] = reading.result.alternatives.flatMap(({ steps }: { steps: Step[] }) => steps);
+  const resultSteps = allSteps.filter(({ transformation: name }) => name === transformation);
+  expect(resultSteps).toEqual([expect.objectContaining({
+    baseSense: expect.objectContaining({ senseId: verb }),
+    expandedSense: expect.objectContaining({ senseId: noun }),
+    sourceReferences: expect.arrayContaining([expect.objectContaining({
+      family: "OEWN", senseId: witnessId, recordId, locator: `oewn:2025:${recordId}#${witnessId}`, gloss: definition,
+    })]),
+    addedComponents: [expect.objectContaining({
+      span: expect.objectContaining({ surface: "JE", start, end: start + 2 }),
+      independentMeaning: null, sourceMeanings: [],
+    })],
+  })]);
+  const step = resultSteps[0]!;
+  expect(allSteps.some(({ expandedSense, senseRelationshipStatus }) =>
+    expandedSense.gloss === (word === "LIDHJE" ? "league" : "election") && senseRelationshipStatus === "UNRESOLVED")).toBe(true);
+  if (word === "LIDHJE") {
+    expect(step.comparativeGrammarEvidence).toBeUndefined();
+    expect(allSteps.some(({ baseSense, senseRelationshipStatus }) =>
+      baseSense.gloss === "to relate" && senseRelationshipStatus === "UNRESOLVED")).toBe(true);
+  } else {
+    expect(step.comparativeGrammarEvidence).toEqual({
+      family: "OEWN", lemma: "choose", form: "chosen", formOrdinal: 1,
+      locator: "oewn:2025:entries-c.json#/choose/v/form/1",
+    });
+    expect(reading.input.passiveResultMorphology).toEqual(step.comparativeGrammarEvidence);
+  }
+
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
+    ?.result.alternatives).toEqual(reading.result.alternatives);
+  expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(reading.input)?.alternatives).toEqual(reading.result.alternatives);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("Comparative definition");
+  expect(html).toContain(definition);
+  expect(html).toContain("Independent meaning unresolved.");
+  if (word === "ZGJEDHJE") expect(html).toContain("entries-c.json#/choose/v/form/1");
+
+  const altered = JSON.parse(JSON.stringify(payload));
+  const rebound = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const alteredStep = rebound.result.alternatives.flatMap(({ steps }: { steps: Step[] }) => steps)
+    .find((entry: Step) => entry.transformation === transformation);
+  if (word === "ZGJEDHJE") alteredStep.comparativeGrammarEvidence.form = "chose";
+  else alteredStep.sourceReferences.find((entry: { senseId: string }) => entry.senseId === witnessId).locator = "invented";
+  expect(adaptAnalysisToTelemetryVM(altered).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+    ?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toBeUndefined();
+}, 40_000);

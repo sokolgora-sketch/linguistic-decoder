@@ -511,6 +511,12 @@ export function PrimaryAlbanianReadingCardV0_1({
                             {" "}· {source.family} · {source.form} · {source.gloss} · {source.recordId} · {source.locator}
                           </p>
                         ))}
+                        {step.comparativeGrammarEvidence ? (
+                          <p className="[overflow-wrap:anywhere]">
+                            Comparative verb form · {step.comparativeGrammarEvidence.lemma} → {step.comparativeGrammarEvidence.form}
+                            {" "}· {step.comparativeGrammarEvidence.locator}
+                          </p>
+                        ) : null}
                         {step.sourceRelationEvidence.map((relation, relationIndex) => (
                           <p key={`${relation.sourceRecordId}:${relation.sourceAssertionOrdinal}:${relationIndex}`}>
                             Source relation · {relation.assertionScope.toLocaleLowerCase("en").replaceAll("_", " ")} · {relation.sourceForm} · {relation.relation.toLocaleLowerCase("en").replaceAll("_", " ")} · {relation.targetForm} · {relation.sourceRecordId} · {relation.sourceLocator} · {relation.targetLocator}
