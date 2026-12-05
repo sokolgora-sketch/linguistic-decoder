@@ -595,3 +595,49 @@ pinnedTest.each(["SHOSHË", "RRËNOJË", "DJEGJE"])("keeps %s outside the create
   expect(result).toBeDefined();
   expect(JSON.stringify(result)).not.toContain("the expansion may name a product created through the action");
 }, 40_000);
+
+pinnedTest.each([
+  ["ALLE", "ALL", 0, 3, "E", 3, 4, "en-all-sq-adj-0xG06cye", "en-alle-sq-noun-N2my9GxE", "named property", "en-alle-sq-noun-9RYfXK6O", undefined],
+  ["SHUL", "UL", 2, 4, "SH", 0, 2, "en-ul-sq-verb-lLFOvimL", "en-shul-sq-adv-gA1MULNj", "resulting crooked orientation", "en-shul-sq-noun-NORUpu~i", "bend%2:35:00::"],
+] as const)("renders and replays source-nominated short form %s", async (
+  word, base, start, end, added, addedStart, addedEnd, baseId, targetId, explanation, sibling, witness,
+) => {
+  const payload = await analyzeNative(word);
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.shortFormNomination).toBeDefined();
+  expect(recursive.result.wholeWordSenses.map(({ senseId }: { senseId: string }) => senseId)).toContain(sibling);
+  const alternatives = recursive.result.alternatives;
+  expect(alternatives).toEqual([expect.objectContaining({
+    status: "PARTIAL_CHAIN",
+    explanation: expect.stringContaining(explanation),
+    unresolvedComponents: [expect.objectContaining({
+      span: expect.objectContaining({ surface: added, start: addedStart, end: addedEnd }), meaning: null,
+    })],
+    steps: [expect.objectContaining({
+      from: expect.objectContaining({ surface: base, start, end }),
+      to: expect.objectContaining({ surface: word, start: 0, end: 4 }),
+      baseSense: expect.objectContaining({ senseId: baseId }),
+      expandedSense: expect.objectContaining({ senseId: targetId, partOfSpeech: witness ? "adv" : "noun" }),
+      ...(witness ? { sourceReferences: expect.arrayContaining([
+        expect.objectContaining({ senseId: witness, recordId: "01282617-v" }),
+      ]) } : {}),
+    })],
+  })]);
+  expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursive.input)?.alternatives).toEqual(alternatives);
+  const replay = () => adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+    ?.recursiveFunctionalEmbryoDiscovery?.result.alternatives;
+  expect(replay()).toEqual(alternatives);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain(explanation);
+  if (witness) expect(html).toContain(witness);
+
+  const nomination = recursive.input.shortFormNomination;
+  nomination.templateOrdinal += 1;
+  expect(replay()).toBeUndefined();
+  nomination.templateOrdinal -= 1;
+  const targetFact = payload.motivationDiscoveryV0_2.exactLexicalSourceFacts.find(
+    (fact: { sourceRecordId: string }) => fact.sourceRecordId === nomination.recordId,
+  );
+  targetFact.etymologyLinks[0].reference = "forged#Albanian";
+  expect(replay()).toBeUndefined();
+}, 40_000);

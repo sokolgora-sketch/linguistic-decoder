@@ -43,6 +43,7 @@ import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
   planRelationalPointerV0_1,
+  nominateSourceLinkedShortFormV0_1, planShortFormShapeProbeV0_1,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -4155,7 +4156,10 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   relationalPointerEvidence?: RelationalPointerEvidenceV0_1;
 }> | undefined> {
   if (input.sourceStatus.status === "NOT_QUERIED") return undefined;
-  const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
+  const ordinaryPlan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
+  const shortFormNomination = ordinaryPlan ? undefined : nominateSourceLinkedShortFormV0_1(input.word, input.targetFacts);
+  const plan = ordinaryPlan ?? (shortFormNomination
+    ? planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word, shortFormNomination) : null);
   if (!plan) return undefined;
   let sourceLimitsReached = plan.capped;
   const directByForm = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
@@ -4187,6 +4191,32 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ]));
   };
   addForForm(input.word, input.targetFacts);
+  if (shortFormNomination) {
+    const base = plan.lookupForms[0]!;
+    const budget = { records: 24, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+    const lookup = await input.provider.queryWithinExpansionBudget?.(
+      base, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1,
+    ).catch(() => null);
+    if (lookup?.status !== "MATCHES_FOUND") return undefined;
+    const sourceSenses = [
+      ...(directByForm.get(rootKey) ?? []),
+      ...boundFormSenses(recursiveKaikkiSensesV0_1(base, lookup.facts)),
+    ];
+    const probe = planShortFormShapeProbeV0_1(shortFormNomination, base, sourceSenses);
+    const comparisonArchive = probe ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
+    if (probe && comparisonArchive) {
+      const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1([probe], comparisonArchive);
+      const witnesses = comparisons.senses.filter((sense) => sense.partOfSpeech === "verb" && sense.gloss.length <= 1200);
+      sourceSenses.push(...witnesses.map((row) => ({ ...row, synonyms: [], relatedForms: [] })));
+      sourceLimitsReached ||= comparisons.capped;
+    }
+    const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
+      word: input.word, spans: [...plan.spans], sourceSenses, sourceLimitsReached, shortFormNomination,
+      reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY,
+    };
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(recursiveInput);
+    return result ? { input: recursiveInput, result } : undefined;
+  }
 
   const lookupForms = plan.lookupForms.filter((form) => generalizedFormKeyV0_1(form) !== rootKey);
   for (let index = 0; index < lookupForms.length; index += 8) {
