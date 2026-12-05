@@ -757,6 +757,7 @@ type TransformationV0_1 = Readonly<{
   develop?: (base: string) => string;
   retainedProperty?: string;
   contributionIsContextualOnly?: true;
+  comparisonExplanation?: string;
   baseContext?: (meaning: string) => boolean;
   contextDescription?: string;
 }>;
@@ -847,8 +848,11 @@ export function projectComparativeActionEventSensesV0_1(
 const COMPARATIVE_PASSIVE_STATE = "an action may leave an entity or relationship in the compared condition";
 const COMPARATIVE_PASSIVE_ENTITY = "the noun may name the entity affected by the action";
 
+const COMPARATIVE_CREATED_PRODUCT = "the expansion may name a product created through the action";
+
 function isLocalComparativeTransformation(label: string) {
-  return label === COMPARATIVE_ACTION_EVENT || label === COMPARATIVE_PASSIVE_STATE || label === COMPARATIVE_PASSIVE_ENTITY;
+  return label === COMPARATIVE_ACTION_EVENT || label === COMPARATIVE_PASSIVE_STATE ||
+    label === COMPARATIVE_PASSIVE_ENTITY || label === COMPARATIVE_CREATED_PRODUCT;
 }
 
 function coordinatedBareLemmas(gloss: string, prefix: string): string[] {
@@ -857,6 +861,116 @@ function coordinatedBareLemmas(gloss: string, prefix: string): string[] {
   fragments[0] = fragments[0].slice(prefix.length);
   return fragments.every((fragment) => /^[a-z]{2,32}$/u.test(fragment) &&
     !/(?:ly|ing)$/u.test(fragment) && !/^(?:not|never|only|be|get)$/u.test(fragment)) ? fragments : [];
+}
+
+function productLemmas(base: RecursiveFunctionalSourceSenseV0_1, target: RecursiveFunctionalSourceSenseV0_1) {
+  if (base.family !== "Kaikki" || !base.senseId || base.partOfSpeech !== "verb" ||
+    target.family !== "Kaikki" || !target.senseId || target.partOfSpeech !== "noun") return [];
+  const verbs = coordinatedBareLemmas(base.gloss, "to ");
+  const nouns = target.gloss.trim().toLowerCase().split(/,\s*/u);
+  if (nouns.length > 6 || !nouns.every((noun) => /^[a-z]{2,32}$/u.test(noun))) return [];
+  return nouns.filter((noun) => noun.endsWith("ing") &&
+    verbs.some((verb) => actionMatchesEventPredicate("to " + verb, noun)));
+}
+
+export function planComparativeCreatedProductProbesV0_1(
+  plan: RecursiveFunctionalEmbryoPlanV0_1,
+  word: string,
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const length = [...word.normalize("NFC")].length;
+  const bases = new Set(plan.edges.filter(({ expanded }) => expanded.start === 0 && expanded.end === length)
+    .map(({ base }) => normalized(base.surface)));
+  const actions = senses.filter(({ family, partOfSpeech, senseId, form }) =>
+    family === "Kaikki" && partOfSpeech === "verb" && !!senseId && bases.has(normalized(form)));
+  const targets = meaningReferences(word, senses).filter(({ family, partOfSpeech, senseId }) =>
+    family === "Kaikki" && partOfSpeech === "noun" && !!senseId);
+  const lemmas = new Set<string>();
+  for (const target of targets) for (const action of actions) {
+    for (const lemma of productLemmas(action, target)) {
+      lemmas.add(lemma);
+      if (lemmas.size === 2) return [...lemmas];
+    }
+  }
+  return [...lemmas];
+}
+
+function shapeFormationMethod(definition: string) {
+  // Compare the operation and substrate, ignoring only the optional example
+  // materials and the source's choice of "parts from" or "hard" qualifiers.
+  const [, operation] = /^([a-z]+ing) (?:parts from )?(?:hard )?material(?: \([^()]+\))? (?:in order )?to create a (?:desired )?(?:pattern or )?shape$/u.exec(definition) ?? [];
+  return operation ? operation + " material to create a shape" : undefined;
+}
+
+function createdProductWitness(
+  product: RecursiveFunctionalSourceSenseV0_1,
+  rows: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  if (product.family !== "OEWN" || product.partOfSpeech !== "noun" ||
+      !product.senseId?.includes("%1:06:") || !validReference(product)) return null;
+  const [, artifact, method] = /^(?:an? )?([a-z]+(?: [a-z]+){0,3}) (?:created|produced|made) by (.+)$/u.exec(
+    product.gloss.trim().toLowerCase().replace(/\.$/u, ""),
+  ) ?? [];
+  if (!artifact || !method) return null;
+  if (method === product.form) return { artifact, formation: method, senses: [product] };
+  const formation = shapeFormationMethod(method);
+  if (!formation) return null;
+  const process = rows.find((row) => row.family === "OEWN" && row.partOfSpeech === "noun" &&
+    row.form === product.form && row.recordId !== product.recordId && row.senseId?.includes("%1:04:") &&
+    validReference(row) && formation === shapeFormationMethod(row.gloss.trim().toLowerCase().replace(/\.$/u, "")));
+  return process ? { artifact, formation, senses: [product, process] } : null;
+}
+
+export function projectComparativeCreatedProductSensesV0_1(
+  rows: readonly GeneralizedSourceSenseV0_1[],
+  lemmas: readonly string[],
+  existing: readonly RecursiveFunctionalSourceSenseV0_1[],
+  capacity: number,
+) {
+  const candidates = rows.flatMap((row) => {
+    if (row.family !== "OEWN" || row.partOfSpeech !== "noun" || !lemmas.includes(row.form)) return [];
+    const parsed = sourceReferenceSchema.safeParse({ ...row, synonyms: [], relatedForms: [] });
+    return parsed.success && validReference(parsed.data) ? [parsed.data] : [];
+  });
+  const known = new Set(existing.map(sourceSenseKey));
+  const senses: RecursiveFunctionalSourceSenseV0_1[] = [];
+  let capped = false;
+  for (const row of candidates) {
+    const witness = createdProductWitness(row, candidates);
+    if (!witness) continue;
+    const additions = witness.senses.filter((sense) => !known.has(sourceSenseKey(sense)));
+    if (senses.length + additions.length > capacity) {
+      capped = true;
+      continue;
+    }
+    senses.push(...additions);
+    for (const sense of additions) known.add(sourceSenseKey(sense));
+  }
+  return { senses, capped };
+}
+
+function inferComparativeCreatedProduct(
+  base: RecursiveFunctionalSourceSenseV0_1,
+  target: RecursiveFunctionalSourceSenseV0_1,
+  rows: readonly RecursiveFunctionalSourceSenseV0_1[],
+  relationEvidence: TransformationV0_1["relationEvidence"],
+): TransformationV0_1 | null {
+  const lemmas = productLemmas(base, target);
+  for (const row of rows) {
+    if (!lemmas.includes(row.form)) continue;
+    const witness = createdProductWitness(row, rows);
+    if (!witness) continue;
+    return {
+      label: COMPARATIVE_CREATED_PRODUCT,
+      contribution: null,
+      comparisonExplanation: `The formation operation is ${witness.formation}. “${target.form}” may name the resulting ${witness.artifact}.`,
+      supportingSenses: witness.senses,
+      relationEvidence,
+      relationshipStatus: "SUPPORTED_EXPLORATORY",
+      contributionIsContextualOnly: true,
+    };
+  }
+  return null;
 }
 
 function passiveResultDefinition(gloss: string) {
@@ -1459,59 +1573,63 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       sensePairsCompared++;
       const relationEvidence = relationEvidenceForPair(base, expanded);
       const expandsToWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
-      const transformation = inferTransformation(base, expanded, addedSenses.flat(),
+      const legacy = inferTransformation(base, expanded, addedSenses.flat(),
         allSenses, relationEvidence, expandsToWholeWord, threeStep && additions.length === 1, input.passiveResultMorphology);
-      if (!transformation) continue;
-      const displayedAddedSenses = addedSenses.map((senses) => transformation.contributionIsContextualOnly
-        ? [] : relevantComponentSenses(senses, base, expanded, transformation));
-      const addedMeaningMatch = (index: number) => transformation.contributionIsContextualOnly
-        ? "UNKNOWN_OR_NULL" as const : addedComponents[index]?.match ?? "UNKNOWN_OR_NULL";
-      const supportedIndex = addedSenses.findIndex((senses) =>
-        senses.some((sense) => transformation.supportingSenses.some((support) => sameSourceSense(sense, support))));
-      const contributionIndex = supportedIndex >= 0 ? supportedIndex : additions.length === 1
-        ? 0
-        : transformation.label.includes("directed toward its performer")
-          ? additions.findIndex((span, index) => span.start < edge.base.start &&
-            (addedComponents[index]?.match ?? "UNKNOWN_OR_NULL") !== "EXACT_FORM")
-          : -1;
-      const componentContributions = displayedAddedSenses.map((_, index) =>
-        index === contributionIndex ? transformation.contribution : null);
-      const stepKey = sourceSensePairKey(base, expanded) + "|" + edge.base.start + ":" + edge.expanded.end +
-        "|" + spanKey(edge.base) + "|" + spanKey(edge.expanded) + "|" + transformation.label;
-      if (edgeStepKeys.has(stepKey)) continue;
-      edgeStepKeys.add(stepKey);
-      const addedComponentResults = additions.map((span, index) => {
-        const senses = displayedAddedSenses[index] ?? [];
-        return {
-          span,
-          sourceMeanings: refs(senses),
-          sourceMeaningMatch: addedMeaningMatch(index),
-          contributionHypothesis: componentContributions[index] ?? null,
-          independentMeaning: null,
-        };
-      });
-      const used = [...new Map([
-        base, expanded, ...displayedAddedSenses.flat(), ...transformation.supportingSenses,
-      ].map((sense) => [sourceSenseKey(sense), sense] as const)).values()];
-      edgeSteps.push({
-        from: edge.base,
-        to: edge.expanded,
-        transformation: transformation.label,
-        explanation: explanationFor(edge.base, edge.expanded, base, expanded,
-          additions.map((span, index) => ({
-            span, senses: displayedAddedSenses[index] ?? [],
+      const product = expandsToWholeWord ? inferComparativeCreatedProduct(base, expanded, allSenses, relationEvidence) : null;
+      for (const transformation of [legacy, product]) {
+        if (!transformation) continue;
+        const displayedAddedSenses = addedSenses.map((senses) => transformation.contributionIsContextualOnly
+          ? [] : relevantComponentSenses(senses, base, expanded, transformation));
+        const addedMeaningMatch = (index: number) => transformation.contributionIsContextualOnly
+          ? "UNKNOWN_OR_NULL" as const : addedComponents[index]?.match ?? "UNKNOWN_OR_NULL";
+        const supportedIndex = addedSenses.findIndex((senses) =>
+          senses.some((sense) => transformation.supportingSenses.some((support) => sameSourceSense(sense, support))));
+        const contributionIndex = supportedIndex >= 0 ? supportedIndex : additions.length === 1
+          ? 0
+          : transformation.label.includes("directed toward its performer")
+            ? additions.findIndex((span, index) => span.start < edge.base.start &&
+              (addedComponents[index]?.match ?? "UNKNOWN_OR_NULL") !== "EXACT_FORM")
+            : -1;
+        const componentContributions = displayedAddedSenses.map((_, index) =>
+          index === contributionIndex ? transformation.contribution : null);
+        const stepKey = sourceSensePairKey(base, expanded) + "|" + edge.base.start + ":" + edge.expanded.end +
+          "|" + spanKey(edge.base) + "|" + spanKey(edge.expanded) + "|" + transformation.label;
+        if (edgeStepKeys.has(stepKey)) continue;
+        edgeStepKeys.add(stepKey);
+        const addedComponentResults = additions.map((span, index) => {
+          const senses = displayedAddedSenses[index] ?? [];
+          return {
+            span,
+            sourceMeanings: refs(senses),
             sourceMeaningMatch: addedMeaningMatch(index),
             contributionHypothesis: componentContributions[index] ?? null,
-          })), transformation.label, relationEvidence, transformation.relationshipStatus, transformation.contributionIsContextualOnly),
-        baseSense: refs([base])[0]!,
-        expandedSense: refs([expanded])[0]!,
-        addedComponents: addedComponentResults,
-        sourceReferences: refs(used),
-        sourceRelationEvidence: transformation.relationEvidence,
-        ...(transformation.comparativeGrammarEvidence ? { comparativeGrammarEvidence: transformation.comparativeGrammarEvidence } : {}),
-        senseRelationshipStatus: transformation.relationshipStatus,
-        claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
-      });
+            independentMeaning: null,
+          };
+        });
+        const used = [...new Map([
+          base, expanded, ...displayedAddedSenses.flat(), ...transformation.supportingSenses,
+        ].map((sense) => [sourceSenseKey(sense), sense] as const)).values()];
+        edgeSteps.push({
+          from: edge.base,
+          to: edge.expanded,
+          transformation: transformation.label,
+          explanation: explanationFor(edge.base, edge.expanded, base, expanded,
+            additions.map((span, index) => ({
+              span, senses: displayedAddedSenses[index] ?? [],
+              sourceMeaningMatch: addedMeaningMatch(index),
+              contributionHypothesis: componentContributions[index] ?? null,
+            })), transformation.label, relationEvidence, transformation.relationshipStatus, transformation.contributionIsContextualOnly) +
+            (transformation.comparisonExplanation ? " " + transformation.comparisonExplanation : ""),
+          baseSense: refs([base])[0]!,
+          expandedSense: refs([expanded])[0]!,
+          addedComponents: addedComponentResults,
+          sourceReferences: refs(used),
+          sourceRelationEvidence: transformation.relationEvidence,
+          ...(transformation.comparativeGrammarEvidence ? { comparativeGrammarEvidence: transformation.comparativeGrammarEvidence } : {}),
+          senseRelationshipStatus: transformation.relationshipStatus,
+          claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        });
+      }
     }
   }
 
@@ -1625,7 +1743,10 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   for (const step of orderedPartials) {
     const key = sourceSensePairKey(step.baseSense,
       step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to);
-    if (usedStepKeys.has(key)) continue;
+    const product = step.transformation === COMPARATIVE_CREATED_PRODUCT;
+    const partialKey = product ? key + "|" + COMPARATIVE_CREATED_PRODUCT : key;
+    if (usedStepKeys.has(partialKey)) continue;
+    if (product) usedStepKeys.add(partialKey);
     const reachesWholeWord = step.to.start === rootSpan.start && step.to.end === rootSpan.end;
     const unresolvedTransitions = reachesWholeWord ? [] : [{
       from: step.to,

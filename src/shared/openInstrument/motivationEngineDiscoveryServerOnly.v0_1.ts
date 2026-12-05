@@ -43,6 +43,7 @@ import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
   planRelationalPointerV0_1,
+  planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
@@ -4248,7 +4249,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const eventProbes = planComparativeActionEventProbesV0_1(plan, input.word, boundedDirect);
   const passiveProbes = planComparativePassiveResultProbesV0_1(plan, input.word, boundedDirect, [...eventProbes.keys()]);
   const pointer = planRelationalPointerV0_1(plan, input.word, boundedDirect);
-  const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? [])])].slice(0, 2);
+  const productProbes = planComparativeCreatedProductProbesV0_1(plan, input.word, boundedDirect);
+  const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes])].slice(0, 2);
   const comparisonArchive = lemmas.length && boundedDirect.length < 256
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
   let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
@@ -4290,6 +4292,12 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       boundedDirect.push(...optional.slice(0, capacity));
       if (events.length < capacity) passiveResultMorphology = passive.morphology;
     }
+    const products = projectComparativeCreatedProductSensesV0_1(
+      comparisons.senses, productProbes, boundedDirect, 256 - boundedDirect.length,
+    );
+    boundedDirect.push(...products.senses);
+    if (products.capped || productProbes.some((lemma) => !lemmas.includes(lemma)) ||
+      (productProbes.length && comparisons.capped)) sourceLimitsReached = true;
   }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
