@@ -1161,3 +1161,90 @@ describe("comparative passive results", () => {
     expect(plan.lemmas).toHaveLength(2);
   });
 });
+
+describe("sense-owned alternative verb relation", () => {
+  const word = "MBILUMEJ";
+  const owner: RecursiveFunctionalSourceSenseV0_1 = {
+    ...sourceSense("lumej", "verb", "alternative form of lumo"),
+    alternativeVerbAssertion: {
+      form: "lumo", relation: "SOURCE_ALTERNATIVE_FORM", entryLocator: "jsonl://word/lumo",
+      sourceRelationAssertion: {
+        assertionScope: "SOURCE_SENSE", sourceSenseId: "lumej-0", sourceSenseOrdinal: 0,
+        sourceSenseIdentityStatus: "VERIFIED", sourceAssertionOrdinal: 0, reasonCodes: [],
+      },
+    },
+  };
+  const modifier = sourceSense("mbi", "prep", "over");
+  const target = sourceSense("mbilumej", "verb", "to overprint");
+  const action = sourceSense("lumo", "verb", "to print a label");
+  const comparison: RecursiveFunctionalSourceSenseV0_1 = {
+    ...sourceSense("overprint", "verb", "print a label or labels above to mark the paper"),
+    family: "OEWN", recordId: "99999991-v", senseId: "overprint%2:36:00::",
+    locator: "oewn:2025:99999991-v#overprint%2:36:00::",
+  };
+  const direct = sourceSense("lumej", "verb", "to whistle", 1);
+  const check = (sourceSenses = [modifier, owner, target, direct], evidence: unknown = {
+    actions: [action], comparisons: [comparison],
+  }) => {
+    const value = input(word, sourceSenses);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    return buildIntegratedFunctionalReasoningV0_1(value, recursive, { relationalPointerEvidence: evidence });
+  };
+
+  test("adds a specific positional relation for a separately referenced verb with an unrelated exact sibling", () => {
+    const result = check();
+    expect(result).toMatchObject({ noSingleWinner: true, userDecisionPosture: "user_decides" });
+    expect(result.connections).toEqual([]);
+    expect(result.partialInvestigations).toEqual([expect.objectContaining({
+      operation: "SOURCE_LINKED_RELATIONAL_ACTION",
+      wholeWordStatus: "UNRESOLVED",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      interaction: expect.stringContaining("label placed above"),
+      changedState: "The label may lie above the affected material.",
+      components: [expect.objectContaining({ binding: "EXACT_WRITTEN_FORM", sourceForm: "mbi" })],
+      unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "LUMEJ" }), meaning: null })],
+      relationalPointerEvidence: expect.objectContaining({
+        owner: expect.objectContaining({ senseId: owner.senseId }),
+        action: expect.objectContaining({ form: "lumo", senseId: action.senseId }),
+        target: expect.objectContaining({ senseId: target.senseId }),
+        comparison: expect.objectContaining({ senseId: comparison.senseId }),
+      }),
+    })]);
+    expect(check()).toEqual(result);
+  });
+
+  test("rejects wrong direction, unsupported predicates and malformed comparative evidence", () => {
+    for (const witness of [
+      { ...comparison, gloss: "print a label below to mark the paper" },
+      { ...comparison, gloss: "remove a label above to mark the paper" },
+      { ...comparison, locator: "oewn:2025:other-sense" },
+    ]) {
+      expect(check(undefined, { actions: [action], comparisons: [witness] }).partialInvestigations).toBeUndefined();
+    }
+    expect(check(undefined, { actions: [], comparisons: [comparison] }).partialInvestigations).toBeUndefined();
+  });
+
+  test("rejects forged ownership, ambiguity, self-reference and an alias presented as written evidence", () => {
+    const assertion = owner.alternativeVerbAssertion!;
+    const reversed = { ...owner, alternativeVerbAssertion: {
+      ...assertion, sourceRelationAssertion: { ...assertion.sourceRelationAssertion, sourceSenseId: action.senseId },
+    } };
+    const ambiguous = {
+      ...owner, senseOrdinal: 2, senseId: "lumej-2", alternativeVerbAssertion: {
+        ...assertion, sourceRelationAssertion: { ...assertion.sourceRelationAssertion, sourceSenseId: "lumej-2", sourceSenseOrdinal: 2 },
+      },
+    };
+    const self = { ...owner, gloss: "alternative form of lumej", alternativeVerbAssertion: {
+      ...assertion, form: "lumej", entryLocator: "jsonl://word/lumej",
+    } };
+    for (const owners of [[reversed], [owner, ambiguous], [self], []]) {
+      expect(check([modifier, target, direct, ...owners]).partialInvestigations).toBeUndefined();
+    }
+    const cycle = {
+      ...action, alternativeVerbAssertion: { ...assertion, form: "lumej", entryLocator: "jsonl://word/lumej" },
+    };
+    for (const verb of [direct, cycle, sourceSense("lumo", "verb", "to paint a label")]) {
+      expect(check(undefined, { actions: [verb], comparisons: [comparison] }).partialInvestigations).toBeUndefined();
+    }
+  });
+});

@@ -3879,6 +3879,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             predicateFrames: frames.success ? frames.data : undefined,
             partialComponentRecords: isRecord(recursiveOptional) ? recursiveOptional.partialComponentRecords : undefined,
             linkedActivityEvidence: isRecord(recursiveOptional) ? recursiveOptional.linkedActivityEvidence : undefined,
+            relationalPointerEvidence: isRecord(recursiveOptional) ? recursiveOptional.relationalPointerEvidence : undefined,
             generalized: safeGeneralized,
             independentComposition: reading.independentFunctionalComposition,
             independentCompositionInput: reading.independentFunctionalCompositionInput,
@@ -3901,7 +3902,10 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
               JSON.stringify(projectNeutralInterpretationNodeV2(model)) === JSON.stringify(incoming);
             // Accept both legacy payload status (which could not count partials)
             // and the corrected status emitted with the optional partial rows.
-            if (matches(expectedLegacyWithoutPartials, suppliedLegacy) || matches(expectedLegacy, suppliedLegacy)) {
+            const statusFromSuppliedPartials = Array.isArray(suppliedPartials) && suppliedPartials.length > 0 &&
+              matches({ ...expectedLegacyWithoutPartials, status: "SUPPORTED" }, suppliedLegacy);
+            if (matches(expectedLegacyWithoutPartials, suppliedLegacy) ||
+              matches(expectedLegacy, suppliedLegacy) || statusFromSuppliedPartials) {
               // Compare the legacy portion independently. Invalid optional rows
               // cannot invalidate complete connections or valid partial siblings.
               const partialInvestigations = Array.isArray(suppliedPartials) && suppliedPartials.length <= 24

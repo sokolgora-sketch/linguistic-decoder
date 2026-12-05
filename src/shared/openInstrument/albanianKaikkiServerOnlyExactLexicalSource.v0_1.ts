@@ -158,6 +158,7 @@ export function createAlbanianKaikkiSourceDiagnosticContextV0_1():
 export type AlbanianKaikkiExactLexicalSourceSenseV0_1 = Readonly<{
   senseId: string | null;
   glosses: readonly string[];
+  alternativeVerbForm?: Readonly<{ form: string; sourceAssertionOrdinal: 0 }>;
   /** Source-authored synonym forms, retained under this exact source sense. */
   synonyms?: readonly string[];
   /** Source-authored categories kept at sense scope; never promoted to entry scope. */
@@ -502,12 +503,21 @@ function sourceFactV0_1(
   if (!form || record.lang_code !== "sq") return null;
 
   const rawSenses = Array.isArray(record.senses) ? record.senses : [];
-  const senses = Array.isArray(record.senses)
-    ? Object.freeze(record.senses.map(projectSenseV0_1))
-    : Object.freeze([]);
   const rawSenseIds = rawSenses.map((value) =>
     isRecordV0_1(value) ? textV0_1(value.id) : null,
   );
+  const senses = Object.freeze(rawSenses.map((value, ordinal) => {
+    const sense = projectSenseV0_1(value);
+    if (record.pos !== "verb" || !sense.senseId || rawSenseIds.indexOf(sense.senseId) !== ordinal ||
+      rawSenseIds.lastIndexOf(sense.senseId) !== ordinal || !isRecordV0_1(value) ||
+      !Array.isArray(value.alt_of) || value.alt_of.length !== 1 || !isRecordV0_1(value.alt_of[0])) return sense;
+    const alternate = textV0_1(value.alt_of[0].word);
+    if (!alternate || !/^\p{L}{2,24}$/u.test(alternate) || lookupKeyV0_1(alternate) === lookupKeyV0_1(form)) return sense;
+    return Object.freeze({
+      ...sense, alternativeVerbForm: Object.freeze({ form: alternate, sourceAssertionOrdinal: 0 as const }),
+    });
+  }));
+
   const ipaObservations = Array.isArray(record.sounds)
     ? Object.freeze(record.sounds.map(projectSoundV0_1))
     : Object.freeze([]);

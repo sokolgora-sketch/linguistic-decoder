@@ -743,6 +743,7 @@ type SyntheticSourceRecordV0_1 = Readonly<{
   senses: readonly Readonly<{
     id?: string | null;
     glosses: readonly string[];
+    alt_of?: readonly Readonly<{ word: string }>[];
     synonyms?: readonly (string | Readonly<{ word?: unknown }>)[];
     categories?: readonly Readonly<{
       name: string;
@@ -7249,4 +7250,27 @@ describe("pinned BLETAR source-authored suffix template v0.1", () => {
       cleanup();
     },
   );
+});
+
+test("projects one explicit alternative verb form only from its unique owning sense", async () => {
+  await withSyntheticSourceFileV0_1([{
+    word: "lumej", lang_code: "sq", pos: "verb", senses: [
+      { id: "pointer", glosses: ["alternative form of lumo"], alt_of: [{ word: "lumo" }] },
+      { id: "direct", glosses: ["to whistle"] },
+      { id: "ambiguous", glosses: ["two pointers"], alt_of: [{ word: "lumo" }, { word: "lumi" }] },
+      { id: "self", glosses: ["self pointer"], alt_of: [{ word: "lumej" }] },
+      { id: "duplicate", glosses: ["duplicate pointer"], alt_of: [{ word: "lumo" }] },
+      { id: "duplicate", glosses: ["duplicate direct sense"] },
+      { glosses: ["unowned pointer"], alt_of: [{ word: "lumo" }] },
+    ],
+  }], async ({ provider }) => {
+    const result = await provider.query("lumej");
+    expect(result.status).toBe("MATCHES_FOUND");
+    const fact = result.facts[0]!;
+    expect(fact.relatedForms).toBeUndefined();
+    expect(fact.senses.map(({ alternativeVerbForm }) => alternativeVerbForm)).toEqual([
+      { form: "lumo", sourceAssertionOrdinal: 0 },
+      undefined, undefined, undefined, undefined, undefined, undefined,
+    ]);
+  });
 });

@@ -42,6 +42,8 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
+  planRelationalPointerV0_1,
+  type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -366,6 +368,7 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
     predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
     partialComponentRecords?: readonly IndependentCompositionRecordV0_1[];
     linkedActivityEvidence?: LinkedActivityEvidenceV0_1;
+    relationalPointerEvidence?: RelationalPointerEvidenceV0_1;
   }>;
   sourceLinkedComparison?: AlbanianSourceLinkedComparisonV0_1 | null;
   /** Additive product bridge; this never upgrades source evidence into morphology or proof. */
@@ -3946,6 +3949,17 @@ function recursiveKaikkiSensesV0_1(
       glossOrdinal,
       gloss,
       synonyms: [...(sense.synonyms ?? [])].filter((synonym) => synonym.length > 0 && synonym.length <= 240),
+      ...(sense.alternativeVerbForm && sense.senseId && fact.partOfSpeech === "verb" ? {
+        alternativeVerbAssertion: {
+          form: sense.alternativeVerbForm.form, relation: "SOURCE_ALTERNATIVE_FORM" as const,
+          entryLocator: "jsonl://word/" + encodeURIComponent(sense.alternativeVerbForm.form),
+          sourceRelationAssertion: {
+            assertionScope: "SOURCE_SENSE" as const, sourceSenseId: sense.senseId, sourceSenseOrdinal: senseOrdinal,
+            sourceSenseIdentityStatus: "VERIFIED" as const,
+            sourceAssertionOrdinal: sense.alternativeVerbForm.sourceAssertionOrdinal, reasonCodes: [],
+          },
+        },
+      } : {}),
       relatedForms: (fact.relatedForms ?? []).map(({ form: relatedForm, relation, entryLocator,
         sourceRelationAssertion }) => ({
         form: relatedForm,
@@ -4136,7 +4150,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1;
   result: RecursiveFunctionalEmbryoDiscoveryV0_1;
   voiceEvidence?: RecursiveVoiceEvidenceV0_1;
-    predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
+  predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
+  relationalPointerEvidence?: RelationalPointerEvidenceV0_1;
 }> | undefined> {
   if (input.sourceStatus.status === "NOT_QUERIED") return undefined;
   const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
@@ -4232,11 +4247,38 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   }
   const eventProbes = planComparativeActionEventProbesV0_1(plan, input.word, boundedDirect);
   const passiveProbes = planComparativePassiveResultProbesV0_1(plan, input.word, boundedDirect, [...eventProbes.keys()]);
-  const comparisonArchive = passiveProbes.lemmas.length && boundedDirect.length < 256
+  const pointer = planRelationalPointerV0_1(plan, input.word, boundedDirect);
+  const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? [])])].slice(0, 2);
+  const comparisonArchive = lemmas.length && boundedDirect.length < 256
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
   let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
+  let relationalPointerEvidence: RelationalPointerEvidenceV0_1 | undefined;
   if (comparisonArchive) {
-    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(passiveProbes.lemmas, comparisonArchive);
+    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, comparisonArchive);
+    const relationalComparisons = pointer ? comparisons.senses.filter((row) =>
+      row.partOfSpeech === "verb" && pointer.lemmas.includes(row.form) && row.gloss.length <= 1200) : [];
+    if (pointer && relationalComparisons.length) {
+      const form = pointer.assertion.form;
+      const existing = directByForm.get(generalizedFormKeyV0_1(form));
+      const budget = { records: 24, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+      const lookup = existing ? undefined : await input.provider.queryWithinExpansionBudget?.(
+        form, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1,
+      ).catch(() => null);
+      const discovered = existing ?? (lookup?.status === "MATCHES_FOUND"
+        ? boundFormSenses(recursiveKaikkiSensesV0_1(form, lookup.facts)) : []);
+      const actions = discovered.filter((sense) =>
+        sense.family === "Kaikki" && sense.partOfSpeech === "verb" && !!sense.senseId &&
+        !sense.alternativeVerbAssertion && !/\bform of\b/iu.test(sense.gloss));
+      if (lookup === null || comparisons.capped || pointer.lemmas.some((lemma) => !lemmas.includes(lemma))) {
+        sourceLimitsReached = true;
+      }
+      if (actions.length) relationalPointerEvidence = {
+        actions,
+        comparisons: relationalComparisons.map((sense) => ({
+          ...sense, synonyms: [], relatedForms: [],
+        })),
+      };
+    }
     const events = projectComparativeActionEventSensesV0_1(comparisons.senses, eventProbes);
     const capacity = 256 - boundedDirect.length;
     const verbProbe = events.length < capacity ? planPassiveResultVerbLookupV0_1(comparisons.senses, passiveProbes) : null;
@@ -4284,10 +4326,11 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       ...(continuation.frames.length ? { agentFrames: continuation.frames } : {}),
     };
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons);
-    if (result?.contributionInvestigations?.length) return { input: withComparisons, result };
+    if (result?.contributionInvestigations?.length) return { input: withComparisons, result,
+      ...(relationalPointerEvidence ? { relationalPointerEvidence } : {}) };
   }
   const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(boundedInput);
-  return result ? { input: boundedInput, result } : undefined;
+  return result ? { input: boundedInput, result, ...(relationalPointerEvidence ? { relationalPointerEvidence } : {}) } : undefined;
 }
 
 const MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 = 64 * 1024;
@@ -4545,6 +4588,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           nativeSeparativeEventToStateInput,
           partialComponentRecords,
           linkedActivityEvidence,
+          relationalPointerEvidence: contextualRecursive.relationalPointerEvidence,
         });
       contextualRecursive = { ...contextualRecursive, result: {
         ...contextualResult, integratedFunctionalReasoning,
@@ -4818,6 +4862,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           nativeSeparativeEventToStateInput,
           partialComponentRecords,
           linkedActivityEvidence,
+          relationalPointerEvidence: contextualRecursive.relationalPointerEvidence,
         });
       contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence, ...(predicateFrames.length ? { predicateFrames } : {}), result: {
         ...voiceResult, integratedFunctionalReasoning,
