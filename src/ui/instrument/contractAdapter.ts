@@ -29,6 +29,7 @@ import {
 } from "@/shared/openInstrument/nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  nominateSourceLinkedShortFormV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateFramesSchemaV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -3806,7 +3807,10 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         return JSON.stringify(source.synonyms) === JSON.stringify(synonyms) &&
           JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1));
       });
-      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound) {
+      const nominationBound = !parsed.success || !parsed.data.shortFormNomination ||
+      (Array.isArray(exactFacts) && JSON.stringify(nominateSourceLinkedShortFormV0_1(parsed.data.word, exactFacts)) ===
+        JSON.stringify(parsed.data.shortFormNomination));
+    if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound && nominationBound) {
         try {
           const localResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
           const matchesReplay = (expected: unknown, supplied: unknown) =>
