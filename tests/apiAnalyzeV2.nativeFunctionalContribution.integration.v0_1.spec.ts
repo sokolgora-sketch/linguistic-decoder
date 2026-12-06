@@ -595,3 +595,97 @@ pinnedTest.each(["SHOSHË", "RRËNOJË", "DJEGJE"])("keeps %s outside the create
   expect(result).toBeDefined();
   expect(JSON.stringify(result)).not.toContain("the expansion may name a product created through the action");
 }, 40_000);
+
+pinnedTest("replays the nominated work family beside independent joint and temporal readings", async () => {
+  const payload = await analyzeNative("BASHKËPUNIM");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const integrated = integratedReplay(payload);
+  expect(integrated?.partialInvestigations).toEqual(recursive.result.integratedFunctionalReasoning.partialInvestigations);
+  expect(integrated).toMatchObject({
+    userDecisionPosture: "user_decides", automaticInterpretationSelection: "DISABLED",
+    interpretationDecisionPolicy: { multipleInterpretationsMayCoexist: true },
+  });
+  const rows = integrated!.partialInvestigations!;
+  const nominated = rows.filter((row) => row.operation === "SOURCE_NOMINATED_ACTIVITY");
+  expect(nominated.map((row) => row.activityFamily?.base.senseId).sort()).toEqual([
+    "en-bashkëpunoj-sq-verb-QMzk5ciF", "en-bashkëpunoj-sq-verb-x34h8L2o",
+  ]);
+  for (const row of nominated) {
+    expect(row).toMatchObject({
+      wholeWordStatus: "UNRESOLVED",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      activityFamily: {
+        target: { senseId: "en-bashkëpunim-sq-noun-Zk8QyDUl" },
+        innerAction: { form: "punoj", senseId: "en-punoj-sq-verb-HOHGnaBv" },
+        affix: { form: "-im", senseId: "en--im-sq-article-ObUUJaF~" },
+        templateOrdinal: 1, innerOrdinal: 0, baseArgument: "2", affixArgument: "3",
+      },
+      components: [
+        { span: { surface: "BASHKË", start: 0, end: 6 }, sourceForm: "bashkë" },
+        { span: { surface: "PUN", start: 6, end: 9 }, binding: "NEARBY_LEXICAL_PROBE", sourceForm: "punë" },
+        { span: { surface: "IM", start: 9, end: 11 }, sourceForm: "-im" },
+      ],
+    });
+    expect(row.interaction).toMatch(/nam(?:e|es|ing)/i);
+    expect(row.changedState).toMatch(/shared|coordinat/i);
+  }
+  const temporal = rows.find((row) => row.operation === "JOINT_PARTICIPATION" &&
+    row.components.some((component) => component.sourceMeaning === "simultaneously"));
+  expect(temporal).toMatchObject({ changedState: null, unresolvedComponents: [{ span: { surface: "IM" }, meaning: null }] });
+  expect(rows.flatMap((row) => row.components.map((component) => component.span.surface))).not.toContain("UNI");
+
+  const altered = JSON.parse(JSON.stringify(payload));
+  const supplied = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  supplied.templateNominations = supplied.templateNominations.filter((entry: { form: string }) => entry.form !== "-im");
+  expect(integratedReplay(altered)?.partialInvestigations).toEqual(rows.filter((row) => row.operation !== "SOURCE_NOMINATED_ACTIVITY"));
+}, 40_000);
+
+pinnedTest.each([
+  ["ABDIKIM", "abdikoj"], ["ABROGIM", "abrogoj"],
+])("retains the related verb for %s without inferring a functional change from a matching noun label", async (word, verb) => {
+  const payload = await analyzeNative(word);
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.templateNominations).toEqual(expect.arrayContaining([expect.objectContaining({ form: verb })]));
+  expect(integratedReplay(payload)).toMatchObject({ status: "NULL" });
+}, 40_000);
+
+pinnedTest("keeps division and its gaps when the source supplies no usable family", async () => {
+  const payload = await analyzeNative("NDARJE");
+  const partials = integratedReplay(payload)?.partialInvestigations;
+  expect(partials).toEqual([expect.objectContaining({
+    operation: "SEPARATIVE_EVENT_TO_STATE", interaction: expect.stringContaining("boundary"),
+    components: [expect.objectContaining({ span: expect.objectContaining({ surface: "DA", start: 1, end: 3 }) })],
+    unresolvedComponents: [
+      expect.objectContaining({ span: expect.objectContaining({ surface: "N" }), meaning: null }),
+      expect.objectContaining({ span: expect.objectContaining({ surface: "RJE" }), meaning: null }),
+    ],
+  })]);
+}, 40_000);
+
+pinnedTest("does not infer a grabbing or gripping event from the tick's source nomination", async () => {
+  const payload = await analyzeNative("KËPUSHË");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.word).toBe("KËPUSHË");
+  expect(integratedReplay(payload)).toMatchObject({ status: "NULL" });
+  expect(recursive.result.integratedFunctionalReasoning.partialInvestigations).toBeUndefined();
+}, 40_000);
+
+pinnedTest.each([
+  ["CUNGIM", "CUNG", "en-cungim-sq-noun-o1eyEwKL", "en-cungoj-sq-verb-ieBLbhRt",
+    "The affected thing may become a stump."],
+  ["XHUFKIM", "XHUFK", "en-xhufkim-sq-noun-LbxXhPVu", "en-xhufkon-sq-verb-YGfMzF-2",
+    "Cornsilk may develop in corn plants."],
+])("retains the source-supported changed state in %s", async (word, stem, targetId, actionId, changedState) => {
+  const payload = await analyzeNative(word);
+  const rows = integratedReplay(payload)?.partialInvestigations ?? [];
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+    operation: "SOURCE_NOMINATED_ACTIVITY", wholeWordStatus: "UNRESOLVED", changedState,
+    activityFamily: expect.objectContaining({
+      target: expect.objectContaining({ senseId: targetId }),
+      base: expect.objectContaining({ senseId: actionId }),
+    }),
+    unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: stem }), meaning: null })],
+  })]));
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm }))).toContain(changedState);
+}, 40_000);

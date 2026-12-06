@@ -14,6 +14,14 @@ import {
 import { buildGeneralizedFunctionalDiscoveryV0_1 } from "../src/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
 import { buildIndependentFunctionalCompositionV0_1, type IndependentCompositionInputV0_1 } from "../src/shared/openInstrument/independentFunctionalComposition.v0_1";
 
+import { discoverTemplateNominations } from "../src/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
+import {
+  ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+  createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1,
+  type AlbanianKaikkiExactLexicalSourceEtymologyTemplateV0_1,
+  type AlbanianKaikkiExactLexicalSourceFactV0_1,
+} from "../src/shared/openInstrument/albanianKaikkiServerOnlyExactLexicalSource.v0_1";
+
 function sourceSense(
   form: string,
   partOfSpeech: string,
@@ -1315,5 +1323,73 @@ describe("created product comparisons", () => {
     expect(retained?.sourceReferences.map(({ senseId }) => senseId)).toEqual([
       base.senseId, target.senseId, artifact.senseId, process.senseId,
     ]);
+  });
+});
+
+describe("bounded source template nominations", () => {
+  const suffix = (base: string, ending: string) => ({
+    name: "suffix", args: { "1": "sq", "2": base, "3": ending }, expansion: "PRIVATE-TEMPLATE-EXPANSION",
+  });
+
+  function fact(form: string, pos: string, glosses: string[], templates: AlbanianKaikkiExactLexicalSourceEtymologyTemplateV0_1[] = []): AlbanianKaikkiExactLexicalSourceFactV0_1 {
+    const reference = sourceSense(form, pos, glosses[0]!);
+    return {
+      form, partOfSpeech: pos, sourceRecordId: reference.recordId, entryLocator: reference.locator,
+      physicalRecordOrdinal: 0, languageCode: "sq", language: "Albanian", attestationTruth: "fact",
+      sourceStatus: "observed_external_snapshot", pronunciationAuthority: ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+      ipaObservations: [], etymologyTemplates: templates,
+      sourceSnapshot: { sourceFamilyId: "synthetic", sourceUrl: "synthetic://fixture", sha256: "0".repeat(64), bytes: 1 },
+      senses: glosses.map((gloss, ordinal) => ({ senseId: form + "-" + ordinal, glosses: [gloss] })),
+    };
+  }
+
+  function fixture(facts: AlbanianKaikkiExactLexicalSourceFactV0_1[]) {
+    const base = createAlbanianKaikkiServerOnlyExactLexicalSourceProviderForSyntheticFixtureV0_1({ facts });
+    const lookup = jest.fn((form: string) => base.query(form));
+    return { lookup, provider: { ...base, queryWithinExpansionBudget: lookup } };
+  }
+
+  test("counts missing and duplicated nominations within the six unique attempts", async () => {
+    const owner = fact("tralim", "noun", ["carving"], [
+      suffix("missing", "im"), suffix("missing", "je"), suffix("other", "si"), suffix("third", "or"),
+    ]);
+    const { lookup, provider } = fixture([fact("-im", "suffix", ["action"])]);
+    const edges = await discoverTemplateNominations(owner, provider);
+    expect(lookup.mock.calls.map(([form]) => form)).toEqual(["missing", "-im", "-je", "other", "-si", "third"]);
+    expect(edges).toHaveLength(1);
+    expect(edges[0]).toMatchObject({ owner: owner.sourceRecordId, ordinal: 0, arg: "3", form: "-im" });
+  });
+
+  test("traverses two hops, preserves distinct senses and stops cycles and unsupported arguments", async () => {
+    const owner = fact("tralim", "noun", ["carving"], [
+      suffix("traloj", "im"), suffix("forged", "im-"), { ...suffix("forged", "do"), args: { "1": "sq", "2": "forged", "3": "do", "extra": "bad" } },
+    ]);
+    const action = fact("traloj", "verb", ["to carve", "to flee"], [suffix("tralim", "im"), suffix("inner", "oj")]);
+    const inner = fact("inner", "verb", ["to cut"], [suffix("prohibited", "er")]);
+    const ending = fact("-im", "suffix", ["Suffixed to verbs to form nouns of action"]);
+    const { lookup, provider } = fixture([owner, action, inner, ending]);
+    const edges = await discoverTemplateNominations(owner, provider);
+    expect(lookup.mock.calls.map(([form]) => form)).toEqual(["traloj", "-im", "inner", "-oj"]);
+    expect(edges).toEqual(expect.arrayContaining([
+      expect.objectContaining({ owner: owner.sourceRecordId, ordinal: 0, arg: "2", form: "traloj",
+        senses: [expect.objectContaining({ senseId: "traloj-0" }), expect.objectContaining({ senseId: "traloj-1" })] }),
+      expect.objectContaining({ owner: action.sourceRecordId, ordinal: 1, arg: "2", form: "inner" }),
+    ]));
+    expect(JSON.stringify(edges)).not.toContain("PRIVATE-TEMPLATE-EXPANSION");
+    const original = input("TRALIM", [sourceSense(owner.form, "noun", "carving")]);
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(original)!;
+    const replay = (nominations: typeof edges) =>
+      buildIntegratedFunctionalReasoningV0_1(original, recursive, { templateNominations: nominations });
+    const actual = replay(edges);
+    const named = actual.partialInvestigations?.filter(({ operation }) => operation === "SOURCE_NOMINATED_ACTIVITY");
+    expect(named).toHaveLength(1);
+    expect(named![0]).toMatchObject({ wholeWordStatus: "UNRESOLVED", activityFamily: {
+      base: { senseId: "traloj-0" }, affix: { senseId: "-im-0" },
+    } });
+    expect(JSON.stringify(replay(edges))).toBe(JSON.stringify(actual));
+    const otherOwner = edges.map((edge) => edge.arg === "2" ? { ...edge, owner: "foreign-owner" } : edge);
+    expect(replay(otherOwner)).toEqual(replay([]));
+    const wrongLocator = edges.map((edge) => ({ ...edge, senses: edge.senses.map((sense) => ({ ...sense, locator: "wrong" })) }));
+    expect(replay(wrongLocator)).toEqual(replay([]));
   });
 });

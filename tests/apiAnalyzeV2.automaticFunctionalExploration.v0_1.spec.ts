@@ -521,6 +521,41 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
       expect(fetchMock).toHaveBeenCalledTimes(1);
     });
 
+    it("keeps local source nominations out of both the provider packet and the investigation hints", async () => {
+      const word = "NDARJE";
+      const input = { word, spans: [...planRecursiveFunctionalEmbryoDiscoveryV0_1(word)!.spans],
+        sourceSenses: [], sourceLimitsReached: false };
+      const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(input)!;
+      const localReading = {
+        input, result,
+        templateNominations: [{ owner: "LOCAL-OWNER", kind: "suffix", arg: "2", ordinal: 0, form: "ndar",
+          senses: [{ family: "Kaikki", form: "ndar", partOfSpeech: "verb", gloss: "LOCAL-NOMINATED-GLOSS",
+            senseId: "LOCAL-SENSE", recordId: "kaikki-albanian-jsonl:word=ndar:ordinal=0",
+            locator: "jsonl://word/ndar/match/0", senseOrdinal: 0, glossOrdinal: 0 }] }],
+      };
+      process.env.OPENAI_BASE_URL = "http://127.0.0.1:11434/v1";
+      process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION = "1";
+      const packets: string[] = [];
+      const fetchMock = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        const request = JSON.parse(String(options?.body));
+        packets.push(request.messages[1].content);
+        const packet = JSON.parse(request.messages[1].content);
+        const content = JSON.stringify({ alternatives: [bindDa(packet)] });
+        return Response.json({ choices: [{ message: { content } }] });
+      });
+      const baseline = await investigateAutomaticFunctionalExplorationV0_1(word, {
+        recursiveFunctionalEmbryoDiscovery: { input, result },
+      });
+      const candidate = await investigateAutomaticFunctionalExplorationV0_1(word, {
+        recursiveFunctionalEmbryoDiscovery: localReading,
+      });
+      expect(fetchMock).toHaveBeenCalledTimes(2);
+      expect(baseline.status).toBe("RETAINED");
+      expect(candidate.status).toBe("RETAINED");
+      expect(packets[1]).toBe(packets[0]);
+      expect(packets[1]).not.toMatch(/templateNominations|LOCAL-(OWNER|SENSE|NOMINATED-GLOSS)/u);
+    });
+
     it("projects only positional affixes and explicitly linked retained lemma senses", async () => {
       const word = "DUARJEDUARJE";
       const sense = (form: string, gloss: string, partOfSpeech: string, senseOrdinal = 0): GeneralizedSourceSenseV0_1 => ({

@@ -3879,6 +3879,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             predicateFrames: frames.success ? frames.data : undefined,
             partialComponentRecords: isRecord(recursiveOptional) ? recursiveOptional.partialComponentRecords : undefined,
             linkedActivityEvidence: isRecord(recursiveOptional) ? recursiveOptional.linkedActivityEvidence : undefined,
+            templateNominations: isRecord(recursiveOptional) ? recursiveOptional.templateNominations : undefined,
             relationalPointerEvidence: isRecord(recursiveOptional) ? recursiveOptional.relationalPointerEvidence : undefined,
             generalized: safeGeneralized,
             independentComposition: reading.independentFunctionalComposition,

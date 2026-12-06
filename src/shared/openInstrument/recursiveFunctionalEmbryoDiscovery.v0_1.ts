@@ -99,6 +99,13 @@ const relationalPointerEvidenceSchema = z.object({
 }).strict();
 export type RelationalPointerEvidenceV0_1 = z.infer<typeof relationalPointerEvidenceSchema>;
 
+const nominationSenseSchema = sourceReferenceSchema.omit({ synonyms: true, relatedForms: true, alternativeVerbAssertion: true });
+const templateNominationsSchema = z.array(z.object({
+  owner: text, kind: z.enum(["prefix", "suffix"]), ordinal: z.number().int().min(0).max(5),
+  arg: z.enum(["2", "3"]), form: text, senses: z.array(nominationSenseSchema).min(1).max(8),
+}).strict()).max(24);
+export type TemplateNominationV0_1 = z.infer<typeof templateNominationsSchema>[number];
+
 const spanSchema = z.object({
   surface: z.string().min(1).max(80),
   start: z.number().int().nonnegative().max(80),
@@ -288,7 +295,12 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
-    "SOURCE_LINKED_RELATIONAL_ACTION";
+    "SOURCE_LINKED_RELATIONAL_ACTION" | "SOURCE_NOMINATED_ACTIVITY";
+  activityFamily?: Readonly<{
+    target: RecursiveFunctionalSourceReferenceV0_1; base: RecursiveFunctionalSourceReferenceV0_1;
+    affix: RecursiveFunctionalSourceReferenceV0_1; templateOrdinal: number; baseArgument: string; affixArgument: string;
+    innerAction?: RecursiveFunctionalSourceReferenceV0_1; innerPrefix?: RecursiveFunctionalSourceReferenceV0_1; innerOrdinal?: number;
+  }>;
   relationalPointerEvidence?: Readonly<{
     writtenAction: RecursiveFunctionalSpanV0_1;
     expansion: RecursiveFunctionalSpanV0_1;
@@ -2189,6 +2201,7 @@ type IntegratedOperationBundleV0_1 = Readonly<{
   independentCompositionInput?: unknown;
   partialComponentRecords?: unknown;
   linkedActivityEvidence?: unknown;
+  templateNominations?: unknown;
   relationalPointerEvidence?: unknown;
   nativeDomainToAgent?: unknown;
   nativeDomainToAgentSourceDerivedInput?: unknown;
@@ -2588,11 +2601,118 @@ function relationalActionComparison(
   };
 }
 
+type NominatedActivity = Pick<IntegratedFunctionalPartialInvestigationV0_1,
+  "components" | "interaction" | "changedState" | "activityFamily">;
+
+function matchesJointActivityName(action: string, event: string) {
+  const verb = /^to (cooperat|collaborat)e$/u.exec(action)?.[1];
+  return verb !== undefined && event === verb + "ion";
+}
+
+function nominatedEventClauses(gloss: string): string[] {
+  if (/\b(?:not|never|without|only|figuratively|form of)\b/iu.test(gloss)) return [];
+  return gloss.toLowerCase().split(/[,;]/u).map((term) => term.trim().replace(/^the process of /u, ""))
+    .filter((term) => /^[a-z]+(?: [a-z]+){0,14}(?: \(in [a-z]+(?: [a-z]+){0,4}\))?$/u.test(term));
+}
+
+function nominatedGrowth(action: string, event: string) {
+  const [, affected] = /^to grow ([a-z]+)$/u.exec(action) ?? [];
+  const [, predicate, location] = /^(growing [a-z]+) \(in ([a-z]+(?: [a-z]+){0,4})\)$/u.exec(event) ?? [];
+  return affected && predicate && location && actionMatchesEventPredicate(action, predicate)
+    ? { affected, location }
+    : null;
+}
+
+// A record-owned template nominates a lookup. Each verb sense still needs a
+// matching event in the independent target sense before it can contribute.
+function* nominatedActivities(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  nominations: unknown, partials: readonly IntegratedFunctionalPartialInvestigationV0_1[]): Generator<NominatedActivity> {
+  const parsed = templateNominationsSchema.safeParse(nominations);
+  if (!parsed.success || input.word !== input.word.normalize("NFC")) return;
+  const letters = [...input.word];
+  const edges = parsed.data.filter((edge) => edge.senses.every((sense) =>
+    sense.family === "Kaikki" && sense.form === edge.form && sense.senseId && validReference(sense) &&
+    sense.recordId === edge.senses[0]?.recordId));
+  const joints = partials.filter(({ operation, components }) =>
+    operation === "JOINT_PARTICIPATION" && components[0]?.role === "joint modifier");
+
+  for (const target of input.sourceSenses) {
+    if (target.family !== "Kaikki" || target.partOfSpeech !== "noun" || !target.senseId ||
+      normalized(target.form) !== normalized(input.word) || !validReference(target)) continue;
+    // Keep objects, qualifications and grammatical direction within each clause.
+    const names = nominatedEventClauses(target.gloss);
+    const direct = edges.filter((edge) => edge.owner === target.recordId && edge.kind === "suffix");
+    for (const base of direct.filter((edge) => edge.arg === "2" && normalized(edge.form) !== normalized(target.form))) {
+      const endings = direct.filter((edge) => edge.arg === "3" && edge.ordinal === base.ordinal &&
+        /^-[a-zçë]+$/u.test(edge.form) && normalized(input.word).endsWith(edge.form.slice(1)));
+      for (const ending of endings) {
+        const start = letters.length - [...ending.form.slice(1)].length;
+        if (start < 1) continue;
+        const span = { surface: letters.slice(start).join(""), start, end: letters.length, reductionIds: [] };
+        for (const affix of ending.senses.filter((sense) => /\b(?:action|activity|practice)\b/iu.test(sense.gloss) &&
+          /\bnouns?\b/iu.test(sense.gloss) && (sense.partOfSpeech === "suffix" || /\bsuffix(?:ed)?\b/iu.test(sense.gloss)))) {
+          const component = { span, role: "possible activity naming", sourceForm: affix.form,
+            sourceMeaning: affix.gloss, sourceReference: affix, sourceStatus: "SOURCE_REPORTED" as const,
+            evidenceReference: null, contributionHypothesis: "Name an instance or practice of the action.",
+            binding: "EXACT_WRITTEN_FORM" as const };
+          for (const action of base.senses.filter((sense) => sense.partOfSpeech === "verb")) {
+            const clauses = comparableActionClauses(action.gloss);
+            const clause = clauses.find((verb) => names.some((name) =>
+              actionMatchesEventPredicate(verb, name) || nominatedGrowth(verb, name) || matchesJointActivityName(verb, name)));
+            if (!clause) continue;
+            const family = { target: refs([target])[0]!, base: action, affix,
+              templateOrdinal: base.ordinal, baseArgument: base.arg, affixArgument: ending.arg };
+            const event = names.find((name) => actionMatchesEventPredicate(clause, name) || nominatedGrowth(clause, name) || matchesJointActivityName(clause, name))!;
+            const growth = nominatedGrowth(clause, event);
+            // A co-participation reading needs evidence from the compound verb,
+            // its own prefix assertion, and a compatible native joint reading.
+            let hasJointReading = false;
+            if (/^to (?:cooperate|collaborate|work together)$/u.test(clause)) {
+              for (const inner of edges.filter((edge) => edge.owner === action.recordId && edge.kind === "prefix" && edge.arg === "3")) {
+                for (const joint of joints) {
+                  const [modifier, activity] = joint.components;
+                  if (!modifier || !activity || activity.span.end !== start) continue;
+                  const prefix = edges.find((edge) => edge.owner === inner.owner && edge.kind === "prefix" &&
+                    edge.ordinal === inner.ordinal && edge.arg === "2" && edge.form === normalized(modifier.span.surface) + "-" &&
+                    edge.senses.some((s) => s.partOfSpeech === "prefix" && /^(?:co-|together|jointly)$/iu.test(s.gloss)));
+                  if (!prefix) continue;
+                  for (const verb of inner.senses.filter((s) => s.partOfSpeech === "verb" && comparableActionClauses(s.gloss)
+                    .some((v) => activity.sourceMeaning?.toLowerCase().split(/[,;]/u).some((term) => term.trim() === v.slice(3))))) {
+                    yield { components: [...joint.components, component],
+                      interaction: `“${activity.span.surface}” draws on “${activity.sourceForm}” and the related action “${verb.gloss}” (${verb.form}). The “${clause}” sense of “${action.form}” links that activity to “${modifier.span.surface}”: participants could coordinate their contributions. “${span.surface}” may name their joint undertaking as “${event}”.`,
+                      changedState: joint.changedState,
+                      activityFamily: { ...family, innerAction: verb, innerPrefix: prefix.senses.find((s) =>
+                        s.partOfSpeech === "prefix" && /^(?:co-|together|jointly)$/iu.test(s.gloss)), innerOrdinal: inner.ordinal } };
+                    hasJointReading = true;
+                  }
+                }
+              }
+            }
+            if (hasJointReading || (!growth && !actionMatchesEventPredicate(clause, event))) continue;
+            // Both sources specify the same patient-to-result frame. Never
+            // supply a patient, result, or independent stem from spelling.
+            const result = /^to turn (something|someone) into ((?:a|an) [a-z]+)$/u.exec(clause);
+            yield { components: [component],
+              interaction: growth
+                ? `The related verb “${action.form}” supplies the growth action. “${span.surface}” may name the process by which ${growth.affected} develops, in ${growth.location}.`
+                : result ? `The related verb “${action.form}” supplies the change (“${clause}”). “${span.surface}” may name the process that the affected ${result[1] === "someone" ? "person" : "thing"} undergoes, as in “${event}”.`
+                : `The related verb “${action.form}” reports “${action.gloss}”. The ending “${span.surface}” may shift the focus from performing that action to naming an instance of it in the “${event}” reading.`,
+              changedState: growth ? `${growth.affected.charAt(0).toUpperCase() + growth.affected.slice(1)} may develop in ${growth.location}.`
+                : result ? `The affected ${result[1] === "someone" ? "person" : "thing"} may become ${result[2]}.` : null,
+              activityFamily: family };
+          }
+        }
+      }
+    }
+  }
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
   linkedActivityEvidence: unknown,
   relationalPointerEvidence: unknown,
+  templateNominations: unknown,
 ): IntegratedFunctionalPartialInvestigationV0_1[] {
   const letters = [...input.word.normalize("NFC")];
   const writtenVoices = letters.flatMap((letter, position) => {
@@ -2609,6 +2729,7 @@ function buildPartialInvestigations(
     relatedActionEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedActionEvidence"],
     linkedActivity?: IntegratedFunctionalPartialInvestigationV0_1["linkedActivityEvidence"],
     relationalPointer?: IntegratedFunctionalPartialInvestigationV0_1["relationalPointerEvidence"],
+    activityFamily?: IntegratedFunctionalPartialInvestigationV0_1["activityFamily"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2624,7 +2745,7 @@ function buildPartialInvestigations(
       cursor = span.end;
     }
     gap(cursor, letters.length);
-    results.push({ operation, components, writtenVoices, unresolvedComponents: uncovered, interaction,
+    results.push({ operation, components, ...(activityFamily ? { activityFamily } : {}), writtenVoices, unresolvedComponents: uncovered, interaction,
       changedState, ...(relatedPossibilityEvidence ? { relatedPossibilityEvidence } : {}),
       ...(relatedActionEvidence ? { relatedActionEvidence } : {}),
       ...(linkedActivity ? { linkedActivityEvidence: linkedActivity } : {}),
@@ -2740,6 +2861,12 @@ function buildPartialInvestigations(
         }
       }
     }
+  }
+
+  for (const row of nominatedActivities(input, templateNominations, results)) {
+    if (results.length >= 24) break;
+    add("SOURCE_NOMINATED_ACTIVITY", row.components, row.interaction, row.changedState,
+      undefined, undefined, undefined, undefined, row.activityFamily);
   }
 
   const keyed = results.map((item) => [JSON.stringify(item), item] as const)
@@ -3138,7 +3265,7 @@ export function buildIntegratedFunctionalReasoningV0_1(
     left.role.localeCompare(right.role, "en"),
   ).slice(0, 48);
   const partialInvestigations = buildPartialInvestigations(
-    input, operations.partialComponentRecords, operations.linkedActivityEvidence, operations.relationalPointerEvidence,
+    input, operations.partialComponentRecords, operations.linkedActivityEvidence, operations.relationalPointerEvidence, operations.templateNominations,
   );
   return {
     schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",
