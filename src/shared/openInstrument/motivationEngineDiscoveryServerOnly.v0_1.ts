@@ -45,6 +45,7 @@ import {
   planRelationalPointerV0_1,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
+  type TemplateNominationV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -367,6 +368,7 @@ export type AlbanianLexicalReadingV0_1 = Readonly<{
     result: RecursiveFunctionalEmbryoDiscoveryV0_1;
     voiceEvidence?: RecursiveVoiceEvidenceV0_1;
     predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
+    templateNominations?: TemplateNominationV0_1[];
     partialComponentRecords?: readonly IndependentCompositionRecordV0_1[];
     linkedActivityEvidence?: LinkedActivityEvidenceV0_1;
     relationalPointerEvidence?: RelationalPointerEvidenceV0_1;
@@ -1638,6 +1640,61 @@ function localActivityRecords(word: string, records: readonly IndependentComposi
   return records.filter(({ senses }) => senses.every(({ glosses }) => glosses.every((gloss) =>
     !independentCompositionFormKeyV0_1(gloss).match(/[\p{L}]+/gu)?.includes(target),
   )));
+}
+
+// Only project the nomination's provenance and independently retrieved meanings.
+// Raw templates, their gloss annotations and relation lists stay on the server.
+export async function discoverTemplateNominations(
+  target: AlbanianKaikkiExactLexicalSourceFactV0_1,
+  provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1,
+): Promise<TemplateNominationV0_1[]> {
+  if (target.languageCode !== "sq" || target.partOfSpeech !== "noun" ||
+    !hasValidUniqueAlbanianSourceRecordIdV0_1(target, [target]) || !provider.queryWithinExpansionBudget ||
+    !target.etymologyTemplates?.some((template) => template.name === "suffix")) return [];
+  const budget = { records: 24, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+  const cache = new Map<string, readonly AlbanianKaikkiExactLexicalSourceFactV0_1[]>();
+  const output: TemplateNominationV0_1[] = [];
+  const queue = [{ owner: target, ancestors: [normalizedAlbanianFormV0_1(target.form)] }];
+  for (const { owner, ancestors } of queue) {
+    for (const [ordinal, template] of (owner.etymologyTemplates ?? []).slice(0, 6).entries()) {
+      const kind = template.name;
+      if ((kind !== "suffix" && kind !== "prefix") || template.args["1"] !== "sq" ||
+          (template.args["4"] ?? "") !== "" || !template.args["2"] || !template.args["3"] ||
+          Object.keys(template.args).some((key) => !["1", "2", "3", "4", "t1", "gloss1", "gloss2"].includes(key))) continue;
+      const first = template.args["2"].normalize("NFC").trim();
+      const second = template.args["3"].normalize("NFC").trim();
+      const wordForm = /^[a-zçë]{1,40}$/u;
+      if (kind === "suffix" ? !wordForm.test(first) || !/^-?[a-zçë]{1,40}$/u.test(second) :
+        !/^[a-zçë]{1,40}-?$/u.test(first) || !wordForm.test(second)) continue;
+      const prefixForm = first.endsWith("-") ? first : first + "-";
+      const suffixForm = second.startsWith("-") ? second : "-" + second;
+      const argumentsByPosition = [["2", kind === "prefix" ? prefixForm : first],
+        ["3", kind === "suffix" ? suffixForm : second]] as const;
+      for (const [arg, form] of argumentsByPosition) {
+        if (ancestors.includes(form)) continue;
+        let records = cache.get(form);
+        if (!records) {
+          if (cache.size >= 6) continue;
+          const found = await provider.queryWithinExpansionBudget(form, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1);
+          records = found?.status === "MATCHES_FOUND" ? found.facts : [];
+          cache.set(form, records);
+        }
+        for (const fact of records) {
+          if (fact.form !== form || !hasValidUniqueAlbanianSourceRecordIdV0_1(fact, records)) continue;
+          const senses = generalizedKaikkiSensesV0_1(form, [fact]).filter((s) =>
+            s.senseId && s.gloss.length &&
+            fact.senses.filter((raw) => raw.senseId === s.senseId).length === 1).slice(0, 8);
+          if (!senses.length || output.length >= 24) continue;
+          output.push({ owner: owner.sourceRecordId, kind, ordinal, arg, form, senses });
+          if (ancestors.length === 1 && fact.partOfSpeech === "verb" &&
+              !queue.some((entry) => entry.owner.sourceRecordId === fact.sourceRecordId)) {
+            queue.push({ owner: fact, ancestors: [...ancestors, form] });
+          }
+        }
+      }
+    }
+  }
+  return output;
 }
 
 async function discoverIndependentComponentRecords(
@@ -4563,6 +4620,8 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const independentComponentRecords = independentDiscovery?.records ?? [];
   const linkedActivityEvidence = independentDiscovery?.linkedActivityEvidence;
   const partialComponentRecords = localActivityRecords(input.word, independentComponentRecords);
+  const templateNominations = primary && recursiveDiscovery && discoveryAllowed
+    ? await discoverTemplateNominations(primary, sharedDiscoveryProvider).catch(() => []) : [];
   const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
   let contextualRecursive = recursiveDiscovery;
   let contextualVoiceEvidence: ReturnType<typeof recursiveVoiceEvidenceSchemaV0_1.parse> = [];
@@ -4575,6 +4634,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     const voiceEvidence = parsed.success ? parsed.data : [];
     contextualVoiceEvidence = voiceEvidence;
     contextualRecursive = { ...recursiveDiscovery, voiceEvidence,
+      ...(templateNominations.length ? { templateNominations } : {}),
       ...(partialComponentRecords.length ? { partialComponentRecords } : {}),
       ...(linkedActivityEvidence ? { linkedActivityEvidence } : {}) };
   }
@@ -4596,6 +4656,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           nativeSeparativeEventToStateInput,
           partialComponentRecords,
           linkedActivityEvidence,
+          templateNominations,
           relationalPointerEvidence: contextualRecursive.relationalPointerEvidence,
         });
       contextualRecursive = { ...contextualRecursive, result: {
@@ -4870,6 +4931,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           nativeSeparativeEventToStateInput,
           partialComponentRecords,
           linkedActivityEvidence,
+          templateNominations,
           relationalPointerEvidence: contextualRecursive.relationalPointerEvidence,
         });
       contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence, ...(predicateFrames.length ? { predicateFrames } : {}), result: {

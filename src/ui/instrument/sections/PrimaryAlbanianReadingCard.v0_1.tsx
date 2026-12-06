@@ -319,7 +319,7 @@ export function PrimaryAlbanianReadingCardV0_1({
                       <li key={component.span.start}>
                         Written “{component.span.surface}” [{component.span.start}, {component.span.end}) ·{" "}
                         {component.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lexical lookup" :
-                          component.sourceReference?.partOfSpeech === "suffix" ? "Exact written affix" : "Standalone form"}{" "}
+                          (component.sourceReference?.partOfSpeech === "suffix" || component.sourceForm === partial.activityFamily?.affix.form) ? "Exact written affix" : "Standalone form"}{" "}
                         “{component.sourceForm}”: {component.sourceMeaning}. {component.contributionHypothesis}{" "}
                         {component.sourceReference
                           ? `Source: ${component.sourceReference.recordId} · ${component.sourceReference.locator} · ${component.sourceReference.senseId ?? "Unknown sense"}.`
@@ -327,6 +327,14 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.activityFamily ? (
+                    <p className="mt-1 text-xs [overflow-wrap:anywhere]">
+                      The record for “{partial.activityFamily.target.form}” nominates “{partial.activityFamily.base.form}”.
+                      {" "}Compared senses {partial.activityFamily.target.senseId} and {partial.activityFamily.base.senseId}.
+                      {partial.activityFamily.innerAction ? <> Related activity “{partial.activityFamily.innerAction.form}”
+                        {" "}· {partial.activityFamily.innerAction.senseId}.</> : null}
+                    </p>
+                  ) : null}
                   {partial.linkedActivityEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Nearby activity noun: “{partial.linkedActivityEvidence.noun.form}”
