@@ -287,6 +287,15 @@ export function PrimaryAlbanianReadingCardV0_1({
                   </li>
                 ))}
               </ul>
+              {alternative.familyEvidence?.length ? (
+                <details className="mt-1 text-xs">
+                  <summary>Lexical-family evidence</summary>
+                  <ul>{alternative.familyEvidence.map(({ ref, lexicalForm, source, ownerRecordId }) => (
+                    <li key={ref}>“{lexicalForm}” · {source.standaloneMeaning} · {source.recordId}
+                      {" · "}{source.senseId} · {source.locator} · Nominated by {ownerRecordId}</li>
+                  ))}</ul>
+                </details>
+              ) : null}
               {alternative.unresolvedComponents.length ? (
                 <p className="text-xs">Unresolved spans: {alternative.unresolvedComponents.map(({ span }) =>
                   `“${span.surface}” [${span.start}, ${span.end})`).join(", ")}.</p>

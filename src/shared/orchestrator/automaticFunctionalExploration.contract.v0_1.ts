@@ -20,6 +20,15 @@ const source = z.object({
   standaloneMeaning: z.string().min(1).max(1200),
 }).strict();
 
+// Family evidence has a source owner but deliberately has no written span.
+export const functionalFamilyEvidenceSchemaV0_1 = z.object({
+  ref: z.string().regex(/^family-[1-9][0-9]*$/u),
+  lexicalForm: z.string().min(1).max(128),
+  source: source.extend({ senseId: z.string().min(1).max(256), status: z.literal("SOURCE_REPORTED") }),
+  ownerRecordId: z.string().min(1).max(512),
+  nominationSha256: z.string().regex(/^[a-f0-9]{64}$/u),
+}).strict();
+
 export const automaticFunctionalExplorationResultSchemaV0_1 = z.object({
   schemaVersion: z.literal("open-instrument.automatic-functional-partial-investigation.v0_1"),
   word: z.string().min(1).max(128),
@@ -45,6 +54,7 @@ export const automaticFunctionalExplorationResultSchemaV0_1 = z.object({
       }).strict().nullable(),
     }).strict()).min(1).max(16),
     unresolvedComponents: z.array(z.object({ span, meaning: z.null() }).strict()).max(33),
+    familyEvidence: z.array(functionalFamilyEvidenceSchemaV0_1).min(1).max(12).optional(),
     interaction: z.string().min(1).max(1000),
     affectedEntities: z.array(z.object({
       role: z.string().min(1).max(128),
