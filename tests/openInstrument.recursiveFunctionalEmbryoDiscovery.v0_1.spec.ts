@@ -1,6 +1,10 @@
 import {
+  ALBANET_SOURCE_FAMILY_ID_V0_1, ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1,
+} from "../src/shared/openInstrument/albanetSourceIdentity.v0_1";
+import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY,
+  MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
   buildIntegratedFunctionalReasoningV0_1,
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
@@ -59,6 +63,29 @@ describe("recursive functional embryo discovery v0.1", () => {
       buildRecursiveFunctionalEmbryoDiscoveryV0_1({
         ...input(word, sourceSenses), reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY,
       })!;
+
+    test("keeps a supported three-transition path when competing source pairs exhaust the budget", () => {
+      const otherSenses = senses.filter(({ senseOrdinal }) => senseOrdinal === 0).flatMap((sense, formIndex) =>
+        Array.from({ length: 24 }, (_, ordinal): RecursiveFunctionalSourceSenseV0_1 => {
+          const id = String(10000000 + formIndex * 24 + ordinal) + (sense.partOfSpeech === "verb" ? "-v" : "-n");
+          return {
+            ...sense, family: "AlbaNet", gloss: "an unrelated interpretation", senseId: id, senseOrdinal: ordinal,
+            recordId: `${ALBANET_SOURCE_FAMILY_ID_V0_1}:${id}:lemma=${sense.form}`,
+            locator: `${ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1}#synset=${id};lemma=${sense.form}`,
+          };
+        }));
+      const expanded = [...otherSenses, ...senses];
+      const prior = build(expanded);
+      expect(prior.metrics.sensePairsCompared).toBe(640);
+      expect(prior.alternatives.some(({ steps }) => steps.length === 3)).toBe(false);
+      const request = { ...input(word, expanded), reasoningPolicy: MIXED_SOURCE_RECURSIVE_REASONING_POLICY };
+      const actual = buildRecursiveFunctionalEmbryoDiscoveryV0_1(request)!;
+      expect(actual.metrics.sensePairsCompared).toBe(640);
+      const chain = actual.alternatives.find(({ steps }) => steps.length === 3);
+      expect(chain?.steps.map(({ baseSense, expandedSense }) => [baseSense.senseId, expandedSense.senseId]))
+        .toEqual([["balk-0", "balkos-1"], ["balkos-1", "ribalkos-1"], ["ribalkos-1", "ribalkosje-0"]]);
+      expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(JSON.parse(JSON.stringify(request)))).toEqual(actual);
+    });
 
     test("joins the exact placement and relocation senses, with the written addition still independently unresolved", () => {
       const result = build(senses);

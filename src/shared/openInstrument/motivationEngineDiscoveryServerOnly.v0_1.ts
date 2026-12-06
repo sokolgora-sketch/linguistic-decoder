@@ -41,7 +41,7 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
-  THREE_STEP_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
+  THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
   planRelationalPointerV0_1,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
@@ -4304,7 +4304,9 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
     sourceLimitsReached,
-    reasoningPolicy: THREE_STEP_RECURSIVE_REASONING_POLICY,
+    reasoningPolicy: boundedDirect.some(({ family }) => family === "AlbaNet") &&
+      boundedDirect.some(({ family }) => family === "Kaikki")
+      ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :

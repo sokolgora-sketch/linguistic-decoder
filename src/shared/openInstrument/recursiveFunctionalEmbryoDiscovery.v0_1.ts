@@ -46,6 +46,7 @@ const MAX_RECURSIVE_ALTERNATIVES_V0_1 = 12;
 const MAX_THREE_STEP_ALTERNATIVES = 6;
 const MAX_THREE_STEP_JOIN_CANDIDATES = 640;
 export const THREE_STEP_RECURSIVE_REASONING_POLICY = "BOUNDED_THREE_TRANSITIONS" as const;
+export const MIXED_SOURCE_RECURSIVE_REASONING_POLICY = "BOUNDED_MIXED_SOURCE_RETENTION" as const;
 export const MAX_RECURSIVE_RELATED_FORMS_V0_1 = 24;
 const MAX_SOURCE_GLOSS_LENGTH_V0_1 = 1200;
 const MAX_COMPARISON_SENSES = 4;
@@ -132,7 +133,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
   sourceSenses: z.array(sourceReferenceSchema).max(MAX_RECURSIVE_SOURCE_SENSES_V0_1),
   sourceLimitsReached: z.boolean(),
-  reasoningPolicy: z.literal(THREE_STEP_RECURSIVE_REASONING_POLICY).optional(),
+  reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
@@ -1517,6 +1518,40 @@ export function investigateContributions(input: RecursiveFunctionalEmbryoDiscove
     Number(b.observedTargetContrast !== null) - Number(a.observedTargetContrast !== null)).slice(0, 6);
 }
 
+type SensePair = readonly [RecursiveFunctionalSourceSenseV0_1, RecursiveFunctionalSourceSenseV0_1];
+
+function* sensePairs(
+  bases: readonly RecursiveFunctionalSourceSenseV0_1[],
+  expansions: readonly RecursiveFunctionalSourceSenseV0_1[],
+): Generator<SensePair> {
+  for (const base of bases) for (const expansion of expansions) yield [base, expansion];
+}
+
+function* roundRobin<T>(iterators: readonly Iterator<T>[]): Generator<T> {
+  let active = iterators;
+  while (active.length) {
+    const next: Iterator<T>[] = [];
+    for (const iterator of active) {
+      const entry = iterator.next();
+      if (!entry.done) {
+        next.push(iterator);
+        yield entry.value;
+      }
+    }
+    active = next;
+  }
+}
+
+function groupSensesByFamily(senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  const groups = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
+  for (const sense of senses) {
+    const group = groups.get(sense.family) ?? [];
+    group.push(sense);
+    groups.set(sense.family, group);
+  }
+  return [...groups.values()];
+}
+
 export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   value: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
 ): RecursiveFunctionalEmbryoDiscoveryV0_1 | null {
@@ -1539,7 +1574,8 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({ ...input, familyComparisons, agentFrames });
   const contributionInvestigations = comparisonInput?.success ? investigateContributions(comparisonInput.data) ?? [] : [];
 
-  const threeStep = input.reasoningPolicy === THREE_STEP_RECURSIVE_REASONING_POLICY;
+  const mixedSourceRetention = input.reasoningPolicy === MIXED_SOURCE_RECURSIVE_REASONING_POLICY;
+  const threeStep = mixedSourceRetention || input.reasoningPolicy === THREE_STEP_RECURSIVE_REASONING_POLICY;
   const allSenses = input.sourceSenses;
   let sensePairsCompared = 0;
   const edgeSteps: RecursiveFunctionalEmbryoStepV0_1[] = [];
@@ -1548,10 +1584,10 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const points = Array.from(input.word.normalize("NFC"));
   const rootEnd = points.length;
   const prioritizedEdges = plan.edges.map((edge) => {
-    const baseCount = meaningReferences(edge.base.surface, allSenses).length;
-    const expandedCount = meaningReferences(edge.expanded.surface, allSenses).length;
+    const baseSenses = meaningReferences(edge.base.surface, allSenses);
+    const expandedSenses = meaningReferences(edge.expanded.surface, allSenses);
     const reachesWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
-    return { edge, score: Number(baseCount > 0 && expandedCount > 0) * 1000 +
+    return { edge, baseSenses, expandedSenses, score: Number(baseSenses.length > 0 && expandedSenses.length > 0) * 1000 +
       Number(reachesWholeWord) * 500 + Number(edge.base.reductionIds.length > 0) * 40 +
       Number(edge.expanded.reductionIds.length > 0) * 20 +
       (edge.base.end - edge.base.start) };
@@ -1559,13 +1595,35 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     (a.edge.expanded.end - a.edge.expanded.start) - (b.edge.expanded.end - b.edge.expanded.start) ||
     a.edge.base.start - b.edge.base.start || a.edge.base.end - b.edge.base.end,
   );
-  for (const { edge } of prioritizedEdges) {
-    const baseSenses = meaningReferences(edge.base.surface, allSenses);
-    const expandedSenses = meaningReferences(edge.expanded.surface, allSenses);
+  const pairCount = prioritizedEdges.reduce((sum, edge) => sum + edge.baseSenses.length * edge.expandedSenses.length, 0);
+  // Spend the same budget across edges and source pairings instead of exhausting
+  // the Cartesian product of earlier edges before visiting a later transition.
+  const scheduledPairs = new Map<number, SensePair[]>();
+  const rebalance = mixedSourceRetention && pairCount > MAX_RECURSIVE_SENSE_PAIRS_V0_1;
+  if (rebalance) {
+    const edgeIterators = prioritizedEdges.flatMap(({ baseSenses, expandedSenses }, index) => {
+      if (!baseSenses.length || !expandedSenses.length) return [];
+      const families = groupSensesByFamily(baseSenses).flatMap((bases) =>
+        groupSensesByFamily(expandedSenses).map((expansions) => sensePairs(bases, expansions)));
+      return [(function* () {
+        for (const pair of roundRobin(families)) yield { index, pair };
+      })()];
+    });
+    let scheduledCount = 0;
+    for (const { index, pair } of roundRobin(edgeIterators)) {
+      const pairs = scheduledPairs.get(index) ?? [];
+      pairs.push(pair);
+      scheduledPairs.set(index, pairs);
+      if (++scheduledCount === MAX_RECURSIVE_SENSE_PAIRS_V0_1) break;
+    }
+    searchCapped = true;
+  }
+  for (const [index, { edge, baseSenses, expandedSenses }] of prioritizedEdges.entries()) {
     const additions = addedSpans(points, edge.base, edge.expanded, input.spans);
     const addedComponents = additions.map((span) => componentMeanings(span, allSenses));
     const addedSenses = addedComponents.map(({ senses }) => senses);
-    for (const base of baseSenses) for (const expanded of expandedSenses) {
+    const pairs = rebalance ? scheduledPairs.get(index) ?? [] : sensePairs(baseSenses, expandedSenses);
+    for (const [base, expanded] of pairs) {
       if (sensePairsCompared >= MAX_RECURSIVE_SENSE_PAIRS_V0_1) {
         searchCapped = true;
         break;
@@ -1740,13 +1798,29 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const hasLocalComparative = edgeSteps.some((step) => isLocalComparativeTransformation(step.transformation));
   const orderedPartials = [...orderedSteps].sort((a, b) =>
     (hasLocalComparative ? partialPriority(b) - partialPriority(a) : 0) || partialScore(b) - partialScore(a));
-  for (const step of orderedPartials) {
+  const eligiblePartials = orderedPartials.filter((step) => {
     const key = sourceSensePairKey(step.baseSense,
       step.expandedSense) + "|" + spanKey(step.from) + "|" + spanKey(step.to);
     const product = step.transformation === COMPARATIVE_CREATED_PRODUCT;
     const partialKey = product ? key + "|" + COMPARATIVE_CREATED_PRODUCT : key;
-    if (usedStepKeys.has(partialKey)) continue;
+    if (usedStepKeys.has(partialKey)) return false;
     if (product) usedStepKeys.add(partialKey);
+    return true;
+  });
+  // Under crowding, keep a representative of each supported transformation
+  // before spending another slot on the same relationship. Keep exact senses.
+  const distinctPartials = new Set<RecursiveFunctionalEmbryoStepV0_1>();
+  if (mixedSourceRetention && eligiblePartials.length > MAX_RECURSIVE_ALTERNATIVES_V0_1 - alternatives.length) {
+    const represented = new Set(alternatives.flatMap(({ steps }) => steps.map(({ transformation }) => transformation)));
+    for (const step of eligiblePartials) {
+      if (step.senseRelationshipStatus !== "SUPPORTED_EXPLORATORY" || !step.transformation ||
+        represented.has(step.transformation)) continue;
+      represented.add(step.transformation);
+      distinctPartials.add(step);
+    }
+  }
+  const selectedPartials = [...distinctPartials, ...eligiblePartials.filter((step) => !distinctPartials.has(step))];
+  for (const step of selectedPartials) {
     const reachesWholeWord = step.to.start === rootSpan.start && step.to.end === rootSpan.end;
     const unresolvedTransitions = reachesWholeWord ? [] : [{
       from: step.to,
