@@ -3,7 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { POST } from "@/app/api/analyze-v2/route";
-import { buildRecursiveFunctionalEmbryoDiscoveryV0_1 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
+import {
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
+} from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 
 const pinnedSource = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH;
 const pinnedTest = pinnedSource ? test : test.skip;
@@ -594,4 +596,40 @@ pinnedTest.each(["SHOSHË", "RRËNOJË", "DJEGJE"])("keeps %s outside the create
   const result = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery?.result;
   expect(result).toBeDefined();
   expect(JSON.stringify(result)).not.toContain("the expansion may name a product created through the action");
+}, 40_000);
+
+const mixedPinnedTest = process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH && pinnedSource &&
+  process.env.OPEN_INSTRUMENT_OEWN_2025_ARCHIVE_PATH ? test : test.skip;
+
+mixedPinnedTest.each([
+  ["ZHVENDOSJE", "VEND → VENDOS → ZHVENDOS → ZHVENDOSJE"],
+  ["LIDHJE", "connection%1:26:00::"],
+])("retains and renders the original supported relationship for mixed-source %s", async (word, marker) => {
+  const payload = await analyzeNative(word);
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.reasoningPolicy).toBe(MIXED_SOURCE_RECURSIVE_REASONING_POLICY);
+  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([expect.objectContaining({ family: "AlbaNet" })]));
+  expect(recursive.result.metrics.sensePairsCompared).toBeLessThanOrEqual(640);
+  expect(recursive.result.alternatives.length).toBeLessThanOrEqual(12);
+  expect(recursive.result).toMatchObject({
+    userDecisionPosture: "user_decides", automaticInterpretationSelection: "DISABLED",
+  });
+
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const replay = vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result;
+  expect(replay?.alternatives).toEqual(recursive.result.alternatives);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain(marker);
+  if (word === "LIDHJE") {
+    const steps = replay!.alternatives.flatMap(({ steps }) => steps);
+    expect(steps).toEqual(expect.arrayContaining([expect.objectContaining({
+      transformation: "an action may leave an entity or relationship in the compared condition",
+      sourceReferences: expect.arrayContaining([expect.objectContaining({ senseId: "connection%1:26:00::" })]),
+      addedComponents: [expect.objectContaining({
+        span: expect.objectContaining({ surface: "JE" }), independentMeaning: null, sourceMeanings: [],
+      })],
+    })]));
+    expect(steps.some((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" &&
+      step.sourceReferences.some(({ family }) => family === "AlbaNet"))).toBe(true);
+  }
 }, 40_000);
