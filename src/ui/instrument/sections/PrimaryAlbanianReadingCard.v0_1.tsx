@@ -327,6 +327,13 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.contextualConsequence ? (
+                    <details className="mt-1 text-xs">
+                      <summary>Comparative evidence for the conditional result</summary>
+                      <p>{partial.contextualConsequence.child.gloss} · {partial.contextualConsequence.child.locator}</p>
+                      <p>{partial.contextualConsequence.parent.gloss} · {partial.contextualConsequence.parent.locator}</p>
+                    </details>
+                  ) : null}
                   {partial.linkedActivityEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Nearby activity noun: “{partial.linkedActivityEvidence.noun.form}”
