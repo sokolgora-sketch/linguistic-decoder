@@ -1,0 +1,104 @@
+[
+  {
+    "id": "recognition-and-acceptance",
+    "version": "v0_2",
+    "groundingId": "information-for-recognition",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "positive identification",
+    "participants": [
+      {
+        "id": "system",
+        "label": "the system"
+      },
+      {
+        "id": "claimant",
+        "label": "the claimant"
+      }
+    ],
+    "assumption": "the supplied word is used as evidence of identity",
+    "initial": {
+      "entity": "claimant",
+      "state": "presenting identification evidence"
+    },
+    "relationships": [
+      {
+        "id": "recognize-claimant",
+        "actor": "system",
+        "action": "recognize the claimant",
+        "requires": {
+          "entity": "claimant",
+          "state": "presenting identification evidence"
+        },
+        "yields": {
+          "entity": "claimant",
+          "state": "recognized"
+        }
+      },
+      {
+        "id": "accept-recognized-claimant",
+        "actor": "system",
+        "action": "accept the recognized claimant",
+        "requires": {
+          "entity": "claimant",
+          "state": "recognized"
+        },
+        "yields": {
+          "entity": "claimant",
+          "state": "accepted"
+        }
+      }
+    ],
+    "unresolved": "The remaining written contribution, any subsequent authorization, and actual passage stay unresolved."
+  },
+  {
+    "id": "administrative-location-and-seat",
+    "version": "v0_2",
+    "groundingId": "city-as-seat-of-government",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "administrative location",
+    "participants": [
+      {
+        "id": "government",
+        "label": "the governing authority"
+      },
+      {
+        "id": "city",
+        "label": "the city"
+      }
+    ],
+    "assumption": "the main-part sense refers to the administrative role of the city",
+    "initial": {
+      "entity": "city",
+      "state": "available as the principal administrative location"
+    },
+    "relationships": [
+      {
+        "id": "locate-government-functions",
+        "actor": "government",
+        "action": "organize its functions there",
+        "requires": {
+          "entity": "city",
+          "state": "available as the principal administrative location"
+        },
+        "yields": {
+          "entity": "city",
+          "state": "hosting government functions"
+        }
+      },
+      {
+        "id": "use-location-as-seat",
+        "actor": "government",
+        "action": "use that location as its seat",
+        "requires": {
+          "entity": "city",
+          "state": "hosting government functions"
+        },
+        "yields": {
+          "entity": "city",
+          "state": "serving as a seat of government"
+        }
+      }
+    ],
+    "unresolved": "The specific authority and its governmental activity remain unresolved."
+  }
+]

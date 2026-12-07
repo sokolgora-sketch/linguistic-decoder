@@ -1,3 +1,4 @@
+import type { ContextualConsequenceV0_1 } from "./recursiveFunctionalEmbryoDiscovery.v0_1";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -39,13 +40,14 @@ type LexicalEntries = Record<string, {
   n?: { sense?: { id: string; synset: string }[] };
   v?: { sense?: { id: string; synset: string }[]; form?: string[] };
 }>;
-type DefinitionSynsets = Record<string, { definition?: string[] }>;
+type DefinitionSynsets = Record<string, { definition?: string[]; hypernym?: string[]; members?: string[] }>;
 type FrameLookup = (glosses: readonly string[]) => Promise<OewnAgentFrameV0_1[]>;
 type CognitiveFrameLookup = (glosses: readonly string[]) => Promise<OewnCognitiveStateFrameV0_1[]>;
 type CompositionLookup = (lemmas: readonly string[]) => Promise<IndependentCompositionComparisonV0_1[]>;
 type OewnDefinitionComparisons = Readonly<{
   senses: GeneralizedSourceSenseV0_1[];
   capped: boolean;
+  contextualConsequences?: ContextualConsequenceV0_1[];
 }>;
 export type OewnVerbFormV0_1 = Readonly<{
   family: "OEWN";
@@ -58,7 +60,7 @@ type OewnLookups = Readonly<{
   agent: FrameLookup;
   cognitive: CognitiveFrameLookup;
   composition: CompositionLookup;
-  definitions: (lemmas: readonly string[]) => Promise<OewnDefinitionComparisons>;
+  definitions: (lemmas: readonly string[], contextualLemmas?: readonly string[]) => Promise<OewnDefinitionComparisons>;
   verbForms: (lemma: string) => Promise<OewnVerbFormV0_1[]>;
 }>;
 
@@ -182,7 +184,7 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
       }
       return records;
     };
-    const definitions: OewnLookups["definitions"] = async (lemmas) => {
+    const definitions: OewnLookups["definitions"] = async (lemmas, contextualLemmas) => {
       let capped = false;
       const entries = await Promise.all([...new Set(lemmas)].map(async (lemma) => {
         const initial = lemma[0];
@@ -196,21 +198,41 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
         return senses.slice(0, 8);
       }));
       const results: GeneralizedSourceSenseV0_1[] = [];
+      const contextualConsequences: ContextualConsequenceV0_1[] = [];
       // Load one category at a time per request. Keep the legacy lookups and
       // their resident category cache separate from the broader comparisons.
       for (const { id, synset, lemma, senseOrdinal, pos } of entries.flat()) {
         const lexicalFile = DEFINITION_FILES[Number(id.split(":")[1]) - 3];
         if (!lexicalFile?.startsWith(pos === "n" ? "noun." : "verb.")) continue;
         const table = generalizedDefinitionsFor(lexicalFile + ".json");
-        const gloss = table ? (await table)[synset]?.definition?.join("; ") : null;
-        if (!gloss) continue;
-        results.push({
+        const records = table ? await table : undefined;
+        const record = records?.[synset];
+        const gloss = record?.definition?.join("; ");
+        if (!record || !gloss) continue;
+        const source: GeneralizedSourceSenseV0_1 = {
           family: "OEWN", form: lemma, partOfSpeech: pos === "n" ? "noun" : "verb",
           recordId: synset, locator: `oewn:2025:${synset}#${id}`,
           senseId: id, senseOrdinal, glossOrdinal: 0, gloss,
+        };
+        results.push(source);
+        if (pos !== "n" || !contextualLemmas?.includes(lemma) || gloss.length > 1200) continue;
+        // Keep the optional comparison tied to an actual direct parent in the
+        // category already read. The child itself remains a usable witness.
+        const parents = (record.hypernym ?? []).slice(0, 4).flatMap((parent) => {
+          if (!/^\d{8}-n$/u.test(parent) || parent === synset) return [];
+          const parentRecord = records?.[parent];
+          const form = parentRecord?.members?.[0];
+          const definition = parentRecord?.definition?.join("; ");
+          if (!form || form.length > 80 || !definition || definition.length > 1200 ||
+            !/\bleads to\b/iu.test(definition)) return [];
+          return [{ recordId: parent, form, locator: `oewn:2025:${synset}#hypernym/${parent}`, gloss: definition }];
         });
+        if (contextualConsequences.length < 16) {
+          contextualConsequences.push(...(parents.length
+            ? parents.map((parent) => ({ child: source, parent })) : [{ child: source }]).slice(0, 16 - contextualConsequences.length));
+        }
       }
-      return { senses: results, capped };
+      return { senses: results, capped, ...(contextualConsequences.length ? { contextualConsequences } : {}) };
     };
     const verbForms: OewnLookups["verbForms"] = async (lemma) => {
       if (!/^[a-z]{2,32}$/u.test(lemma)) return [];
@@ -285,13 +307,14 @@ export async function lookupOewnCompositionComparisonsServerOnlyV0_1(
 export async function lookupOewnDefinitionComparisonsServerOnlyV0_1(
   lemmas: readonly string[],
   archivePath: string,
+  contextualLemmas?: readonly string[],
 ): Promise<OewnDefinitionComparisons> {
   const unavailable = { senses: [], capped: false };
   if (!isAbsolute(archivePath) || !lemmas.length) return unavailable;
   if (cached?.path !== archivePath) cached = { path: archivePath, lookup: openFrameLookup(archivePath) };
   try {
     const lookups = await cached.lookup;
-    return lookups ? await lookups.definitions(lemmas) : unavailable;
+    return lookups ? await lookups.definitions(lemmas, contextualLemmas) : unavailable;
   } catch {
     return unavailable;
   }

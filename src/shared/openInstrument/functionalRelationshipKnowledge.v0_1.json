@@ -1,0 +1,54 @@
+[
+  {
+    "id": "information-for-recognition",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "targetGloss": "password",
+    "comparison": {
+      "lemma": "password",
+      "senseId": "password%1:10:00::",
+      "recordId": "06686933-n",
+      "gloss": "a secret word or phrase known only to a restricted group",
+      "parentRecordId": "06898439-n",
+      "parentGloss": "evidence proving that you are who you say you are; evidence establishing that you are among the group of people already known to the system; recognition by the system leads to acceptance"
+    },
+    "components": [
+      {
+        "side": "prefix",
+        "gloss": "word",
+        "role": "supplied information",
+        "contribution": "The word may supply evidence used for identification."
+      }
+    ],
+    "assumption": "the supplied word is used for positive identification",
+    "interaction": "system recognition can lead to acceptance. Any authorization or passage after acceptance remains unresolved.",
+    "changedState": "acceptance by the system."
+  },
+  {
+    "id": "city-as-seat-of-government",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "targetGloss": "capital city",
+    "comparison": {
+      "lemma": "capital",
+      "senseId": "capital%1:15:00::",
+      "recordId": "08535783-n",
+      "gloss": "a seat of government"
+    },
+    "components": [
+      {
+        "side": "prefix",
+        "gloss": "top or main part of an object",
+        "role": "relative prominence",
+        "contribution": "The main-part sense may specify the city’s role within a wider territory."
+      },
+      {
+        "side": "suffix",
+        "gloss": "city, particularly (politics, historical) as a former administrative level",
+        "role": "city that could host government",
+        "contribution": "The city provides the place where government functions could be organized."
+      }
+    ],
+    "assumption": "the main-part sense applies to the city’s administrative relationship with its wider territory",
+    "interaction": "the city can serve as the place from which government is organized. The specific authority and governmental activity remain unresolved.",
+    "changedState": "the city has a contextual role as a seat of government."
+  }
+]

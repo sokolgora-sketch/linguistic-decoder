@@ -4,7 +4,7 @@ import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { POST } from "@/app/api/analyze-v2/route";
 import {
-  buildRecursiveFunctionalEmbryoDiscoveryV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 
 const pinnedSource = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH;
@@ -632,4 +632,67 @@ mixedPinnedTest.each([
     expect(steps.some((step) => step.senseRelationshipStatus === "SUPPORTED_EXPLORATORY" &&
       step.sourceReferences.some(({ family }) => family === "AlbaNet"))).toBe(true);
   }
+}, 40_000);
+
+comparativePinnedTest.each([
+  ["FJALËKALIM", "information-for-recognition", ["FJALË"], "acceptance by the system.", "password%1:10:00::"],
+  ["KRYEQYTET", "city-as-seat-of-government", ["KRYE", "QYTET"],
+    "the city has a contextual role as a seat of government.", "capital%1:15:00::"],
+])("binds and renders the source-checked functional knowledge for %s", async (word, id, spans, result, senseId) => {
+  const payload = await analyzeNative(word);
+  const integrated = integratedReplay(payload);
+  const row = integrated?.partialInvestigations?.find(({ knowledgeRecordId }) => knowledgeRecordId === id);
+  expect(row?.components.map(({ span }) => span.surface)).toEqual(spans);
+  expect(row).toMatchObject({
+    changedState: `Conditional result: ${result}`,
+    contextualConsequence: { child: { senseId } },
+    wholeWordStatus: "UNRESOLVED",
+  });
+  expect(row?.interaction).toMatch(/^If /u);
+  if (word === "FJALËKALIM") {
+    expect(row?.unresolvedComponents).toEqual([expect.objectContaining({
+      span: expect.objectContaining({ surface: "KALIM" }), meaning: null,
+    })]);
+  }
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain(`Functional knowledge record ${id}`);
+  expect(html).toContain(result);
+
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  recursive.input.contextualConsequences = recursive.input.contextualConsequences.filter(
+    ({ child }: { child: { senseId: string } }) => child.senseId !== senseId,
+  );
+  const altered = integratedReplay(payload);
+  expect(altered?.partialInvestigations?.some(({ knowledgeRecordId }) => knowledgeRecordId === id)).not.toBe(true);
+}, 40_000);
+
+comparativePinnedTest("keeps incidental THELLOJ spelling outside data-driven functional knowledge", async () => {
+  const payload = await analyzeNative("THELLOJ");
+  expect(integratedReplay(payload)?.partialInvestigations?.some(({ knowledgeRecordId }) => !!knowledgeRecordId)).not.toBe(true);
+}, 40_000);
+
+comparativePinnedTest.each([
+  ["FJALËKALIM", "recognition-and-acceptance", ["recognize-claimant", "accept-recognized-claimant"], "the claimant is accepted."],
+  ["KRYEQYTET", "administrative-location-and-seat", ["locate-government-functions", "use-location-as-seat"], "the city is serving as a seat of government."],
+])("composes and replays two knowledge relationships for %s", async (word, id, ids, finalState) => {
+  const payload = await analyzeNative(word);
+  const reasoning = integratedReplay(payload);
+  const row = reasoning?.partialInvestigations?.find(({ knowledgeRecordId }) => knowledgeRecordId === id);
+  expect(row?.relationshipIds).toEqual(ids);
+  expect(row?.changedState).toBe(`Conditional result: ${finalState}`);
+  expect(row?.interaction).toContain("; then ");
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm }))).toContain(finalState);
+
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  if (word === "KRYEQYTET") {
+    const sourceSenses = recursive.input.sourceSenses.filter(({ form }: { form: string }) => form !== "kryeqytet");
+    const withoutTarget = { ...recursive.input, sourceSenses };
+    const partial = buildIntegratedFunctionalReasoningV0_1(withoutTarget, recursive.result, {});
+    expect(partial.partialInvestigations?.some(({ knowledgeRecordId }) => knowledgeRecordId === id)).toBe(true);
+  }
+  recursive.input.retainedFunctionalKnowledge[0].record.assumption = "changed after original inference";
+  expect(integratedReplay(payload)?.partialInvestigations?.some(({ knowledgeRecordId }) => knowledgeRecordId === id))
+    .not.toBe(true);
 }, 40_000);

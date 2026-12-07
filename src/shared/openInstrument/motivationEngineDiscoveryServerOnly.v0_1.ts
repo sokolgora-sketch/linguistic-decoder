@@ -42,7 +42,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planRelationalPointerV0_1,
+  planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -4250,13 +4250,20 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const passiveProbes = planComparativePassiveResultProbesV0_1(plan, input.word, boundedDirect, [...eventProbes.keys()]);
   const pointer = planRelationalPointerV0_1(plan, input.word, boundedDirect);
   const productProbes = planComparativeCreatedProductProbesV0_1(plan, input.word, boundedDirect);
-  const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes])].slice(0, 2);
+  const retainedFunctionalKnowledge = selectStructuredFunctionalKnowledgeV0_2(input.word, plan.spans, boundedDirect);
+  const contextualProbes = [...new Set([
+    ...planContextualConsequenceProbesV0_1(input.word, plan.spans, boundedDirect),
+    ...retainedFunctionalKnowledge.map(({ grounding }) => grounding.comparison.lemma),
+  ])].slice(0, 2);
+  const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes, ...contextualProbes])].slice(0, 2);
   const comparisonArchive = lemmas.length && boundedDirect.length < 256
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
   let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
+  let contextualConsequences: RecursiveFunctionalEmbryoDiscoveryInputV0_1["contextualConsequences"];
   let relationalPointerEvidence: RelationalPointerEvidenceV0_1 | undefined;
   if (comparisonArchive) {
-    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, comparisonArchive);
+    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, comparisonArchive, contextualProbes);
+    contextualConsequences = comparisons.contextualConsequences;
     const relationalComparisons = pointer ? comparisons.senses.filter((row) =>
       row.partOfSpeech === "verb" && pointer.lemmas.includes(row.form) && row.gloss.length <= 1200) : [];
     if (pointer && relationalComparisons.length) {
@@ -4308,6 +4315,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       boundedDirect.some(({ family }) => family === "Kaikki")
       ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
+    ...(contextualConsequences?.length ? { contextualConsequences } : {}),
+    ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);

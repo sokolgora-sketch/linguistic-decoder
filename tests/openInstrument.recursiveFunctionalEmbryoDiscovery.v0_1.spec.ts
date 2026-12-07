@@ -3,6 +3,7 @@ import {
 } from "../src/shared/openInstrument/albanetSourceIdentity.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  composeFunctionalRelationshipsV0_2,
   THREE_STEP_RECURSIVE_REASONING_POLICY,
   MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
   buildIntegratedFunctionalReasoningV0_1,
@@ -1343,4 +1344,24 @@ describe("created product comparisons", () => {
       base.senseId, target.senseId, artifact.senseId, process.senseId,
     ]);
   });
+});
+
+
+test("joins only identical participant and state bindings in structured knowledge", () => {
+  const initial = { entity: "recipient", state: "waiting" };
+  const intermediate = { entity: "recipient", state: "informed" };
+  const finish = { entity: "recipient", state: "ready" };
+  const first = { id: "inform", actor: "worker", action: "inform the recipient", requires: initial, yields: intermediate };
+  const compatible = { id: "prepare", actor: "worker", action: "prepare the recipient", requires: intermediate, yields: finish };
+  const wrongParticipant = { ...compatible, id: "other", requires: { entity: "worker", state: "informed" } };
+  const wrongState = { ...compatible, id: "wrong-state", requires: { entity: "recipient", state: "ready" } };
+  const record = {
+    id: "fixture", groundingId: "fixture", version: "v0_2", status: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    concept: "preparation", participants: [{ id: "worker", label: "the worker" }, { id: "recipient", label: "the recipient" }],
+    assumption: "communication is available", initial, unresolved: "Later action remains unresolved.",
+    relationships: [wrongParticipant, first, wrongState, compatible],
+  };
+  expect(composeFunctionalRelationshipsV0_2(record)).toEqual([[first, compatible]]);
+  expect(composeFunctionalRelationshipsV0_2({ ...record, relationships: [wrongParticipant, first, wrongState] }))
+    .toEqual([[first]]);
 });
