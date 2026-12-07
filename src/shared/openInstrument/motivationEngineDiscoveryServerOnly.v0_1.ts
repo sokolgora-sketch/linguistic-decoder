@@ -42,7 +42,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planRelationalPointerV0_1, planContextualConsequenceProbesV0_1,
+  planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -4250,7 +4250,11 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const passiveProbes = planComparativePassiveResultProbesV0_1(plan, input.word, boundedDirect, [...eventProbes.keys()]);
   const pointer = planRelationalPointerV0_1(plan, input.word, boundedDirect);
   const productProbes = planComparativeCreatedProductProbesV0_1(plan, input.word, boundedDirect);
-  const contextualProbes = planContextualConsequenceProbesV0_1(input.word, plan.spans, boundedDirect);
+  const retainedFunctionalKnowledge = selectStructuredFunctionalKnowledgeV0_2(input.word, plan.spans, boundedDirect);
+  const contextualProbes = [...new Set([
+    ...planContextualConsequenceProbesV0_1(input.word, plan.spans, boundedDirect),
+    ...retainedFunctionalKnowledge.map(({ grounding }) => grounding.comparison.lemma),
+  ])].slice(0, 2);
   const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes, ...contextualProbes])].slice(0, 2);
   const comparisonArchive = lemmas.length && boundedDirect.length < 256
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
@@ -4312,6 +4316,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
     ...(contextualConsequences?.length ? { contextualConsequences } : {}),
+    ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);
