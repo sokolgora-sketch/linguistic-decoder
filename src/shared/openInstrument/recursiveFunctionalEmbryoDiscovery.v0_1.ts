@@ -128,6 +128,20 @@ const passiveMorphologySchema = z.object({
 
 type PassiveMorphology = z.infer<typeof passiveMorphologySchema>;
 
+const contextualConsequenceSchema = z.object({
+  child: generalizedSourceSenseSchemaV0_1,
+  parent: z.object({
+    recordId: z.string().regex(/^\d{8}-n$/u),
+    form: z.string().min(1).max(80),
+    locator: z.string().max(160),
+    gloss: text,
+  }).strict(),
+}).strict().refine(({ child, parent }) => child.family === "OEWN" && child.partOfSpeech === "noun" &&
+  validReference(child) && parent.recordId !== child.recordId &&
+  parent.locator === `oewn:2025:${child.recordId}#hypernym/${parent.recordId}`);
+
+export type ContextualConsequenceV0_1 = z.infer<typeof contextualConsequenceSchema>;
+
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   word: z.string().min(4).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
@@ -135,6 +149,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   sourceLimitsReached: z.boolean(),
   reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
+  contextualConsequences: z.array(contextualConsequenceSchema).max(4).optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.extend({
@@ -289,7 +304,8 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
-    "SOURCE_LINKED_RELATIONAL_ACTION";
+    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE";
+  contextualConsequence?: ContextualConsequenceV0_1;
   relationalPointerEvidence?: Readonly<{
     writtenAction: RecursiveFunctionalSpanV0_1;
     expansion: RecursiveFunctionalSpanV0_1;
@@ -2662,6 +2678,29 @@ function relationalActionComparison(
   };
 }
 
+function contextualNounComponents(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const points = [...word];
+  if (word !== word.normalize("NFC")) return [];
+  return spans.filter(({ start, end, surface, reductionIds }) => start === 0 && end >= 2 &&
+    end <= points.length - 2 && reductionIds.length === 0 && surface === points.slice(0, end).join("") &&
+    meaningReferences(points.slice(end).join(""), senses).some((sense) =>
+      sense.family === "Kaikki" && sense.partOfSpeech === "noun" && !!sense.senseId && validReference(sense)))
+    .flatMap((span) => meaningReferences(span.surface, senses).filter((sense) =>
+      sense.family === "Kaikki" && sense.partOfSpeech === "noun" && !!sense.senseId && validReference(sense))
+      .map((sense) => ({ span, sense })));
+}
+
+export function planContextualConsequenceProbesV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  if (!contextualNounComponents(word, spans, senses).length) return [];
+  return [...new Set(meaningReferences(word, senses).filter((sense) =>
+    sense.family === "Kaikki" && sense.partOfSpeech === "noun" && !!sense.senseId && validReference(sense))
+    .flatMap((sense) => generalizedComparisonLemmasV0_1(sense.gloss)))].slice(0, 2);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -2683,6 +2722,7 @@ function buildPartialInvestigations(
     relatedActionEvidence?: IntegratedFunctionalPartialInvestigationV0_1["relatedActionEvidence"],
     linkedActivity?: IntegratedFunctionalPartialInvestigationV0_1["linkedActivityEvidence"],
     relationalPointer?: IntegratedFunctionalPartialInvestigationV0_1["relationalPointerEvidence"],
+    contextualConsequence?: ContextualConsequenceV0_1,
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2702,7 +2742,8 @@ function buildPartialInvestigations(
       changedState, ...(relatedPossibilityEvidence ? { relatedPossibilityEvidence } : {}),
       ...(relatedActionEvidence ? { relatedActionEvidence } : {}),
       ...(linkedActivity ? { linkedActivityEvidence: linkedActivity } : {}),
-      ...(relationalPointer ? { relationalPointerEvidence: relationalPointer } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      ...(relationalPointer ? { relationalPointerEvidence: relationalPointer } : {}),
+      ...(contextualConsequence ? { contextualConsequence } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -2821,7 +2862,31 @@ function buildPartialInvestigations(
       Number(!!left.linkedActivityEvidence) - Number(!!right.linkedActivityEvidence) ||
       Number(left.operation === "ABSENCE_OF_POSSIBLE_ACTION") - Number(right.operation === "ABSENCE_OF_POSSIBLE_ACTION") ||
       (a < b ? -1 : a > b ? 1 : 0));
-  return [...new Map(keyed).values()].slice(0, 24);
+  const retained = [...new Map(keyed).values()].slice(0, 24);
+  const contextual = z.array(contextualConsequenceSchema).max(4).safeParse(input.contextualConsequences);
+  if (!contextual.success || retained.length >= 24) return retained;
+  const lemmas = planContextualConsequenceProbesV0_1(input.word, input.spans, input.sourceSenses);
+  const baseCandidates = contextualNounComponents(input.word, input.spans, input.sourceSenses);
+  results.length = 0;
+  for (const witness of contextual.data) {
+    if (!lemmas.includes(witness.child.form)) continue;
+    // A noun definition can name the kind of thing supplied. The immediate
+    // hypernym may describe what using that kind of thing can accomplish.
+    const entity = /^(?:a|an) (?:[a-z]+ ){0,2}([a-z]+) or [a-z]+(?: |$)/iu.exec(witness.child.gloss)?.[1];
+    const consequence = witness.parent.gloss.split(/[;.]\s*/u).map((clause) =>
+      /^([a-z]+(?: [a-z]+){0,7}) leads to ([a-z]+(?: [a-z]+){0,4})$/iu.exec(clause.trim())).find(Boolean);
+    if (!entity || !consequence) continue;
+    for (const { span, sense } of baseCandidates) {
+      if (normalized(sense.gloss.trim()) !== entity.toLowerCase()) continue;
+      add("COMPARATIVE_CONTEXTUAL_CONSEQUENCE", [{
+        span, role: "supplied information or entity", sourceForm: sense.form, sourceMeaning: sense.gloss,
+        sourceReference: refs([sense])[0]!, sourceStatus: "SOURCE_REPORTED", binding: "EXACT_WRITTEN_FORM",
+        evidenceReference: witness.child.locator, contributionHypothesis: "Supply the entity that could serve the comparative function.",
+      }], `“${span.surface}” may supply the ${entity}. If it is used for “${witness.parent.form}”, ${consequence[1]} can lead to ${consequence[2]}. The remaining written contribution and any subsequent outcome are unresolved.`,
+      `Conditional result: ${consequence[2]}.`, undefined, undefined, undefined, undefined, witness);
+    }
+  }
+  return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values()].slice(0, 24);
 }
 
 /** Replays sibling operations, then joins only exact component and whole-word sense identities. */

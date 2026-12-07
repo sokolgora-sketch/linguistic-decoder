@@ -633,3 +633,37 @@ mixedPinnedTest.each([
       step.sourceReferences.some(({ family }) => family === "AlbaNet"))).toBe(true);
   }
 }, 40_000);
+
+comparativePinnedTest("retains contextual recognition and acceptance without binding the remaining span", async () => {
+  const payload = await analyzeNative("FJALËKALIM");
+  const reasoning = integratedReplay(payload);
+  const partial = reasoning?.partialInvestigations?.find(({ operation }) => operation === "COMPARATIVE_CONTEXTUAL_CONSEQUENCE");
+  expect(partial).toMatchObject({
+    components: [expect.objectContaining({
+      span: expect.objectContaining({ surface: "FJALË", start: 0, end: 5 }),
+      sourceReference: expect.objectContaining({ senseId: "en-fjalë-sq-noun-mMHrTuk0" }),
+    })],
+    contextualConsequence: {
+      child: { senseId: "password%1:10:00::", recordId: "06686933-n" },
+      parent: { recordId: "06898439-n", form: "positive identification" },
+    },
+    unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "KALIM", start: 5, end: 10 }), meaning: null })],
+    changedState: "Conditional result: acceptance.",
+    wholeWordStatus: "UNRESOLVED",
+  });
+  expect(partial?.interaction).toContain("If it is used for “positive identification”, recognition by the system can lead to acceptance.");
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("Comparative evidence for the conditional result");
+  expect(html).toContain("Conditional result: acceptance.");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  recursive.input.contextualConsequences[0].parent.locator = "invented";
+  expect(integratedReplay(payload)?.partialInvestigations?.some(({ operation }) =>
+    operation === "COMPARATIVE_CONTEXTUAL_CONSEQUENCE")).not.toBe(true);
+}, 40_000);
+
+comparativePinnedTest("keeps incidental THELLOJ substring matches outside contextual consequence reasoning", async () => {
+  const payload = await analyzeNative("THELLOJ");
+  expect(integratedReplay(payload)?.partialInvestigations?.some(({ operation }) =>
+    operation === "COMPARATIVE_CONTEXTUAL_CONSEQUENCE")).not.toBe(true);
+}, 40_000);
