@@ -633,3 +633,41 @@ mixedPinnedTest.each([
       step.sourceReferences.some(({ family }) => family === "AlbaNet"))).toBe(true);
   }
 }, 40_000);
+
+comparativePinnedTest.each([
+  ["FJALËKALIM", "information-for-recognition", ["FJALË"], "acceptance by the system.", "password%1:10:00::"],
+  ["KRYEQYTET", "city-as-seat-of-government", ["KRYE", "QYTET"],
+    "the city has a contextual role as a seat of government.", "capital%1:15:00::"],
+])("binds and renders the source-checked functional knowledge for %s", async (word, id, spans, result, senseId) => {
+  const payload = await analyzeNative(word);
+  const integrated = integratedReplay(payload);
+  const row = integrated?.partialInvestigations?.find(({ knowledgeRecordId }) => knowledgeRecordId === id);
+  expect(row?.components.map(({ span }) => span.surface)).toEqual(spans);
+  expect(row).toMatchObject({
+    changedState: `Conditional result: ${result}`,
+    contextualConsequence: { child: { senseId } },
+    wholeWordStatus: "UNRESOLVED",
+  });
+  expect(row?.interaction).toMatch(/^If /u);
+  if (word === "FJALËKALIM") {
+    expect(row?.unresolvedComponents).toEqual([expect.objectContaining({
+      span: expect.objectContaining({ surface: "KALIM" }), meaning: null,
+    })]);
+  }
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain(`Functional knowledge record ${id}`);
+  expect(html).toContain(result);
+
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  recursive.input.contextualConsequences = recursive.input.contextualConsequences.filter(
+    ({ child }: { child: { senseId: string } }) => child.senseId !== senseId,
+  );
+  const altered = integratedReplay(payload);
+  expect(altered?.partialInvestigations?.some(({ knowledgeRecordId }) => knowledgeRecordId === id)).not.toBe(true);
+}, 40_000);
+
+comparativePinnedTest("keeps incidental THELLOJ spelling outside data-driven functional knowledge", async () => {
+  const payload = await analyzeNative("THELLOJ");
+  expect(integratedReplay(payload)?.partialInvestigations?.some(({ knowledgeRecordId }) => !!knowledgeRecordId)).not.toBe(true);
+}, 40_000);
