@@ -6,7 +6,8 @@ import { expansionInstrumentPurposeV0_1 } from "@/shared/openInstrument/expansio
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 
-const pinned = process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT &&
+const pinned = (process.env.OPEN_INSTRUMENT_EXPANSION_INSTRUMENT_PATH ||
+  process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT) &&
   process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH ? test : test.skip;
 
 async function analyze(word: string) {

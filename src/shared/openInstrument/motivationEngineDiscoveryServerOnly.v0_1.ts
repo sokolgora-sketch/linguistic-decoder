@@ -1,3 +1,4 @@
+import { lookupExpansionInstrumentProjectionV0_1 } from "./expansionInstrumentProjectionServerOnly.v0_1";
 import { projectExpansionInstrumentComparisonsV0_1 } from "./expansionInstrumentEvidence.v0_1";
 import { lookupCiliPwn30VerbsV0_1 } from "./ciliPwn30ServerOnly.v0_1";
 import {
@@ -4321,13 +4322,14 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     mappedCausalEvidence.push(...rows.slice(0, 8 - mappedCausalEvidence.length));
     if (mappedCausalEvidence.length === 8) break;
   }
-  const instrumentProbes = process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT
-    ? planExpansionInstrumentProbesV0_1(input.word, plan.spans, boundedDirect) : [];
-  const expansionInstrumentComparisons = instrumentProbes.length ? await (async () => {
-    const provider = await getProductionProviderV0_1();
-    const records = await Promise.all(instrumentProbes.map((lemma) => provider.queryWithMetrics(lemma)));
-    return records.flatMap((row) => projectExpansionInstrumentComparisonsV0_1(row.sourceRecords ?? []));
-  })().catch(() => []) : [];
+  const instrumentProbes = planExpansionInstrumentProbesV0_1(input.word, plan.spans, boundedDirect);
+  const compactInstrumentComparisons = await lookupExpansionInstrumentProjectionV0_1(instrumentProbes);
+  const expansionInstrumentComparisons = compactInstrumentComparisons ??
+    (process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT ? await (async () => {
+      const provider = await getProductionProviderV0_1();
+      const records = await Promise.all(instrumentProbes.map((lemma) => provider.queryWithMetrics(lemma)));
+      return records.flatMap((row) => projectExpansionInstrumentComparisonsV0_1(row.sourceRecords ?? []));
+    })().catch(() => []) : []);
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
