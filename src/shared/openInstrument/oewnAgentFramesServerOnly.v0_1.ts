@@ -399,7 +399,7 @@ export async function lookupOewnAcquiredCausalRolesV0_1(
   if (!isAbsolute(archivePath) || !lemmas.length) return [];
   if (cached?.path !== archivePath) cached = { path: archivePath, lookup: openFrameLookup(archivePath) };
   try {
-    return (await cached.lookup)?.causalRoles(lemmas) ?? [];
+    return await (await cached.lookup)?.causalRoles(lemmas) ?? [];
   } catch {
     return [];
   }
