@@ -335,6 +335,16 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {partial.knowledgeRecordId ? <p>Functional knowledge record {partial.knowledgeRecordId}</p> : null}
                     </details>
                   ) : null}
+                  {partial.mappedCausalAnchor && partial.acquiredCausalRole?.crosswalk ? (
+                    <p className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      Kaikki record-level derivative: {partial.mappedCausalAnchor.ownerLocator}
+                      {" "}· assertion #{partial.mappedCausalAnchor.assertion.sourceRelationAssertion?.sourceAssertionOrdinal}
+                      {" "}→ {partial.mappedCausalAnchor.assertion.entryLocator}.
+                      {" "}AlbaNet/FjalNet (CC BY 3.0) · PWN 3.0 {partial.acquiredCausalRole.crosswalk.pwnSynset}
+                      {" "}→ Collaborative Interlingual Index (Francis Bond, CC BY 4.0 or later) {partial.acquiredCausalRole.crosswalk.ili}.
+                      {" "}The mapping identifies a source sense. Its function in this word is conditional.
+                    </p>
+                  ) : null}
                   {partial.acquiredCausalRole ? (
                     <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
                       <summary>OEWN causal relationship and affected role</summary>

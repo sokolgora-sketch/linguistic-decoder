@@ -1,5 +1,14 @@
 import { z } from "zod";
 
+// Collaborative Interlingual Index (Francis Bond, 2015–2016), CC BY 4.0 or later.
+export const CILI_PWN30_SHA256_V0_1 = "13b6741395a8bdf20e5a19686ffa49167653696d4f523db17a79dce3211a6627";
+export const causalCrosswalkSchemaV0_1 = z.object({
+  pwnSynset: z.string().regex(/^\d{8}-v$/u),
+  ili: z.string().regex(/^i[1-9]\d*$/u),
+  sha256: z.literal(CILI_PWN30_SHA256_V0_1),
+}).strict();
+export type CausalCrosswalkV0_1 = z.infer<typeof causalCrosswalkSchemaV0_1>;
+
 const endpoint = z.object({
   lemma: z.string().regex(/^[a-z]+(?:[ -][a-z]+){0,2}$/u),
   senseId: z.string().regex(/^[a-z][a-z_-]*%2:\d{2}:\d{2}::$/u),
@@ -13,6 +22,7 @@ const endpoint = z.object({
 export const acquiredCausalEvidenceSchemaV0_1 = z.object({
   cause: endpoint,
   consequence: endpoint,
+  crosswalk: causalCrosswalkSchemaV0_1.optional(),
 }).strict();
 
 export type AcquiredCausalEvidenceV0_1 = z.infer<typeof acquiredCausalEvidenceSchemaV0_1>;

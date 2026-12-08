@@ -1,4 +1,4 @@
-import { bindAcquiredCausalRoleV0_1, type AcquiredCausalEvidenceV0_1 } from "./acquiredFunctionalRelationship.v0_1";
+import { bindAcquiredCausalRoleV0_1, type AcquiredCausalEvidenceV0_1, type CausalCrosswalkV0_1 } from "./acquiredFunctionalRelationship.v0_1";
 import type { ContextualConsequenceV0_1 } from "./recursiveFunctionalEmbryoDiscovery.v0_1";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
@@ -42,7 +42,7 @@ type LexicalEntries = Record<string, {
   n?: { sense?: { id: string; synset: string }[] };
   v?: { sense?: VerbSense[]; form?: string[] };
 }>;
-type DefinitionSynsets = Record<string, { definition?: string[]; hypernym?: string[]; members?: string[]; causes?: string[] }>;
+type DefinitionSynsets = Record<string, { definition?: string[]; hypernym?: string[]; members?: string[]; causes?: string[]; ili?: string }>;
 type FrameLookup = (glosses: readonly string[]) => Promise<OewnAgentFrameV0_1[]>;
 type CognitiveFrameLookup = (glosses: readonly string[]) => Promise<OewnCognitiveStateFrameV0_1[]>;
 type CompositionLookup = (lemmas: readonly string[]) => Promise<IndependentCompositionComparisonV0_1[]>;
@@ -63,7 +63,7 @@ type OewnLookups = Readonly<{
   cognitive: CognitiveFrameLookup;
   composition: CompositionLookup;
   definitions: (lemmas: readonly string[], contextualLemmas?: readonly string[]) => Promise<OewnDefinitionComparisons>;
-  causalRoles: (lemmas: readonly string[]) => Promise<AcquiredCausalEvidenceV0_1[]>;
+  causalRoles: (lemmas: readonly string[], crosswalk?: CausalCrosswalkV0_1) => Promise<AcquiredCausalEvidenceV0_1[]>;
   verbForms: (lemma: string) => Promise<OewnVerbFormV0_1[]>;
 }>;
 
@@ -237,21 +237,38 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
       }
       return { senses: results, capped, ...(contextualConsequences.length ? { contextualConsequences } : {}) };
     };
-    const causalRoles: OewnLookups["causalRoles"] = async (lemmas) => {
+    let mappedVerbCategories: Promise<Map<string, DefinitionSynsets | undefined>> | undefined;
+    const loadMappedVerbCategories = () => mappedVerbCategories ??= (async () => {
+      const categories = new Map<string, DefinitionSynsets | undefined>();
+      for (const category of DEFINITION_FILES.filter((name) => name.startsWith("verb."))) {
+        categories.set(category, await generalizedDefinitionsFor(category + ".json"));
+      }
+      return categories;
+    })();
+    const causalRoles: OewnLookups["causalRoles"] = async (lemmas, crosswalk) => {
       const results: AcquiredCausalEvidenceV0_1[] = [];
+      const categories = crosswalk ? await loadMappedVerbCategories() : new Map<string, DefinitionSynsets | undefined>();
       const readSense = async (sense: VerbSense) => {
         const category = DEFINITION_FILES[Number(sense.id.split(":")[1]) - 3];
         if (!category?.startsWith("verb.")) return undefined;
-        return (await generalizedDefinitionsFor(category + ".json"))?.[sense.synset];
+        return (categories.has(category) ? categories.get(category) : await generalizedDefinitionsFor(category + ".json"))?.[sense.synset];
       };
       // Destination IDs are supplied by the pinned graph. Search verb
       // categories only until the destination is found, once per request.
       const destinations = new Map<string, DefinitionSynsets[string] | undefined>();
-      const categories = new Map<string, DefinitionSynsets | undefined>();
+      let mappedSynset: string | undefined;
+      if (crosswalk) {
+        const matches = [...categories.values()].flatMap((rows) => Object.entries(rows ?? {})
+          .filter(([, row]) => row.ili === crosswalk.ili));
+        if (matches.length !== 1 || !matches[0]?.[1].causes?.length) return [];
+        mappedSynset = matches[0][0];
+        lemmas = (matches[0][1].members ?? []).filter((lemma) => /^[a-z]{2,32}$/u.test(lemma));
+      }
       for (const lemma of lemmas.slice(0, 2)) {
         if (!/^[a-z]{2,32}$/u.test(lemma)) continue;
         const sources = (await lexicalEntry(lemma, lemma[0]!))?.v?.sense?.slice(0, 8) ?? [];
         for (const source of sources) {
+          if (mappedSynset && source.synset !== mappedSynset) continue;
           const frame = source.subcat?.includes("vtai") ? "vtai" : source.subcat?.includes("vtii") ? "vtii" : null;
           if (!frame || !source.sent?.length) continue;
           const owner = await readSense(source);
@@ -279,6 +296,7 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
                 for (const [exampleOrdinal, example] of source.sent.slice(0, 8).entries()) {
                   for (const [resultOrdinal, resultExample] of (result.sent ?? []).slice(0, 8).entries()) {
                     const candidate: AcquiredCausalEvidenceV0_1 = {
+                      ...(crosswalk ? { crosswalk } : {}),
                       cause: { lemma, senseId: source.id, synset: source.synset, definition, frame, example, exampleOrdinal },
                       consequence: { lemma: target, senseId: result.id, synset, definition: resultDefinition,
                         frame: "vii", example: resultExample, exampleOrdinal: resultOrdinal },
@@ -394,12 +412,12 @@ export async function lookupOewnVerbFormsServerOnlyV0_1(
 }
 
 export async function lookupOewnAcquiredCausalRolesV0_1(
-  lemmas: readonly string[], archivePath: string,
+  lemmas: readonly string[], archivePath: string, crosswalk?: CausalCrosswalkV0_1,
 ): Promise<AcquiredCausalEvidenceV0_1[]> {
-  if (!isAbsolute(archivePath) || !lemmas.length) return [];
+  if (!isAbsolute(archivePath) || (!lemmas.length && !crosswalk)) return [];
   if (cached?.path !== archivePath) cached = { path: archivePath, lookup: openFrameLookup(archivePath) };
   try {
-    return await (await cached.lookup)?.causalRoles(lemmas) ?? [];
+    return await (await cached.lookup)?.causalRoles(lemmas, crosswalk) ?? [];
   } catch {
     return [];
   }
