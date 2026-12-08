@@ -42,7 +42,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planAcquiredCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -67,7 +67,7 @@ import {
   lookupOewnAgentFramesServerOnlyV0_1,
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
-  lookupOewnDefinitionComparisonsServerOnlyV0_1, lookupOewnVerbFormsServerOnlyV0_1,
+  lookupOewnAcquiredCausalRolesV0_1, OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1, lookupOewnDefinitionComparisonsServerOnlyV0_1, lookupOewnVerbFormsServerOnlyV0_1,
   resolveOewnArchivePathServerOnlyV0_1,
 } from "./oewnAgentFramesServerOnly.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
@@ -4306,6 +4306,11 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     if (products.capped || productProbes.some((lemma) => !lemmas.includes(lemma)) ||
       (productProbes.length && comparisons.capped)) sourceLimitsReached = true;
   }
+  const causalProbes = planAcquiredCausalProbesV0_1(input.word, plan.spans, boundedDirect);
+  const causalArchive = causalProbes.length
+    ? comparisonArchive ?? process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1]
+    : null;
+  const acquiredCausalEvidence = causalArchive ? await lookupOewnAcquiredCausalRolesV0_1(causalProbes, causalArchive) : [];
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
@@ -4316,6 +4321,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
     ...(contextualConsequences?.length ? { contextualConsequences } : {}),
+    ...(acquiredCausalEvidence.length ? { acquiredCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :

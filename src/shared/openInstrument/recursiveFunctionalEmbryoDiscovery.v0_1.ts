@@ -1,3 +1,4 @@
+import { acquiredCausalEvidenceSchemaV0_1, bindAcquiredCausalRoleV0_1 } from "./acquiredFunctionalRelationship.v0_1";
 import structuredKnowledgeData from "./functionalRelationshipKnowledge.v0_2.json";
 import functionalKnowledgeData from "./functionalRelationshipKnowledge.v0_1.json";
 import { analyzeStructuralInputV0_2 } from "../structuralHypothesisDiscovery.v0_2";
@@ -230,6 +231,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
+  acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
   retainedFunctionalKnowledge: z.array(retainedKnowledgeSchema).max(4).optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
@@ -385,7 +387,8 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
-    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE";
+    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE";
+  acquiredCausalRole?: NonNullable<ReturnType<typeof bindAcquiredCausalRoleV0_1>>;
   contextualConsequence?: ContextualConsequenceV0_1;
   knowledgeRecordId?: string;
   relationshipIds?: readonly string[];
@@ -2843,6 +2846,29 @@ export function planContextualConsequenceProbesV0_1(
     .map(({ knowledge }) => knowledge.comparison.lemma))].slice(0, 2);
 }
 
+function acquiredCausalAnchors(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const letters = [...word];
+  if (word !== word.normalize("NFC") || !meaningReferences(word, senses)
+    .some((sense) => sense.family === "Kaikki" && sense.partOfSpeech === "noun" && validReference(sense))) return [];
+  return spans.filter((span) => span.start === 0 && span.end < letters.length &&
+    span.surface === letters.slice(0, span.end).join("") && !span.reductionIds.length)
+    .flatMap((span) => meaningReferences(span.surface, senses).flatMap((sense) => {
+      if (sense.family !== "Kaikki" || sense.partOfSpeech !== "verb" || !sense.senseId || !validReference(sense)) return [];
+      // Lexical nomination only. A particle may select a narrower action
+      // reading, so the acquired English relation never establishes identity.
+      const lemma = /^to ([a-z]{2,32})(?: out)?(?:,|$)/u.exec(normalized(sense.gloss.trim()))?.[1];
+      return lemma ? [{ span, sense, lemma }] : [];
+    }));
+}
+
+export function planAcquiredCausalProbesV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  return [...new Set(acquiredCausalAnchors(word, spans, senses).map(({ lemma }) => lemma))].slice(0, 2);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -2867,6 +2893,7 @@ function buildPartialInvestigations(
     contextualConsequence?: ContextualConsequenceV0_1,
     knowledgeRecordId?: string,
     relationshipIds?: readonly string[],
+    acquiredCausalRole?: IntegratedFunctionalPartialInvestigationV0_1["acquiredCausalRole"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2889,7 +2916,8 @@ function buildPartialInvestigations(
       ...(relationalPointer ? { relationalPointerEvidence: relationalPointer } : {}),
       ...(contextualConsequence ? { contextualConsequence } : {}),
       ...(knowledgeRecordId ? { knowledgeRecordId } : {}),
-      ...(relationshipIds ? { relationshipIds } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      ...(relationshipIds ? { relationshipIds } : {}),
+      ...(acquiredCausalRole ? { acquiredCausalRole } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -3010,10 +3038,10 @@ function buildPartialInvestigations(
       (a < b ? -1 : a > b ? 1 : 0));
   const retained = [...new Map(keyed).values()].slice(0, 24);
   const contextual = z.array(contextualConsequenceSchema).max(16).safeParse(input.contextualConsequences);
-  if (!contextual.success || retained.length >= 24) return retained;
+  if (retained.length >= 24) return retained;
   results.length = 0;
   const witnessFor = ({ comparison: expected }: z.infer<typeof relationshipRecordSchema>) =>
-    contextual.data.find(({ child, parent }) => child.form === expected.lemma &&
+    contextual.data?.find(({ child, parent }) => child.form === expected.lemma &&
       child.recordId === expected.recordId && child.senseId === expected.senseId && child.gloss === expected.gloss &&
       (!expected.parentRecordId || (parent?.recordId === expected.parentRecordId && parent.gloss === expected.parentGloss)));
   for (const { knowledge, bound } of contextualKnowledgeCandidates(input.word, input.spans, input.sourceSenses)) {
@@ -3059,6 +3087,27 @@ function buildPartialInvestigations(
           `Conditional result: ${entities.get(final.entity)} is ${final.state}.`,
           undefined, undefined, undefined, undefined, witness, record.id, path.map(({ id }) => id));
       }
+    }
+  }
+  const causalAnchors = input.acquiredCausalEvidence?.length ? acquiredCausalAnchors(input.word, input.spans, input.sourceSenses) : [];
+  const causalProbes = new Set([...new Set(causalAnchors.map(({ lemma }) => lemma))].slice(0, 2));
+  const seenCausalBindings = new Set<string>();
+  for (const evidence of input.acquiredCausalEvidence ?? []) {
+    const role = bindAcquiredCausalRoleV0_1(evidence);
+    if (!role || !causalProbes.has(role.cause.lemma)) continue;
+    for (const { span, sense, lemma } of causalAnchors) {
+      if (lemma !== role.cause.lemma) continue;
+      const key = JSON.stringify([spanKey(span), sourceIdentity(sense), role.locator]);
+      if (seenCausalBindings.has(key)) continue;
+      seenCausalBindings.add(key);
+      add("ACQUIRED_CAUSAL_ROLE", [{
+        span, role: "candidate action", sourceForm: sense.form, sourceMeaning: sense.gloss,
+        sourceReference: exactSourceReference(sense), sourceStatus: "SOURCE_REPORTED",
+        binding: "EXACT_WRITTEN_FORM", evidenceReference: role.locator,
+        contributionHypothesis: "The exact Albanian sense nominates an English comparison. Contextual alignment remains unresolved.",
+      }], `If the written action aligns with the compared causal sense, its affected entity can be the participant in “${role.consequence.definition}”. The participant’s identity, initial state, and the contribution to the whole-word sense remain unresolved.`,
+      role.resultingState ? `Possible condition of that same entity: ${role.resultingState}.` : null,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, role);
     }
   }
   return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values()].slice(0, 24);

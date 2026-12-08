@@ -696,3 +696,47 @@ comparativePinnedTest.each([
   expect(integratedReplay(payload)?.partialInvestigations?.some(({ knowledgeRecordId }) => knowledgeRecordId === id))
     .not.toBe(true);
 }, 40_000);
+
+comparativePinnedTest.each([
+  ["HAPJE", "HAP", "01348685-v", "01349486-v", "doors", "open"],
+  ["DERDHJE", "DERDH", "02073479-v", "02070867-v", "water", null],
+])("retains an acquired causal role without inventing an initial state for %s", async (
+  word, action, cause, consequence, participant, state,
+) => {
+  const body = await analyzeNative(word);
+  expect(body.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  const getPartials = (value: typeof body) => adaptAnalysisToTelemetryVM(value)
+    .motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result
+    ?.integratedFunctionalReasoning?.partialInvestigations ?? [];
+  const rows = getPartials(body).filter((item) => item.operation === "ACQUIRED_CAUSAL_ROLE");
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    wholeWordStatus: "UNRESOLVED",
+    claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    components: [{ span: { surface: action }, binding: "EXACT_WRITTEN_FORM" }],
+    unresolvedComponents: [{ span: { surface: "JE" }, meaning: null }],
+    acquiredCausalRole: {
+      cause: { synset: cause }, consequence: { synset: consequence },
+      exampleParticipant: participant, participantIdentity: null, initialState: null, resultingState: state,
+    },
+    changedState: state ? expect.stringContaining(state) : null,
+  });
+  expect(JSON.stringify(getPartials(JSON.parse(JSON.stringify(body))))).toBe(JSON.stringify(getPartials(body)));
+  const vm = adaptAnalysisToTelemetryVM(body);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("OEWN causal relationship and affected role");
+  expect(html).toContain("Albanian applicability remains conditional");
+
+  const altered = JSON.parse(JSON.stringify(body));
+  const recursive = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  for (const evidence of recursive.input.acquiredCausalEvidence) {
+    evidence.consequence.example = evidence.consequence.example.replace(new RegExp(participant, "iu"), "windows");
+  }
+  expect(getPartials(altered).some(({ operation }) => operation === "ACQUIRED_CAUSAL_ROLE")).toBe(false);
+  const alteredResult = JSON.parse(JSON.stringify(body));
+  const partials = alteredResult.motivationDiscoveryV0_2.albanianLexicalReading
+    .recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning.partialInvestigations;
+  partials.find((item: { operation: string }) => item.operation === "ACQUIRED_CAUSAL_ROLE")
+    .acquiredCausalRole.consequence.synset = "00000000-v";
+  expect(getPartials(alteredResult).some(({ operation }) => operation === "ACQUIRED_CAUSAL_ROLE")).toBe(false);
+}, 40_000);

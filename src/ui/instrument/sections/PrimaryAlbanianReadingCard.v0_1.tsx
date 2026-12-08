@@ -335,6 +335,18 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {partial.knowledgeRecordId ? <p>Functional knowledge record {partial.knowledgeRecordId}</p> : null}
                     </details>
                   ) : null}
+                  {partial.acquiredCausalRole ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>OEWN causal relationship and affected role</summary>
+                      <p>Open English WordNet 2025 (CC BY 4.0) · {partial.acquiredCausalRole.locator}</p>
+                      <p>Action: {partial.acquiredCausalRole.cause.definition} · {partial.acquiredCausalRole.cause.senseId}
+                        {" "}· example #{partial.acquiredCausalRole.cause.exampleOrdinal} “{partial.acquiredCausalRole.cause.example}”</p>
+                      <p>Consequence: {partial.acquiredCausalRole.consequence.definition} · {partial.acquiredCausalRole.consequence.senseId}
+                        {" "}· example #{partial.acquiredCausalRole.consequence.exampleOrdinal} “{partial.acquiredCausalRole.consequence.example}”</p>
+                      <p>Shared affected role in the examples: “{partial.acquiredCausalRole.exampleParticipant}”.
+                        {" "}Albanian applicability remains conditional.</p>
+                    </details>
+                  ) : null}
                   {partial.linkedActivityEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Nearby activity noun: “{partial.linkedActivityEvidence.noun.form}”
