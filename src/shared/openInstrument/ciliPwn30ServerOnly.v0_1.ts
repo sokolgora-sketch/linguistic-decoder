@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
-import { CILI_PWN30_SHA256_V0_1 } from "./acquiredFunctionalRelationship.v0_1";
+import { CILI_PWN30_SHA256_V0_1, type CausalCrosswalkV0_1 } from "./acquiredFunctionalRelationship.v0_1";
 import { materializePinnedGcsSourceV0_1, readPinnedGcsSourceConfigV0_1 } from "./pinnedGcsSourceMaterializer.v0_1";
 
 const CILI_BYTES = 2_124_416;
@@ -29,7 +29,7 @@ async function loadCrosswalk(path: string) {
   return index;
 }
 
-export async function lookupCiliPwn30VerbsV0_1(synsets: readonly string[]) {
+export async function lookupCiliPwn30VerbsV0_1(synsets: readonly string[]): Promise<CausalCrosswalkV0_1[]> {
   if (!synsets.length) return [];
   try {
     let path = process.env.OPEN_INSTRUMENT_CILI_PWN30_PATH;
