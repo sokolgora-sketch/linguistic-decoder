@@ -59,3 +59,16 @@ env:
     value: /tmp/open-instrument/cili-pwn30
     availability:
       - RUNTIME
+
+  - variable: OPEN_INSTRUMENT_EXPANSION_INSTRUMENT_GCS_BUCKET
+    value: "oi-albanian-studio-9091923245-2991d-asia-east1"
+    availability: [RUNTIME]
+  - variable: OPEN_INSTRUMENT_EXPANSION_INSTRUMENT_GCS_OBJECT
+    value: "open-instrument/english-instrument/2026-10-03-297bca3fb2122626e595505449187dc5285bcf57adff8aedbe2fdbc9be2efe13.jsonl"
+    availability: [RUNTIME]
+  - variable: OPEN_INSTRUMENT_EXPANSION_INSTRUMENT_GCS_GENERATION
+    value: "1796736336300847"
+    availability: [RUNTIME]
+  - variable: OPEN_INSTRUMENT_EXPANSION_INSTRUMENT_MATERIALIZED_ROOT
+    value: "/tmp/open-instrument/expansion-instrument"
+    availability: [RUNTIME]

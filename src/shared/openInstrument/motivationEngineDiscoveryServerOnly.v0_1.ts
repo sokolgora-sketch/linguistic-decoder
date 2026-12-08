@@ -1,3 +1,5 @@
+import { lookupExpansionInstrumentProjectionV0_1 } from "./expansionInstrumentProjectionServerOnly.v0_1";
+import { projectExpansionInstrumentComparisonsV0_1 } from "./expansionInstrumentEvidence.v0_1";
 import { lookupCiliPwn30VerbsV0_1 } from "./ciliPwn30ServerOnly.v0_1";
 import {
   compareGeneralizedFunctionalProposalsV0_1,
@@ -43,7 +45,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -4320,6 +4322,14 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     mappedCausalEvidence.push(...rows.slice(0, 8 - mappedCausalEvidence.length));
     if (mappedCausalEvidence.length === 8) break;
   }
+  const instrumentProbes = planExpansionInstrumentProbesV0_1(input.word, plan.spans, boundedDirect);
+  const compactInstrumentComparisons = await lookupExpansionInstrumentProjectionV0_1(instrumentProbes);
+  const expansionInstrumentComparisons = compactInstrumentComparisons ??
+    (process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT ? await (async () => {
+      const provider = await getProductionProviderV0_1();
+      const records = await Promise.all(instrumentProbes.map((lemma) => provider.queryWithMetrics(lemma)));
+      return records.flatMap((row) => projectExpansionInstrumentComparisonsV0_1(row.sourceRecords ?? []));
+    })().catch(() => []) : []);
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
@@ -4330,6 +4340,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
     ...(contextualConsequences?.length ? { contextualConsequences } : {}),
+    ...(expansionInstrumentComparisons.length ? { expansionInstrumentComparisons } : {}),
     ...(acquiredCausalEvidence.length ? { acquiredCausalEvidence } : {}),
     ...(mappedCausalEvidence.length ? { mappedCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
