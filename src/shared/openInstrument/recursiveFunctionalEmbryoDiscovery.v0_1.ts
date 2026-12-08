@@ -232,6 +232,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
+  mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
   retainedFunctionalKnowledge: z.array(retainedKnowledgeSchema).max(4).optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
@@ -389,6 +390,11 @@ export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
     "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE";
   acquiredCausalRole?: NonNullable<ReturnType<typeof bindAcquiredCausalRoleV0_1>>;
+  mappedCausalAnchor?: Readonly<{
+    ownerRecordId: string;
+    ownerLocator: string;
+    assertion: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
+  }>;
   contextualConsequence?: ContextualConsequenceV0_1;
   knowledgeRecordId?: string;
   relationshipIds?: readonly string[];
@@ -2869,6 +2875,37 @@ export function planAcquiredCausalProbesV0_1(
   return [...new Set(acquiredCausalAnchors(word, spans, senses).map(({ lemma }) => lemma))].slice(0, 2);
 }
 
+function mappedCausalAnchors(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const letters = [...word];
+  if (word !== word.normalize("NFC") || !meaningReferences(word, senses)
+    .some((sense) => sense.family === "Kaikki" && sense.partOfSpeech === "noun" && validReference(sense))) return [];
+  return spans.filter((span) => span.start === 0 && span.end < letters.length &&
+    span.surface === letters.slice(0, span.end).join(""))
+    .flatMap((span) => {
+      const exact = meaningReferences(span.surface, senses).filter((sense) => sense.partOfSpeech === "verb" && validReference(sense));
+      // The derivative nominates the written component. As a record-level
+      // assertion it cannot select a Kaikki sense or establish equivalence.
+      const derivation = exact.filter((sense) => sense.family === "Kaikki").flatMap((sense) =>
+        sense.relatedForms.filter((relation) => relation.relation === "SOURCE_DERIVED_FORM" &&
+          relation.sourceRelationAssertion?.assertionScope === "SOURCE_RECORD" && normalized(relation.form) === normalized(word) &&
+          relatedAssertionIsWellFormed(sense, relation)).map((assertion) => ({
+          ownerRecordId: sense.recordId, ownerLocator: sense.locator, assertion,
+        })));
+      const records = new Set(derivation.map(({ ownerRecordId }) => ownerRecordId));
+      if (records.size !== 1 || !derivation[0]) return [];
+      return exact.filter((sense) => sense.family === "AlbaNet" && sense.senseId)
+        .map((sense) => ({ span, sense, derivation: derivation[0]! }));
+    }).slice(0, 8);
+}
+
+export function planMappedCausalProbesV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  return [...new Set(mappedCausalAnchors(word, spans, senses).map(({ sense }) => sense.senseId!))].slice(0, 4);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -2894,6 +2931,7 @@ function buildPartialInvestigations(
     knowledgeRecordId?: string,
     relationshipIds?: readonly string[],
     acquiredCausalRole?: IntegratedFunctionalPartialInvestigationV0_1["acquiredCausalRole"],
+    mappedCausalAnchor?: IntegratedFunctionalPartialInvestigationV0_1["mappedCausalAnchor"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2917,7 +2955,8 @@ function buildPartialInvestigations(
       ...(contextualConsequence ? { contextualConsequence } : {}),
       ...(knowledgeRecordId ? { knowledgeRecordId } : {}),
       ...(relationshipIds ? { relationshipIds } : {}),
-      ...(acquiredCausalRole ? { acquiredCausalRole } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      ...(acquiredCausalRole ? { acquiredCausalRole } : {}),
+      ...(mappedCausalAnchor ? { mappedCausalAnchor } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -3094,7 +3133,7 @@ function buildPartialInvestigations(
   const seenCausalBindings = new Set<string>();
   for (const evidence of input.acquiredCausalEvidence ?? []) {
     const role = bindAcquiredCausalRoleV0_1(evidence);
-    if (!role || !causalProbes.has(role.cause.lemma)) continue;
+    if (!role || role.crosswalk || !causalProbes.has(role.cause.lemma)) continue;
     for (const { span, sense, lemma } of causalAnchors) {
       if (lemma !== role.cause.lemma) continue;
       const key = JSON.stringify([spanKey(span), sourceIdentity(sense), role.locator]);
@@ -3108,6 +3147,27 @@ function buildPartialInvestigations(
       }], `If the written action aligns with the compared causal sense, its affected entity can be the participant in “${role.consequence.definition}”. The participant’s identity, initial state, and the contribution to the whole-word sense remain unresolved.`,
       role.resultingState ? `Possible condition of that same entity: ${role.resultingState}.` : null,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, role);
+    }
+  }
+  const mappedAnchors = input.mappedCausalEvidence?.length ? mappedCausalAnchors(input.word, input.spans, input.sourceSenses) : [];
+  const mappedProbes = new Set([...new Set(mappedAnchors.map(({ sense }) => sense.senseId!))].slice(0, 4));
+  for (const evidence of input.mappedCausalEvidence ?? []) {
+    const role = bindAcquiredCausalRoleV0_1(evidence);
+    if (!role?.crosswalk || !mappedProbes.has(role.crosswalk.pwnSynset)) continue;
+    for (const { span, sense, derivation } of mappedAnchors) {
+      if (sense.senseId !== role.crosswalk.pwnSynset) continue;
+      const key = JSON.stringify([spanKey(span), sense.senseId, role.locator]);
+      if (seenCausalBindings.has(key) || results.some((row) => row.acquiredCausalRole?.locator === role.locator &&
+          row.components.some((component) => spanKey(component.span) === spanKey(span)) && !row.mappedCausalAnchor)) continue;
+      seenCausalBindings.add(key);
+      add("ACQUIRED_CAUSAL_ROLE", [{
+        span, role: "candidate action", sourceForm: sense.form, sourceMeaning: sense.gloss,
+        sourceReference: exactSourceReference(sense), sourceStatus: "SOURCE_REPORTED",
+        binding: "EXACT_WRITTEN_FORM", evidenceReference: role.locator,
+        contributionHypothesis: "A record-level derivative nominates the written component. The AlbaNet sense maps through CILI to the compared action.",
+      }], `If the mapped action contributes in this word, the affected entity can be the same participant in “${role.consequence.definition}”. The participant’s identity, initial state, and the whole-word interpretation remain unresolved.`,
+      role.resultingState ? `Possible condition of that same entity: ${role.resultingState}.` : null,
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined, role, derivation);
     }
   }
   return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values()].slice(0, 24);

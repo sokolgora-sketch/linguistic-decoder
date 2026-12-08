@@ -42,3 +42,20 @@ env:
     value: /tmp/open-instrument/albanet
     availability:
       - RUNTIME
+
+  - variable: OPEN_INSTRUMENT_CILI_PWN30_GCS_BUCKET
+    value: oi-albanian-studio-9091923245-2991d-asia-east1
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_CILI_PWN30_GCS_OBJECT
+    value: open-instrument/cili/pwn30-a895d7ec-13b6741395a8bdf20e5a19686ffa49167653696d4f523db17a79dce3211a6627.tab
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_CILI_PWN30_GCS_GENERATION
+    value: "1796714636199419"
+    availability:
+      - RUNTIME
+  - variable: OPEN_INSTRUMENT_CILI_PWN30_MATERIALIZED_ROOT
+    value: /tmp/open-instrument/cili-pwn30
+    availability:
+      - RUNTIME

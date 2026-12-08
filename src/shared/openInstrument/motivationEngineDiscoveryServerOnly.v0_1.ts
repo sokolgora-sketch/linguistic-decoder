@@ -1,3 +1,4 @@
+import { lookupCiliPwn30VerbsV0_1 } from "./ciliPwn30ServerOnly.v0_1";
 import {
   compareGeneralizedFunctionalProposalsV0_1,
   generalizedComparisonLemmasV0_1,
@@ -42,7 +43,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planAcquiredCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -4257,8 +4258,11 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   ])].slice(0, 2);
   const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes, ...contextualProbes])].slice(0, 2);
   const causalProbes = planAcquiredCausalProbesV0_1(input.word, plan.spans, boundedDirect);
+  const mappedCausalProbes = await lookupCiliPwn30VerbsV0_1(
+    planMappedCausalProbesV0_1(input.word, plan.spans, boundedDirect),
+  );
   const needsComparisons = lemmas.length > 0 && boundedDirect.length < 256;
-  const archive = needsComparisons || causalProbes.length
+  const archive = needsComparisons || causalProbes.length || mappedCausalProbes.length
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
   let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
   let contextualConsequences: RecursiveFunctionalEmbryoDiscoveryInputV0_1["contextualConsequences"];
@@ -4310,6 +4314,12 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   }
   const acquiredCausalEvidence = archive && causalProbes.length
     ? await lookupOewnAcquiredCausalRolesV0_1(causalProbes, archive).catch(() => []) : [];
+  const mappedCausalEvidence: NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["mappedCausalEvidence"]> = [];
+  if (archive) for (const mapping of mappedCausalProbes) {
+    const rows = await lookupOewnAcquiredCausalRolesV0_1([], archive, mapping).catch(() => []);
+    mappedCausalEvidence.push(...rows.slice(0, 8 - mappedCausalEvidence.length));
+    if (mappedCausalEvidence.length === 8) break;
+  }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
@@ -4321,6 +4331,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
     ...(contextualConsequences?.length ? { contextualConsequences } : {}),
     ...(acquiredCausalEvidence.length ? { acquiredCausalEvidence } : {}),
+    ...(mappedCausalEvidence.length ? { mappedCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
