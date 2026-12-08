@@ -42,7 +42,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planAcquiredCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -67,7 +67,7 @@ import {
   lookupOewnAgentFramesServerOnlyV0_1,
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
-  lookupOewnDefinitionComparisonsServerOnlyV0_1, lookupOewnVerbFormsServerOnlyV0_1,
+  lookupOewnAcquiredCausalRolesV0_1, lookupOewnDefinitionComparisonsServerOnlyV0_1, lookupOewnVerbFormsServerOnlyV0_1,
   resolveOewnArchivePathServerOnlyV0_1,
 } from "./oewnAgentFramesServerOnly.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
@@ -4256,13 +4256,15 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ...retainedFunctionalKnowledge.map(({ grounding }) => grounding.comparison.lemma),
   ])].slice(0, 2);
   const lemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes, ...contextualProbes])].slice(0, 2);
-  const comparisonArchive = lemmas.length && boundedDirect.length < 256
+  const causalProbes = planAcquiredCausalProbesV0_1(input.word, plan.spans, boundedDirect);
+  const needsComparisons = lemmas.length > 0 && boundedDirect.length < 256;
+  const archive = needsComparisons || causalProbes.length
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
   let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
   let contextualConsequences: RecursiveFunctionalEmbryoDiscoveryInputV0_1["contextualConsequences"];
   let relationalPointerEvidence: RelationalPointerEvidenceV0_1 | undefined;
-  if (comparisonArchive) {
-    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, comparisonArchive, contextualProbes);
+  if (needsComparisons && archive) {
+    const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, archive, contextualProbes);
     contextualConsequences = comparisons.contextualConsequences;
     const relationalComparisons = pointer ? comparisons.senses.filter((row) =>
       row.partOfSpeech === "verb" && pointer.lemmas.includes(row.form) && row.gloss.length <= 1200) : [];
@@ -4291,7 +4293,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     const events = projectComparativeActionEventSensesV0_1(comparisons.senses, eventProbes);
     const capacity = 256 - boundedDirect.length;
     const verbProbe = events.length < capacity ? planPassiveResultVerbLookupV0_1(comparisons.senses, passiveProbes) : null;
-    const verbForms = verbProbe ? await lookupOewnVerbFormsServerOnlyV0_1(verbProbe, comparisonArchive) : [];
+    const verbForms = verbProbe ? await lookupOewnVerbFormsServerOnlyV0_1(verbProbe, archive) : [];
     const passive = projectComparativePassiveResultSensesV0_1(comparisons.senses, passiveProbes, verbForms);
     const optional = [...events, ...passive.senses];
     if (optional.length) {
@@ -4306,6 +4308,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     if (products.capped || productProbes.some((lemma) => !lemmas.includes(lemma)) ||
       (productProbes.length && comparisons.capped)) sourceLimitsReached = true;
   }
+  const acquiredCausalEvidence = archive && causalProbes.length
+    ? await lookupOewnAcquiredCausalRolesV0_1(causalProbes, archive).catch(() => []) : [];
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
@@ -4316,6 +4320,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,
     ...(passiveResultMorphology ? { passiveResultMorphology } : {}),
     ...(contextualConsequences?.length ? { contextualConsequences } : {}),
+    ...(acquiredCausalEvidence.length ? { acquiredCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
