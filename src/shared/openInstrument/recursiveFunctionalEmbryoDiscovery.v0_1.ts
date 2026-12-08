@@ -1,3 +1,4 @@
+import { expansionInstrumentComparisonSchemaV0_1, matchExpansionInstrumentV0_1, type ExpansionInstrumentComparisonV0_1 } from "./expansionInstrumentEvidence.v0_1";
 import { acquiredCausalEvidenceSchemaV0_1, bindAcquiredCausalRoleV0_1 } from "./acquiredFunctionalRelationship.v0_1";
 import structuredKnowledgeData from "./functionalRelationshipKnowledge.v0_2.json";
 import functionalKnowledgeData from "./functionalRelationshipKnowledge.v0_1.json";
@@ -231,6 +232,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
+  expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
   mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
   retainedFunctionalKnowledge: z.array(retainedKnowledgeSchema).max(4).optional().catch(undefined),
@@ -388,7 +390,13 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
-    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE";
+    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" | "EXPANSION_INSTRUMENT";
+  expansionInstrument?: Readonly<{
+    noun: RecursiveFunctionalSourceReferenceV0_1;
+    comparison: ExpansionInstrumentComparisonV0_1;
+    actionComparison?: ExpansionInstrumentComparisonV0_1;
+    relation: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
+  }>;
   acquiredCausalRole?: NonNullable<ReturnType<typeof bindAcquiredCausalRoleV0_1>>;
   mappedCausalAnchor?: Readonly<{
     ownerRecordId: string;
@@ -2906,6 +2914,37 @@ export function planMappedCausalProbesV0_1(
   return [...new Set(mappedCausalAnchors(word, spans, senses).map(({ sense }) => sense.senseId!))].slice(0, 4);
 }
 
+function expansionInstrumentAnchors(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const points = [...word];
+  if (word !== word.normalize("NFC")) return [];
+  const nouns = meaningReferences(word, senses).flatMap((noun) => {
+    if (noun.family !== "Kaikki" || noun.partOfSpeech !== "noun" || !noun.senseId || !validReference(noun)) return [];
+    return noun.gloss.trim().toLowerCase().split(/,\s*/u).flatMap((instrument) =>
+      /^[a-z]{2,32}$/u.test(instrument) ? [{ noun, instrument }] : []);
+  }).slice(0, 8);
+  if (!nouns.length) return [];
+  return spans.filter((span) => span.start === 0 && span.end < points.length &&
+    span.surface === points.slice(0, span.end).join(""))
+    .flatMap((span) => meaningReferences(span.surface, senses).flatMap((sense) => {
+      if (sense.family !== "Kaikki" || sense.partOfSpeech !== "verb" || !sense.senseId || !validReference(sense)) return [];
+      const relation = sense.relatedForms.find((row) => row.relation === "SOURCE_DERIVED_FORM" &&
+        normalized(row.form) === normalized(word) && relatedAssertionIsWellFormed(sense, row));
+      const action = /^to ([a-z]{2,32})(?: up)?(?:,|$)/u.exec(normalized(sense.gloss))?.[1];
+      return relation && action ? nouns.map(({ noun, instrument }) => ({ span, sense, noun, relation, action, instrument })) : [];
+    })).slice(0, 8);
+}
+
+export function planExpansionInstrumentProbesV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  // Resolve the noun before looking for a comparative verb. The normal
+  // request does no additional I/O unless a pinned English index exists.
+  const anchors = expansionInstrumentAnchors(word, spans, senses);
+  return [...new Set(anchors.flatMap(({ instrument, action }) => [instrument, action]))].slice(0, 2);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -2932,6 +2971,7 @@ function buildPartialInvestigations(
     relationshipIds?: readonly string[],
     acquiredCausalRole?: IntegratedFunctionalPartialInvestigationV0_1["acquiredCausalRole"],
     mappedCausalAnchor?: IntegratedFunctionalPartialInvestigationV0_1["mappedCausalAnchor"],
+    expansionInstrument?: IntegratedFunctionalPartialInvestigationV0_1["expansionInstrument"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -2956,7 +2996,8 @@ function buildPartialInvestigations(
       ...(knowledgeRecordId ? { knowledgeRecordId } : {}),
       ...(relationshipIds ? { relationshipIds } : {}),
       ...(acquiredCausalRole ? { acquiredCausalRole } : {}),
-      ...(mappedCausalAnchor ? { mappedCausalAnchor } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
+      ...(mappedCausalAnchor ? { mappedCausalAnchor } : {}),
+      ...(expansionInstrument ? { expansionInstrument } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
 
   for (const embryo of reviewedSeparativeEmbryosV0_1()) {
@@ -3168,6 +3209,26 @@ function buildPartialInvestigations(
       }], `If the mapped action contributes in this word, the affected entity can be the same participant in “${role.consequence.definition}”. The participant’s identity, initial state, and the whole-word interpretation remain unresolved.`,
       role.resultingState ? `Possible condition of that same entity: ${role.resultingState}.` : null,
       undefined, undefined, undefined, undefined, undefined, undefined, undefined, role, derivation);
+    }
+  }
+  if (input.expansionInstrumentComparisons?.length) {
+    const seen = new Set<string>();
+    for (const { span, sense, noun, relation, action, instrument } of expansionInstrumentAnchors(input.word, input.spans, input.sourceSenses)) {
+      for (const { noun: comparison, purpose, verb } of matchExpansionInstrumentV0_1(action, instrument, input.expansionInstrumentComparisons)) {
+        const key = JSON.stringify([spanKey(span), sourceIdentity(sense), sourceIdentity(noun), purpose]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        add("EXPANSION_INSTRUMENT", [{
+          span, role: "candidate action", sourceForm: sense.form, sourceMeaning: sense.gloss,
+          sourceReference: exactSourceReference(sense), sourceStatus: "SOURCE_REPORTED",
+          binding: "EXACT_WRITTEN_FORM", evidenceReference: comparison.locator,
+          contributionHypothesis: "The action sense and the source-reported derivative nominate an instrument comparison.",
+        }], `In the “${noun.gloss}” reading, the expansion may name a means for carrying out “${sense.gloss}”. The compared instrument enables someone to ${purpose.action} ${purpose.object}. Its use in a particular event and the remaining written contribution are unresolved.`,
+        null, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { noun: exactSourceReference(noun), comparison, ...(verb ? { actionComparison: verb } : {}), relation });
+        if (seen.size === 4) break;
+      }
+      if (seen.size === 4) break;
     }
   }
   return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values()].slice(0, 24);

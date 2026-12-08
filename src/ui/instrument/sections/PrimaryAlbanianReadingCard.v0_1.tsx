@@ -345,6 +345,16 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {" "}The mapping identifies a source sense. Its function in this word is conditional.
                     </p>
                   ) : null}
+                  {partial.expansionInstrument ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Comparative evidence for the expansion’s instrument role</summary>
+                      <p>Albanian noun sense: {partial.expansionInstrument.noun.gloss} · {partial.expansionInstrument.noun.senseId} · {partial.expansionInstrument.noun.locator}.</p>
+                      <p>English Wiktionary contributors via Kaikki and Wiktextract (CC BY-SA 4.0) · {partial.expansionInstrument.comparison.gloss}
+                        {" "}· {partial.expansionInstrument.comparison.senseId} · {partial.expansionInstrument.comparison.locator}.</p>
+                      {partial.expansionInstrument.actionComparison ? <p>{partial.expansionInstrument.actionComparison.gloss}
+                        {" "}· {partial.expansionInstrument.actionComparison.senseId} · {partial.expansionInstrument.actionComparison.locator}.</p> : null}
+                    </details>
+                  ) : null}
                   {partial.acquiredCausalRole ? (
                     <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
                       <summary>OEWN causal relationship and affected role</summary>
