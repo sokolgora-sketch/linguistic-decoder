@@ -44,6 +44,7 @@ import {
 } from "./nativeCognitiveStateToContent.v0_1";
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  hasUnresolvedContributionBaseV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
   planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
@@ -4088,7 +4089,7 @@ async function continueRecursiveFamilyComparisons(
   const unresolved: RecursiveFamilyGroup[] = [];
   const existing = investigateContributions({ ...input, familyComparisons: [...first], agentFrames: frames }) ?? [];
   for (const { base, unit, position } of planRecursiveContributionUnitsV0_1(input.word, input.spans, input.sourceSenses)) {
-    if (existing.some((candidate) => sameUnit(candidate.unit, unit) && candidate.observedTargetContrast)) continue;
+    if (!hasUnresolvedContributionBaseV0_1(input, base, unit, existing)) continue;
     const unitKey = generalizedFormKeyV0_1(unit.surface);
     const baseKey = generalizedFormKeyV0_1(base.surface);
     const page = await continueExpansionPairs(unitKey, position, keysRemaining);
@@ -4125,17 +4126,27 @@ async function continueRecursiveFamilyComparisons(
   for (const group of unresolved) {
     const priorIndex = groups.findIndex(({ unit }) => sameUnit(unit, group.unit));
     const prior = groups[priorIndex]?.pairs ?? [];
-    const ranked = group.pairs.flatMap((pair) => {
+    const seenExpansions = new Set<string>();
+    const ranked = [...prior, ...group.pairs].flatMap((pair, index) => {
+      const expansion = generalizedFormKeyV0_1(pair.expanded[0].form);
+      if (seenExpansions.has(expansion)) return [];
+      seenExpansions.add(expansion);
       const candidates = investigateContributions({
         ...input, agentFrames: allFrames, familyComparisons: [{ unit: group.unit, pairs: [pair] }],
       }) ?? [];
-      if (!candidates.length) return [];
-      return [{ pair, compatible: candidates.some(({ observedTargetContrast }) => observedTargetContrast !== null) }];
-    }).sort((left, right) => Number(right.compatible) - Number(left.compatible));
-    if (!ranked.length) continue;
-    const additions = ranked.filter(({ compatible }) => compatible).slice(0, MAX_RECURSIVE_FAMILY_PAIRS_V0_1);
-    const pairs = [...additions.map(({ pair }) => pair), ...prior,
-      ...ranked.filter(({ compatible }) => !compatible).map(({ pair }) => pair)];
+      const contexts = candidates.filter(({ applicability }) => applicability === "CONTEXT_SUPPORTED")
+        .map(({ baseMeaning, contribution }) => JSON.stringify([baseMeaning.partOfSpeech, contribution]));
+      return candidates.length || index < prior.length ? [{ pair, contexts, prior: index < prior.length }] : [];
+    });
+    const covered = new Set<string>();
+    const representatives = ranked.filter(({ contexts }) => {
+      if (!contexts.some((context) => !covered.has(context))) return false;
+      for (const context of contexts) covered.add(context);
+      return true;
+    });
+    const ordered = [...new Set([...representatives, ...ranked.filter(({ contexts }) => contexts.length),
+      ...ranked.filter(({ prior }) => prior), ...ranked])];
+    const pairs = ordered.map(({ pair }) => pair);
     if (pairs.length > MAX_RECURSIVE_FAMILY_PAIRS_V0_1) limited = true;
     const retained = { unit: group.unit, pairs: pairs.slice(0, MAX_RECURSIVE_FAMILY_PAIRS_V0_1) };
     if (priorIndex < 0) groups.push(retained);
@@ -4341,6 +4352,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     word: input.word,
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
+    contextualContributionApplicability: true,
     ...(relatedPropertyActions.length ? { relatedPropertyActions } : {}),
     sourceLimitsReached,
     ...(boundedDirect.some(({ family }) => family === "AlbaNet")
