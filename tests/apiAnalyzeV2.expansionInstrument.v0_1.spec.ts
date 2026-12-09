@@ -137,3 +137,33 @@ nativePinned("replays the native SHESH property as a changed condition in SHESHO
   expect(restored.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result)
     .toEqual(view.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result);
 }, 40_000);
+
+nativePinned("replays a related property bridge without assigning a span to the cited action", async () => {
+  const body = await analyze("SHKURTOHEM");
+  const read = (value: typeof body) => adaptAnalysisToTelemetryVM(value).motivationDiscoveryV0_2?.value
+    ?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning
+    ?.partialInvestigations?.find((row) => row.relatedPropertyBridge);
+  const result = read(body);
+  expect(result).toMatchObject({
+    components: [{ span: { surface: "SHKURT" }, sourceReference: { senseId: "en-shkurt-sq-adj--bAHi131" } }],
+    relatedPropertyBridge: {
+      action: { form: "shkurtoj", senseId: "00316768-v" },
+      target: { senseId: "en-shkurtohem-sq-verb-B8zk-7AL" },
+      assertion: { sourceRelationAssertion: { assertionScope: "SOURCE_RECORD" } },
+      senseAlignment: null,
+      participantContinuity: null,
+    },
+    unresolvedComponents: [{ span: { surface: "OHEM" }, meaning: null }],
+    wholeWordStatus: "UNRESOLVED",
+  });
+  expect(read(JSON.parse(JSON.stringify(body)))).toEqual(result);
+  const altered = JSON.parse(JSON.stringify(body));
+  const row = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery.result
+    .integratedFunctionalReasoning.partialInvestigations.find((item: { relatedPropertyBridge?: unknown }) => item.relatedPropertyBridge);
+  row.relatedPropertyBridge.action.locator += "-altered";
+  expect(read(altered)).toBeUndefined();
+  expect(read(await analyze("SHKURTUAR"))).toBeUndefined();
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) }));
+  expect(html).toContain("Evidence for the related property change");
+  expect(html).toContain("Related action outside the written spans");
+}, 40_000);

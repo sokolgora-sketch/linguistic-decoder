@@ -416,6 +416,19 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {" "}· {partial.linkedActivityEvidence.verb.locator} · {partial.linkedActivityEvidence.verb.senseId}.
                     </p>
                   ) : null}
+                  {partial.relatedPropertyBridge ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Evidence for the related property change</summary>
+                      <p>Related action outside the written spans: “{partial.relatedPropertyBridge.action.form}” · AlbaNet (CC BY 3.0)
+                        {" "}· {partial.relatedPropertyBridge.action.gloss} · {partial.relatedPropertyBridge.action.senseId}
+                        {" "}· {partial.relatedPropertyBridge.action.locator}.</p>
+                      <p>Target sense: {partial.relatedPropertyBridge.target.gloss} · {partial.relatedPropertyBridge.target.senseId}
+                        {" "}· {partial.relatedPropertyBridge.target.locator}.</p>
+                      <p>Kaikki relationship: {partial.relatedPropertyBridge.assertion.sourceRelationAssertion.assertionScope}
+                        {" "}· assertion #{partial.relatedPropertyBridge.assertion.sourceRelationAssertion.sourceAssertionOrdinal}
+                        {" "}→ {partial.relatedPropertyBridge.assertion.entryLocator}.</p>
+                    </details>
+                  ) : null}
                   {partial.relationalPointerEvidence ? (
                     <p className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
                       Written action span “{partial.relationalPointerEvidence.writtenAction.surface}”
