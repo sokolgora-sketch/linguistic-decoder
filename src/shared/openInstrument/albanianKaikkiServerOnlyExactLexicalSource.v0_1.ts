@@ -158,6 +158,7 @@ export function createAlbanianKaikkiSourceDiagnosticContextV0_1():
 export type AlbanianKaikkiExactLexicalSourceSenseV0_1 = Readonly<{
   senseId: string | null;
   glosses: readonly string[];
+  participleOf?: string;
   alternativeVerbForm?: Readonly<{ form: string; sourceAssertionOrdinal: 0 }>;
   /** Source-authored synonym forms, retained under this exact source sense. */
   synonyms?: readonly string[];
@@ -509,8 +510,15 @@ function sourceFactV0_1(
   const senses = Object.freeze(rawSenses.map((value, ordinal) => {
     const sense = projectSenseV0_1(value);
     if (record.pos !== "verb" || !sense.senseId || rawSenseIds.indexOf(sense.senseId) !== ordinal ||
-      rawSenseIds.lastIndexOf(sense.senseId) !== ordinal || !isRecordV0_1(value) ||
-      !Array.isArray(value.alt_of) || value.alt_of.length !== 1 || !isRecordV0_1(value.alt_of[0])) return sense;
+      rawSenseIds.lastIndexOf(sense.senseId) !== ordinal || !isRecordV0_1(value)) return sense;
+    if (Array.isArray(value.tags) && value.tags.includes("participle") && value.tags.includes("form-of") &&
+      Array.isArray(value.form_of) && value.form_of.length === 1 && isRecordV0_1(value.form_of[0])) {
+      const lemma = textV0_1(value.form_of[0].word);
+      if (lemma && /^\p{L}{2,24}$/u.test(lemma) && lookupKeyV0_1(lemma) !== lookupKeyV0_1(form)) {
+        return Object.freeze({ ...sense, participleOf: lemma });
+      }
+    }
+    if (!Array.isArray(value.alt_of) || value.alt_of.length !== 1 || !isRecordV0_1(value.alt_of[0])) return sense;
     const alternate = textV0_1(value.alt_of[0].word);
     if (!alternate || !/^\p{L}{2,24}$/u.test(alternate) || lookupKeyV0_1(alternate) === lookupKeyV0_1(form)) return sense;
     return Object.freeze({

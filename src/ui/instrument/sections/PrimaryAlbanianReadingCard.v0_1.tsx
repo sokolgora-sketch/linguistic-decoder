@@ -47,6 +47,18 @@ export function PrimaryAlbanianReadingCardV0_1({
   const generalized = reading?.generalizedFunctionalDiscovery?.result;
   const recursiveDiscovery = reading?.recursiveFunctionalEmbryoDiscovery?.result;
   const integratedReasoning = recursiveDiscovery?.integratedFunctionalReasoning;
+  const partials = integratedReasoning?.partialInvestigations ?? [];
+  const instrumentActionSpan = (partial: typeof partials[number]) => {
+    if (partial.operation !== "EXPANSION_INSTRUMENT" || partial.components.length !== 1) return null;
+    const { surface, start, end } = partial.components[0].span;
+    return JSON.stringify([surface, start, end]);
+  };
+  const comparativeParents = partials.map((partial) => {
+    const span = instrumentActionSpan(partial);
+    if (!partial.expansionInstrument || partial.nativeInstrumentPurpose || span === null) return -1;
+    return partials.findIndex((native) => native.nativeInstrumentPurpose && instrumentActionSpan(native) === span);
+  });
+
   const recursiveVoiceEvidence = (reading?.recursiveFunctionalEmbryoDiscovery as NonNullable<typeof reading>["recursiveFunctionalEmbryoDiscovery"] & {
     voiceEvidence?: readonly Readonly<{ sourceRecordId: string; soundIndex: number; rawIpa: string | null;
       status: "SUPPORTED" | "NULL"; voicePath: readonly string[]; reasonCodes: readonly string[] }>[];
@@ -311,9 +323,19 @@ export function PrimaryAlbanianReadingCardV0_1({
           {integratedReasoning?.partialInvestigations?.length ? (
             <div data-testid="primary-albanian-partial-functional-investigations" className="mt-3 space-y-2">
               <h4 className="font-semibold">Functional investigations with an unresolved whole word</h4>
-              {integratedReasoning.partialInvestigations.map((partial, index) => (
-                <article key={index} className="rounded border border-[#5e4b22] p-2">
-                  <p>{partial.interaction} {partial.changedState}</p>
+              {partials.map((primary, index) => comparativeParents[index] >= 0 ? null : (
+                <section key={index} className="rounded border border-[#5e4b22] p-2">
+                  {[primary, ...partials.filter((_, child) => comparativeParents[child] === index)].map((partial, reading) => {
+                    const comparative = reading > 0;
+                    const Container = comparative ? "details" : "article";
+                    return (
+                <Container key={reading} className={comparative ? "mt-2 min-w-0 [overflow-wrap:anywhere]" : undefined}>
+                  {comparative ? (
+                    <summary>Comparative instrument investigation · {partial.expansionInstrument?.noun.gloss}
+                      {" "}· {partial.components[0]?.sourceMeaning}</summary>
+                  ) : null}
+                  {!comparative || partial.interaction !== primary.interaction || partial.changedState !== primary.changedState
+                    ? <p>{partial.interaction} {partial.changedState}</p> : null}
                   <ul className="mt-1 space-y-1 text-xs">
                     {partial.components.map((component) => (
                       <li key={component.span.start}>
@@ -344,6 +366,20 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {" "}→ Collaborative Interlingual Index (Francis Bond, CC BY 4.0 or later) {partial.acquiredCausalRole.crosswalk.ili}.
                       {" "}The mapping identifies a source sense. Its function in this word is conditional.
                     </p>
+                  ) : null}
+                  {partial.nativeInstrumentPurpose ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Albanian evidence for the expansion’s instrument role</summary>
+                      <p>AlbaNet (CC BY 3.0) · {partial.nativeInstrumentPurpose.noun.gloss}
+                        {" "}· {partial.nativeInstrumentPurpose.noun.senseId} · definition {partial.nativeInstrumentPurpose.noun.glossOrdinal}
+                        {" "}· {partial.nativeInstrumentPurpose.noun.locator}.</p>
+                      <p>Purpose: {partial.nativeInstrumentPurpose.purpose.span.text}</p>
+                      <p>Kaikki participle: {partial.nativeInstrumentPurpose.inflection.form}
+                        {" "}· {partial.nativeInstrumentPurpose.inflection.senseId} · {partial.nativeInstrumentPurpose.inflection.locator}.</p>
+                      <ul>{partial.nativeInstrumentPurpose.actions.map((action) => (
+                        <li key={`${action.senseId}:${action.glossOrdinal}`}>{action.gloss} · {action.senseId} · {action.locator}</li>
+                      ))}</ul>
+                    </details>
                   ) : null}
                   {partial.expansionInstrument ? (
                     <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
@@ -423,7 +459,10 @@ export function PrimaryAlbanianReadingCardV0_1({
                     <p className="text-xs">Unresolved spans: {partial.unresolvedComponents.map(({ span }) =>
                       `“${span.surface}” [${span.start}, ${span.end})`).join(", ")}.</p>
                   ) : null}
-                </article>
+                </Container>
+                    );
+                  })}
+                </section>
               ))}
             </div>
           ) : null}

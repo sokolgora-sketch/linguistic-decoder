@@ -45,7 +45,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -3953,6 +3953,7 @@ function recursiveKaikkiSensesV0_1(
       glossOrdinal,
       gloss,
       synonyms: [...(sense.synonyms ?? [])].filter((synonym) => synonym.length > 0 && synonym.length <= 240),
+      ...(sense.participleOf ? { participleOf: sense.participleOf } : {}),
       ...(sense.alternativeVerbForm && sense.senseId && fact.partOfSpeech === "verb" ? {
         alternativeVerbAssertion: {
           form: sense.alternativeVerbForm.form, relation: "SOURCE_ALTERNATIVE_FORM" as const,
@@ -4231,6 +4232,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const optionalForms = [...new Set([
     ...planRelatedPossibilityAffixesV0_1(input.word, plan.spans, boundedDirect),
     ...planRelatedPossibilityActionsV0_1(input.word, plan.spans, boundedDirect),
+    ...planAlbanianInstrumentPurposeFormsV0_1(input.word, plan.spans, boundedDirect),
   ])].filter((form) => !directByForm.has(form));
   if (optionalForms.length > 4) sourceLimitsReached = true;
   for (const form of optionalForms.slice(0, 4)) {

@@ -2,6 +2,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { POST } from "@/app/api/analyze-v2/route";
+import { extractAlbanianInstrumentPurposeV0_1 } from "@/shared/openInstrument/albanianAgentiveDefinitionAnalyzer.v0_1";
 import { expansionInstrumentPurposeV0_1 } from "@/shared/openInstrument/expansionInstrumentEvidence.v0_1";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
@@ -34,7 +35,7 @@ pinned.each([
   word, base, suffix, noun, purpose,
 ) => {
   const body = await analyze(word);
-  const rows = instrumentRows(body);
+  const rows = instrumentRows(body).filter((row) => row.expansionInstrument);
   expect(rows).toHaveLength(1);
   expect(rows[0]).toMatchObject({
     wholeWordStatus: "UNRESOLVED",
@@ -45,15 +46,14 @@ pinned.each([
     unresolvedComponents: [{ span: { surface: suffix }, meaning: null }],
   });
   expect(rows[0]?.interaction).toContain(purpose);
-  expect(instrumentRows(JSON.parse(JSON.stringify(body)))).toEqual(rows);
+  expect(instrumentRows(JSON.parse(JSON.stringify(body))).filter((row) => row.expansionInstrument)).toEqual(rows);
   expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) })))
     .toContain("Comparative evidence for the expansion’s instrument role");
   const altered = JSON.parse(JSON.stringify(body));
   const supplied = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
-    .result.integratedFunctionalReasoning.partialInvestigations.find(({ operation }: { operation: string }) =>
-      operation === "EXPANSION_INSTRUMENT");
+    .result.integratedFunctionalReasoning.partialInvestigations.find((row: { expansionInstrument?: unknown }) => row.expansionInstrument);
   supplied.expansionInstrument.comparison.senseId += "-altered";
-  expect(instrumentRows(altered)).toHaveLength(0);
+  expect(instrumentRows(altered).filter((row) => row.expansionInstrument)).toHaveLength(0);
 }, 40_000);
 
 pinned.each(["ÇELIK", "KREHJE", "THELLOJ"])("abstains from an instrument role for %s", async (word) => {
@@ -64,3 +64,63 @@ test.each(["A person who opens a lock.", "The act of opening a lock.", "A lock o
   "does not treat an actor, event or affected entity as an explicitly intended tool: %s",
   (gloss) => expect(expansionInstrumentPurposeV0_1(gloss)).toBeNull(),
 );
+
+const nativePinned = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH &&
+  process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH && !process.env.OPEN_INSTRUMENT_EXPANSION_INSTRUMENT_PATH &&
+  !process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT ? test : test.skip;
+
+nativePinned("retains a native purpose with an unresolved action sense and no English comparison", async () => {
+  const body = await analyze("KREHËR");
+  const result = body.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const rows = instrumentRows(body);
+  expect(rows.find((row) => row.nativeInstrumentPurpose)).toMatchObject({
+    components: [{ span: { surface: "KREH" }, sourceMeaning: null, sourceReference: null }],
+    nativeInstrumentPurpose: {
+      noun: { senseId: "03074855-n", glossOrdinal: 0 },
+      inflection: { senseId: "en-krehur-sq-verb-5JzUNSgW" },
+      purpose: { purposes: [{ predicate: "krehur", object: null }, { predicate: "ndrequr", object: "flokët" }] },
+    },
+    unresolvedComponents: [{ span: { surface: "ËR" }, meaning: null }],
+  });
+  expect(result.input.expansionInstrumentComparisons ?? []).toEqual([]);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) }));
+  expect(html).toContain("Albanian evidence for the expansion’s instrument role");
+  const altered = JSON.parse(JSON.stringify(body));
+  const supplied = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+    .result.integratedFunctionalReasoning.partialInvestigations.find((row: { nativeInstrumentPurpose?: unknown }) =>
+      row.nativeInstrumentPurpose);
+  supplied.nativeInstrumentPurpose.inflection.senseId += "-altered";
+  expect(instrumentRows(altered)).toHaveLength(0);
+  expect(instrumentRows(JSON.parse(JSON.stringify(body)))).toEqual(rows);
+  expect(instrumentRows(await analyze("ÇELËS"))).toHaveLength(0);
+}, 40_000);
+
+
+test.each([
+  "Person që përdoret për të hapur derën.",
+  "Mjet i thjeshtë, që përdoret për të mos hapur derën.",
+  "Mjet fig., që shërben për të hapur derën.",
+])("does not infer purpose from incompatible or negated definitions: %s", (definition) => {
+  expect(extractAlbanianInstrumentPurposeV0_1(definition)).toBeNull();
+});
+
+
+const combinedPinned = process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH ? pinned : test.skip;
+
+combinedPinned("groups both KREHËR investigations while preserving their independent evidence", async () => {
+  const body = await analyze("KREHËR");
+  const rows = instrumentRows(body);
+  expect(rows).toHaveLength(2);
+  expect(rows.find((row) => row.nativeInstrumentPurpose)).toMatchObject({
+    components: [{ sourceReference: null }],
+    nativeInstrumentPurpose: { noun: { senseId: "03074855-n" } },
+    unresolvedComponents: [{ span: { surface: "ËR" }, meaning: null }],
+  });
+  expect(rows.find((row) => row.expansionInstrument)).toMatchObject({
+    components: [{ sourceReference: { senseId: "en-kreh-sq-verb-IgbsUSDq" } }],
+    expansionInstrument: { noun: { senseId: "en-krehër-sq-noun-704~UHmD" } },
+  });
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) }));
+  expect(html).toMatch(/Albanian evidence for the expansion’s instrument role.*?<details[^>]*><summary>Comparative instrument investigation · comb.*?<\/section>/su);
+  expect(instrumentRows(JSON.parse(JSON.stringify(body)))).toEqual(rows);
+}, 40_000);
