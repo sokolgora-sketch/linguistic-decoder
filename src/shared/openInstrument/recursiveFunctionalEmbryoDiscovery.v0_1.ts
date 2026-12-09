@@ -233,6 +233,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   sourceLimitsReached: z.boolean(),
   reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
   nativeAlbanianPropertyTransformation: z.literal(true).optional(),
+  contextualContributionApplicability: z.literal(true).optional(),
   relatedPropertyActions: z.array(sourceReferenceSchema).max(12).optional().catch(undefined),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
@@ -891,6 +892,7 @@ type TransformationV0_1 = Readonly<{
   comparativeGrammarEvidence?: PassiveMorphology;
   develop?: (base: string) => string;
   retainedProperty?: string;
+  nativePropertyChange?: Readonly<{ caused: boolean; degree: boolean }>;
   contributionIsContextualOnly?: true;
   comparisonExplanation?: string;
   baseContext?: (meaning: string) => boolean;
@@ -1203,6 +1205,8 @@ export function projectComparativePassiveResultSensesV0_1(
  * is used to supply the transition.
  */
 const ALBANIAN_CAUSED_PROPERTY_CHANGE = "a native Albanian action brings about a property change";
+const CAUSED_PROPERTY_CONTRIBUTION = "an action brings about the retained property in an affected entity";
+const UNDERGONE_PROPERTY_CONTRIBUTION = "an affected entity comes to have the retained property";
 
 function inferAlbanianPropertyTransformation(
   base: RecursiveFunctionalSourceSenseV0_1,
@@ -1240,6 +1244,7 @@ function inferAlbanianPropertyTransformation(
     label: frame.caused ? ALBANIAN_CAUSED_PROPERTY_CHANGE :
       "an entity undergoes a native Albanian property change",
     contribution: null,
+    nativePropertyChange: frame,
     contributionIsContextualOnly: true,
     supportingSenses: [],
     relationEvidence,
@@ -1339,13 +1344,13 @@ function inferTransformation(
     const made = frames.get("make");
     const acquired = frames.get("become");
     if (made && !acquired) return {
-      ...evidence("an action brings about the retained property in an affected entity",
+      ...evidence(CAUSED_PROPERTY_CONTRIBUTION,
         "the expansion may add an action that makes an affected entity take on or increase the base property"),
       retainedProperty: made,
       develop: (meaning) => `an action that brings about the property “${meaning}” in an affected entity`,
     };
     if (acquired && !made) return {
-      ...evidence("an affected entity comes to have the retained property",
+      ...evidence(UNDERGONE_PROPERTY_CONTRIBUTION,
         "the expansion may add a change into the base property"),
       retainedProperty: acquired,
       develop: (meaning) => `a change in which an affected entity becomes “${meaning}”`,
@@ -1592,6 +1597,40 @@ function contrastFor(base: RecursiveFunctionalSourceSenseV0_1, expanded: Recursi
   return { contrast, transformation };
 }
 
+export function hasUnresolvedContributionBaseV0_1(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  base: RecursiveFunctionalSpanV0_1,
+  unit: RecursiveFunctionalSpanV0_1,
+  existing: readonly ContributionInvestigation[],
+) {
+  const supported = new Set(existing.filter((candidate) =>
+    spanKey(candidate.unit) === spanKey(unit) && candidate.observedTargetContrast !== null)
+    .map(({ baseMeaning }) => sourceSenseKey(baseMeaning)));
+  return meaningReferences(base.surface, input.sourceSenses).some((sense) =>
+    partOfSpeechClass(sense.partOfSpeech) !== null && terms(sourceContext(sense)).length > 0 &&
+    !supported.has(sourceSenseKey(sense)));
+}
+
+function targetContributionContrast(
+  base: RecursiveFunctionalSourceSenseV0_1,
+  expanded: RecursiveFunctionalSourceSenseV0_1,
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  frames: readonly OewnAgentFrameV0_1[],
+): ReturnType<typeof contrastFor> {
+  if (input.contextualContributionApplicability && input.nativeAlbanianPropertyTransformation) {
+    const native = inferAlbanianPropertyTransformation(base, expanded, input.sourceSenses, []);
+    const change = native?.nativePropertyChange;
+    if (native && change) return {
+      transformation: { ...native, label: change.caused ? CAUSED_PROPERTY_CONTRIBUTION : UNDERGONE_PROPERTY_CONTRIBUTION },
+      contrast: {
+        base: exactSourceReference(base), expanded: exactSourceReference(expanded), retainedMeaning: [base.gloss],
+        functionalChange: change.degree ? native.label + " in degree" : native.label,
+      },
+    };
+  }
+  return contrastFor(base, expanded, frames);
+}
+
 export function investigateContributions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const investigations: ContributionInvestigation[] = [];
   const frames = input.agentFrames ?? [];
@@ -1668,7 +1707,7 @@ export function investigateContributions(input: RecursiveFunctionalEmbryoDiscove
         }
         if (!supportingComparisons.length) continue;
         const sample = supportingComparisons[0]!;
-        const targetObservations = whole.map((sense) => contrastFor(base, sense, frames));
+        const targetObservations = whole.map((sense) => targetContributionContrast(base, sense, input, frames));
         const contextFits = application.baseContext?.(sourceContext(base));
         const isCompatible = ({ transformation, contrast }: ReturnType<typeof contrastFor>) =>
           contextFits !== false && transformation?.label === effect && contrast.retainedMeaning.length > 0;
@@ -1701,8 +1740,22 @@ export function investigateContributions(input: RecursiveFunctionalEmbryoDiscove
       }
     }
   }
-  return investigations.sort((a, b) => b.supportingComparisons.length - a.supportingComparisons.length ||
-    Number(b.observedTargetContrast !== null) - Number(a.observedTargetContrast !== null)).slice(0, 6);
+  const ranked = investigations.sort((a, b) => b.supportingComparisons.length - a.supportingComparisons.length ||
+    Number(b.observedTargetContrast !== null) - Number(a.observedTargetContrast !== null));
+  if (!input.contextualContributionApplicability) return ranked.slice(0, 6);
+
+  // Retain a representative of each material context before repeated senses
+  // of the same part of speech and operation consume the display budget.
+  const representedContexts = new Set<string>();
+  const supportedFirst = [...ranked].sort((a, b) =>
+    Number(b.applicability === "CONTEXT_SUPPORTED") - Number(a.applicability === "CONTEXT_SUPPORTED"));
+  const representatives = supportedFirst.filter((row) => {
+    const key = JSON.stringify([spanKey(row.unit), partOfSpeechClass(row.baseMeaning.partOfSpeech), row.contribution]);
+    if (representedContexts.has(key)) return false;
+    representedContexts.add(key);
+    return true;
+  });
+  return [...new Set([...representatives, ...ranked])].slice(0, 6);
 }
 
 type SensePair = readonly [RecursiveFunctionalSourceSenseV0_1, RecursiveFunctionalSourceSenseV0_1];

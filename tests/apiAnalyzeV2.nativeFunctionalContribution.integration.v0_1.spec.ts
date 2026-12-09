@@ -4,7 +4,7 @@ import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { POST } from "@/app/api/analyze-v2/route";
 import {
-  buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
+  hasUnresolvedContributionBaseV0_1, buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 
 const pinnedSource = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH;
@@ -739,4 +739,43 @@ comparativePinnedTest.each([
   partials.find((item: { operation: string }) => item.operation === "ACQUIRED_CAUSAL_ROLE")
     .acquiredCausalRole.consequence.synset = "00000000-v";
   expect(getPartials(alteredResult).some(({ operation }) => operation === "ACQUIRED_CAUSAL_ROLE")).toBe(false);
+}, 40_000);
+
+const mixedPinned = pinnedSource && process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH ? test : test.skip;
+
+mixedPinned("keeps a noun context and a native adjective context independently inspectable for the same unit", async () => {
+  const body = await analyzeNative("SHESHOJ");
+  const { input, result } = body.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const rows = result.contributionInvestigations;
+  const adjective = rows.find((row: { observedTargetContrast?: { expanded: { senseId: string } }; baseMeaning: { partOfSpeech: string } }) =>
+    row.baseMeaning.partOfSpeech === "adj" && row.observedTargetContrast?.expanded.senseId === "00463778-v");
+  expect(adjective).toMatchObject({
+    unit: { surface: "OJ" },
+    independentMeaning: null,
+    baseMeaning: { senseId: "en-shesh-sq-adj-HGvkzwIb" },
+    applicability: "CONTEXT_SUPPORTED",
+    observedTargetContrast: { functionalChange: "a native Albanian action brings about a property change" },
+    supportingComparisons: expect.arrayContaining([
+      expect.objectContaining({ expanded: expect.objectContaining({ form: "shkurtoj" }) }),
+      expect.objectContaining({ expanded: expect.objectContaining({ form: "kaltëroj" }) }),
+    ]),
+  });
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+    unit: expect.objectContaining({ surface: "OJ" }),
+    baseMeaning: expect.objectContaining({ partOfSpeech: "noun" }),
+    contribution: "a location or destination becomes a role in the action",
+  })]));
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+    contribution: "an affected entity comes to have the retained property",
+    applicability: "SPECULATIVE_ANALOGY",
+  })]));
+  expect(input.familyComparisons.every(({ pairs }: { pairs: unknown[] }) => pairs.length <= 8)).toBe(true);
+  expect(hasUnresolvedContributionBaseV0_1(input, adjective.base, adjective.unit, [adjective])).toBe(true);
+  expect(hasUnresolvedContributionBaseV0_1({ ...input, sourceSenses: [
+    ...input.sourceSenses.filter(({ senseId }: { senseId: string }) => senseId === adjective.baseMeaning.senseId),
+  ] }, adjective.base, adjective.unit, [adjective])).toBe(false);
+  expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(JSON.parse(JSON.stringify(input)))?.contributionInvestigations).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) }));
+  expect(html).toContain("OJ · Possible functional contribution");
+  expect(html).toContain("a location or destination becomes a role in the action");
 }, 40_000);
