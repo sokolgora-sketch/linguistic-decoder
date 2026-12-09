@@ -664,3 +664,27 @@ export function analyzeAlbanianAgentiveDefinitionV0_1(
     ["NO_SUPPORTED_DEFINITION_PATTERN", "ANALYZER_TEXT_ONLY_NOT_SOURCE_AUTHORITY"],
   );
 }
+
+/** Exploratory purpose evidence. This does not change the reviewed role classifier. */
+export function extractAlbanianInstrumentPurposeV0_1(definition: string) {
+  const match = /^(?:mjet|vegël|instrument)\b(?:etj\.|[^.;!?])*?,\s*(që\s+(?:përdoret|shërben)\s+për të\s+[^.;!?]+)[.!?]?$/iu.exec(definition);
+  const clause = match?.[1];
+  if (!clause) return null;
+  const start = definition.lastIndexOf(clause);
+  const body = clause.replace(/^që\s+(?:përdoret|shërben)\s+për të\s+/iu, "");
+  // A clitic-headed continuation is retained verbatim without guessing its
+  // referent or using a subordinate negation to negate the main purpose.
+  const continuation = /\s+(?:a|apo|ose|dhe)\s+për t['’]\p{L}+\s+/iu.exec(body);
+  const primary = continuation ? body.slice(0, continuation.index) : body;
+  if (/\b(?:nuk|mos|jo|por|fig|kundër)\b/iu.test(definition.slice(0, start) + primary)) return null;
+  const purposes = primary.split(/\s+(?:a|apo|ose|dhe)\s+për të\s+/iu);
+  if (purposes.length > 4 || purposes.some((purpose) => !/^\p{L}{2,24}(?:\s+[\p{L}\p{M}’'-]+){0,6}$/u.test(purpose))) return null;
+  return {
+    span: { start, end: start + clause.length, text: clause },
+    unresolvedContinuation: continuation ? body.slice(continuation.index).trim() : null,
+    purposes: purposes.map((purpose) => {
+      const [predicate, ...object] = purpose.split(/\s+/u);
+      return { predicate, object: object.join(" ") || null };
+    }),
+  };
+}
