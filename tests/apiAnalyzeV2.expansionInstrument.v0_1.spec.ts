@@ -124,3 +124,16 @@ combinedPinned("groups both KREHËR investigations while preserving their indepe
   expect(html).toMatch(/Albanian evidence for the expansion’s instrument role.*?<details[^>]*><summary>Comparative instrument investigation · comb.*?<\/section>/su);
   expect(instrumentRows(JSON.parse(JSON.stringify(body)))).toEqual(rows);
 }, 40_000);
+
+nativePinned("replays the native SHESH property as a changed condition in SHESHOJ", async () => {
+  const body = await analyze("SHESHOJ");
+  const recursive = body.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.expansionInstrumentComparisons ?? []).toEqual([]);
+  const view = adaptAnalysisToTelemetryVM(body);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: view }));
+  expect(html).toContain("native Albanian action brings about a property change");
+  expect(html).toContain("comes to have the property");
+  const restored = adaptAnalysisToTelemetryVM(JSON.parse(JSON.stringify(body)));
+  expect(restored.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result)
+    .toEqual(view.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result);
+}, 40_000);

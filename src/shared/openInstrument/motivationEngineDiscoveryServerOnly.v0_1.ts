@@ -4337,6 +4337,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
     sourceLimitsReached,
+    ...(boundedDirect.some(({ family }) => family === "AlbaNet")
+      ? { nativeAlbanianPropertyTransformation: true as const } : {}),
     reasoningPolicy: boundedDirect.some(({ family }) => family === "AlbaNet") &&
       boundedDirect.some(({ family }) => family === "Kaikki")
       ? MIXED_SOURCE_RECURSIVE_REASONING_POLICY : THREE_STEP_RECURSIVE_REASONING_POLICY,

@@ -232,6 +232,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   sourceSenses: z.array(sourceReferenceSchema).max(MAX_RECURSIVE_SOURCE_SENSES_V0_1),
   sourceLimitsReached: z.boolean(),
   reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
+  nativeAlbanianPropertyTransformation: z.literal(true).optional(),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
@@ -1188,6 +1189,57 @@ export function projectComparativePassiveResultSensesV0_1(
   return { senses: [...unique.values()].slice(0, 16), morphology };
 }
 
+/**
+ * Matches an exact Albanian result predicate. The adjective supplies the
+ * property independently; neither the written ending nor a gloss translation
+ * is used to supply the transition.
+ */
+function inferAlbanianPropertyTransformation(
+  base: RecursiveFunctionalSourceSenseV0_1,
+  expanded: RecursiveFunctionalSourceSenseV0_1,
+  all: readonly RecursiveFunctionalSourceSenseV0_1[],
+  relationEvidence: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[],
+): TransformationV0_1 | null {
+  if (base.family !== "Kaikki" || base.partOfSpeech !== "adj" || !base.senseId ||
+    expanded.family !== "AlbaNet" || expanded.partOfSpeech !== "verb" ||
+    !validReference(base) || !validReference(expanded)) return null;
+  // A result predicate can select an adjective over a noun homograph. It
+  // does not distinguish multiple independently reported adjective senses.
+  const adjectiveSenses = meaningReferences(base.form, all).filter((sense) =>
+    sense.family === "Kaikki" && sense.partOfSpeech === "adj" && validReference(sense));
+  if (adjectiveSenses.some((sense) => sense.recordId !== base.recordId ||
+    sense.senseId !== base.senseId || sense.senseOrdinal !== base.senseOrdinal || sense.glossOrdinal !== base.glossOrdinal)) return null;
+
+  const definition = normalized(expanded.gloss);
+  if (/\b(?:nuk|mos|jo|por)\b/iu.test(definition)) return null;
+  const frames = definition.split(/[,;]/u).flatMap<{ caused: boolean; degree: boolean; affected?: string }>((clause) => {
+    const phrase = clause.trim().replace(/[.!?]$/u, "");
+    const caused = /^(?:e bëj|i bëj) (më )?(?:(?:të|i|e) (\p{L}+)(?: (diçka|dikë))?|(\p{L}+) (diçka|dikë))$/u.exec(phrase);
+    if (caused && (caused[2] ?? caused[4]) === normalized(base.form)) {
+      return [{ caused: true, degree: Boolean(caused[1]), affected: caused[3] ?? caused[5] }];
+    }
+    const undergone = /^bëhet (më )?(?:i|e) (\p{L}+)$/u.exec(phrase);
+    return undergone?.[2] === normalized(base.form)
+      ? [{ caused: false, degree: Boolean(undergone[1]), affected: undefined }] : [];
+  });
+  const frame = frames[0];
+  if (!frame || frames.some((other) => other.caused !== frame.caused || other.degree !== frame.degree)) return null;
+  const result = frame.degree ? `increases the degree of “${base.gloss}”` : `comes to have the property “${base.gloss}”`;
+  const affected = frame.affected === "dikë" ? "a person" : frame.affected === "diçka" ? "something" : "an entity";
+  return {
+    label: frame.caused ? "a native Albanian action brings about a property change" :
+      "an entity undergoes a native Albanian property change",
+    contribution: null,
+    contributionIsContextualOnly: true,
+    supportingSenses: [],
+    relationEvidence,
+    relationshipStatus: "SUPPORTED_EXPLORATORY",
+    comparisonExplanation: frame.caused
+      ? `The smaller form supplies the property. The expansion adds an action directed at ${affected} so that it ${result}. The acting participant and initial condition remain unresolved.`
+      : `The smaller form supplies the property. In the expansion, the entity itself ${result}. Its identity and initial condition remain unresolved.`,
+  };
+}
+
 function inferTransformation(
   base: RecursiveFunctionalSourceSenseV0_1,
   expanded: RecursiveFunctionalSourceSenseV0_1,
@@ -1756,7 +1808,9 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       sensePairsCompared++;
       const relationEvidence = relationEvidenceForPair(base, expanded);
       const expandsToWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
-      const legacy = inferTransformation(base, expanded, addedSenses.flat(),
+      const nativeProperty = input.nativeAlbanianPropertyTransformation && expandsToWholeWord
+        ? inferAlbanianPropertyTransformation(base, expanded, allSenses, relationEvidence) : null;
+      const legacy = nativeProperty ?? inferTransformation(base, expanded, addedSenses.flat(),
         allSenses, relationEvidence, expandsToWholeWord, threeStep && additions.length === 1, input.passiveResultMorphology);
       const product = expandsToWholeWord ? inferComparativeCreatedProduct(base, expanded, allSenses, relationEvidence) : null;
       for (const transformation of [legacy, product]) {

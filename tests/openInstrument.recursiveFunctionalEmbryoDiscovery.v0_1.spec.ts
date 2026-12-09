@@ -1365,3 +1365,45 @@ test("joins only identical participant and state bindings in structured knowledg
   expect(composeFunctionalRelationshipsV0_2({ ...record, relationships: [wrongParticipant, first, wrongState] }))
     .toEqual([[first]]);
 });
+
+describe("native Albanian property transformations", () => {
+  const property = sourceSense("balt", "adj", "soft");
+  const synset = "01234567-v";
+  const target = (gloss: string): RecursiveFunctionalSourceSenseV0_1 => ({
+    ...sourceSense("baltoj", "verb", gloss),
+    family: "AlbaNet",
+    senseId: synset,
+    recordId: `${ALBANET_SOURCE_FAMILY_ID_V0_1}:${synset}:lemma=baltoj`,
+    locator: `${ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1}#synset=${synset};lemma=baltoj`,
+  });
+  const nativeSteps = (result: ReturnType<typeof buildRecursiveFunctionalEmbryoDiscoveryV0_1>) =>
+    result?.alternatives.flatMap(({ steps }) => steps)
+      .filter(({ transformation }) => transformation.includes("native Albanian")) ?? [];
+
+  test.each([
+    ["e bëj balt diçka", "action directed at something", "comes to have the property"],
+    ["e bëj më të balt", "action directed at an entity", "increases the degree"],
+    ["bëhet i balt", "entity itself", "comes to have the property"],
+  ])("binds a positive result predicate in %s only under the explicit replay option", (gloss, role, state) => {
+    const legacy = input("BALTOJ", [property, target(gloss)]);
+    const request = { ...legacy, nativeAlbanianPropertyTransformation: true as const };
+    const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(request);
+    expect(nativeSteps(buildRecursiveFunctionalEmbryoDiscoveryV0_1(legacy))).toHaveLength(0);
+    expect(nativeSteps(result)).toHaveLength(1);
+    expect(nativeSteps(result)[0]?.explanation).toContain(role);
+    expect(nativeSteps(result)[0]?.explanation).toContain(state);
+    expect(nativeSteps(result)[0]?.addedComponents).toMatchObject([{ independentMeaning: null }]);
+    expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(JSON.parse(JSON.stringify(request)))).toEqual(result);
+  });
+
+  test.each([
+    ["nuk e bëj balt diçka", [property]],
+    ["e bëj të kuq duke përdorur balt", [property]],
+    ["e bëj balt diçka; bëhet i balt", [property]],
+    ["e bëj balt diçka", [sourceSense("balt", "noun", "mud")]],
+    ["e bëj balt diçka", [property, sourceSense("balt", "adj", "weak", 1)]],
+  ] as const)("abstains from a negated, incidental or ambiguous binding for %s", (gloss, bases) => {
+    const request = { ...input("BALTOJ", [...bases, target(gloss)]), nativeAlbanianPropertyTransformation: true as const };
+    expect(nativeSteps(buildRecursiveFunctionalEmbryoDiscoveryV0_1(request))).toHaveLength(0);
+  });
+});
