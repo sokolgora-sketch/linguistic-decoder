@@ -233,6 +233,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   sourceLimitsReached: z.boolean(),
   reasoningPolicy: z.enum([THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY]).optional(),
   nativeAlbanianPropertyTransformation: z.literal(true).optional(),
+  relatedPropertyActions: z.array(sourceReferenceSchema).max(12).optional().catch(undefined),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
@@ -394,6 +395,13 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
     "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" | "EXPANSION_INSTRUMENT";
+  relatedPropertyBridge?: Readonly<{
+    action: RecursiveFunctionalSourceReferenceV0_1;
+    target: RecursiveFunctionalSourceReferenceV0_1;
+    assertion: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
+    senseAlignment: null;
+    participantContinuity: null;
+  }>;
   nativeInstrumentPurpose?: Readonly<{
     noun: RecursiveFunctionalSourceReferenceV0_1;
     purpose: NonNullable<ReturnType<typeof extractAlbanianInstrumentPurposeV0_1>>;
@@ -1194,6 +1202,8 @@ export function projectComparativePassiveResultSensesV0_1(
  * property independently; neither the written ending nor a gloss translation
  * is used to supply the transition.
  */
+const ALBANIAN_CAUSED_PROPERTY_CHANGE = "a native Albanian action brings about a property change";
+
 function inferAlbanianPropertyTransformation(
   base: RecursiveFunctionalSourceSenseV0_1,
   expanded: RecursiveFunctionalSourceSenseV0_1,
@@ -1227,7 +1237,7 @@ function inferAlbanianPropertyTransformation(
   const result = frame.degree ? `increases the degree of “${base.gloss}”` : `comes to have the property “${base.gloss}”`;
   const affected = frame.affected === "dikë" ? "a person" : frame.affected === "diçka" ? "something" : "an entity";
   return {
-    label: frame.caused ? "a native Albanian action brings about a property change" :
+    label: frame.caused ? ALBANIAN_CAUSED_PROPERTY_CHANGE :
       "an entity undergoes a native Albanian property change",
     contribution: null,
     contributionIsContextualOnly: true,
@@ -3040,6 +3050,46 @@ export function planExpansionInstrumentProbesV0_1(
   return [...new Set(anchors.flatMap(({ instrument, action }) => [instrument, action]))].slice(0, 2);
 }
 
+function relatedPropertyAnchors(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  if (word !== word.normalize("NFC")) return [];
+  const points = [...word];
+  const affectedSenses = meaningReferences(word, senses).flatMap((target) => {
+    if (target.family !== "Kaikki" || target.partOfSpeech !== "verb" || !target.senseId ||
+      target.participleOf || target.alternativeVerbAssertion || !validReference(target)) return [];
+    // The target's independently reported predicate must express undergoing
+    // the change. A shared token or an inflection link supplies no such role.
+    const result = /^to (?:become|be becoming) ([a-z]+)$/u.exec(normalized(target.gloss))?.[1];
+    return result ? [{ target, result }] : [];
+  });
+  return spans.filter(({ surface, start, end }) =>
+    start === 0 && end < points.length && surface === points.slice(0, end).join(""))
+    .flatMap((span) => {
+      const properties = meaningReferences(span.surface, senses).filter((sense) =>
+        sense.family === "Kaikki" && sense.partOfSpeech === "adj" && !!sense.senseId && validReference(sense));
+      if (properties.length !== 1) return [];
+      const [property] = properties;
+      return affectedSenses.filter(({ result }) => result === normalized(property.gloss))
+        .flatMap(({ target }) => target.relatedForms.flatMap((assertion) => {
+          const form = normalized(assertion.form);
+          const identity = assertion.sourceRelationAssertion;
+          if (assertion.relation !== "SOURCE_RELATED_FORM" ||
+            (identity.assertionScope !== "SOURCE_RECORD" && identity.sourceSenseIdentityStatus !== "VERIFIED") ||
+            !relatedAssertionIsWellFormed(target, assertion) || form === normalized(word) ||
+            form === normalized(property.form) || spans.some((written) => normalized(written.surface) === form)) return [];
+          return [{ span, property, target, assertion }];
+        }));
+    }).slice(0, 8);
+}
+
+export function planRelatedPropertyActionsV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  return [...new Set(relatedPropertyAnchors(word, spans, senses)
+    .map(({ assertion }) => normalized(assertion.form)))].slice(0, 4);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -3068,6 +3118,7 @@ function buildPartialInvestigations(
     mappedCausalAnchor?: IntegratedFunctionalPartialInvestigationV0_1["mappedCausalAnchor"],
     expansionInstrument?: IntegratedFunctionalPartialInvestigationV0_1["expansionInstrument"],
     nativeInstrumentPurpose?: IntegratedFunctionalPartialInvestigationV0_1["nativeInstrumentPurpose"],
+    relatedPropertyBridge?: IntegratedFunctionalPartialInvestigationV0_1["relatedPropertyBridge"],
   ) => {
     const uncovered: Array<{ span: RecursiveFunctionalSpanV0_1; meaning: null }> = [];
     const gap = (start: number, end: number) => {
@@ -3093,6 +3144,7 @@ function buildPartialInvestigations(
       ...(relationshipIds ? { relationshipIds } : {}),
       ...(acquiredCausalRole ? { acquiredCausalRole } : {}),
       ...(mappedCausalAnchor ? { mappedCausalAnchor } : {}),
+      ...(relatedPropertyBridge ? { relatedPropertyBridge } : {}),
       ...(nativeInstrumentPurpose ? { nativeInstrumentPurpose } : {}),
       ...(expansionInstrument ? { expansionInstrument } : {}), wholeWordStatus: "UNRESOLVED", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS" });
   };
@@ -3351,6 +3403,27 @@ function buildPartialInvestigations(
         if (seen.size === 4) break;
       }
       if (seen.size === 4) break;
+    }
+  }
+  if (input.relatedPropertyActions?.length) {
+    const plannedForms = planRelatedPropertyActionsV0_1(input.word, input.spans, input.sourceSenses);
+    for (const { span, property, target, assertion } of relatedPropertyAnchors(input.word, input.spans, input.sourceSenses)) {
+      const form = normalized(assertion.form);
+      if (!plannedForms.includes(form)) continue;
+      for (const action of meaningReferences(form, input.relatedPropertyActions)) {
+        const change = inferAlbanianPropertyTransformation(property, action, input.sourceSenses, []);
+        if (change?.label !== ALBANIAN_CAUSED_PROPERTY_CHANGE) continue;
+        add("SOURCE_LINKED_RELATIONAL_ACTION", [{
+          span, role: "retained property", sourceForm: property.form, sourceMeaning: property.gloss,
+          sourceReference: exactSourceReference(property), sourceStatus: "SOURCE_REPORTED",
+          binding: "EXACT_WRITTEN_FORM", evidenceReference: property.locator,
+          contributionHypothesis: "The smaller written unit supplies the property shared by the two candidate readings.",
+        }], `If these related senses are functionally connected, “${action.form}” adds an action that brings about a change in an affected entity. In the “${target.form}” reading, the affected entity undergoes a change in that property. The property is retained while the focus shifts from causing the change to undergoing it. Sense alignment, participant continuity and event order remain unresolved.`,
+        `For this reading the entity may come to have the property “${property.gloss}”. Its identity and initial condition remain unresolved.`,
+        undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+        { action: exactSourceReference(action), target: exactSourceReference(target), assertion,
+          senseAlignment: null, participantContinuity: null });
+      }
     }
   }
   return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values()].slice(0, 24);

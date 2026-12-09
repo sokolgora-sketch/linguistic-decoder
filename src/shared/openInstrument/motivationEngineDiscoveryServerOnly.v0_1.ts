@@ -45,7 +45,7 @@ import {
 import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
@@ -4332,10 +4332,16 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       const records = await Promise.all(instrumentProbes.map((lemma) => provider.queryWithMetrics(lemma)));
       return records.flatMap((row) => projectExpansionInstrumentComparisonsV0_1(row.sourceRecords ?? []));
     })().catch(() => []) : []);
+  // Resolve only the nominated AlbaNet entries from the existing loaded index.
+  // Keep them out of the exact-written sense pool.
+  const relatedPropertyActions = planRelatedPropertyActionsV0_1(input.word, plan.spans, boundedDirect)
+    .flatMap((form) => recursiveAlbaNetSensesV0_1(form, input.albanetSourceAdapter)
+      .filter((sense) => sense.partOfSpeech === "verb")).slice(0, 12);
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
+    ...(relatedPropertyActions.length ? { relatedPropertyActions } : {}),
     sourceLimitsReached,
     ...(boundedDirect.some(({ family }) => family === "AlbaNet")
       ? { nativeAlbanianPropertyTransformation: true as const } : {}),
