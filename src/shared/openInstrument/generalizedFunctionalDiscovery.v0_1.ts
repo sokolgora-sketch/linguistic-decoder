@@ -25,10 +25,24 @@ export const generalizedSourceSenseSchemaV0_1 = z.object({
 
 export type GeneralizedSourceSenseV0_1 = z.infer<typeof generalizedSourceSenseSchemaV0_1>;
 
+export const MAX_NATIVE_USAGE_BINDINGS_V0_1 = 8;
+const usageBindingSchema = z.object({
+  action: generalizedSourceSenseSchemaV0_1,
+  writtenNoun: text,
+  usedNoun: generalizedSourceSenseSchemaV0_1,
+  nounSenseId: text,
+  exampleOrdinal: n.max(7),
+  role: z.enum(["object", "noun complement"]),
+}).strict();
+
+export type NativeUsageBindingV0_1 = z.infer<typeof usageBindingSchema>;
+
 export const generalizedDiscoveryInputSchemaV0_1 = z.object({
   word: z.string().min(4).max(24),
   components: z.array(generalizedSourceSenseSchemaV0_1).max(MAX_FORMS * MAX_GENERALIZED_SENSES_PER_FORM_V0_1),
   componentLemmas: z.array(generalizedSourceSenseSchemaV0_1).max(8 * MAX_GENERALIZED_SENSES_PER_FORM_V0_1).optional(),
+  nativeUsage: z.array(usageBindingSchema).max(MAX_NATIVE_USAGE_BINDINGS_V0_1).optional(),
+  nativeUsageSenses: z.array(generalizedSourceSenseSchemaV0_1).max(2 * MAX_NATIVE_USAGE_BINDINGS_V0_1).optional(),
   targets: z.array(generalizedSourceSenseSchemaV0_1).max(MAX_GENERALIZED_SENSES_PER_FORM_V0_1),
   comparisons: z.array(generalizedSourceSenseSchemaV0_1).max(MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1 * 8),
   sourceLimitsReached: z.boolean(),
@@ -124,6 +138,11 @@ function validReference(source: GeneralizedSourceSenseV0_1) {
 
 function sourceKey(s: GeneralizedSourceSenseV0_1) {
   return [s.family, s.recordId, s.senseId, s.senseOrdinal, s.glossOrdinal].join("|");
+}
+
+export function sameGeneralizedSourceSenseV0_1(a: GeneralizedSourceSenseV0_1, b: GeneralizedSourceSenseV0_1) {
+  return sourceKey(a) === sourceKey(b) && a.form === b.form && a.partOfSpeech === b.partOfSpeech &&
+    a.locator === b.locator && a.gloss === b.gloss;
 }
 
 function validUnique(rows: readonly GeneralizedSourceSenseV0_1[]) {
@@ -235,6 +254,7 @@ type Interaction = Readonly<{
   feature: string;
   roleTerm: string | null;
   predicateConcept: string | null;
+  nativeUsage?: NativeUsageBindingV0_1;
   functionalStatement: string | null;
   result: string;
 }>;
@@ -382,7 +402,7 @@ function compareTargets(interaction: Interaction, targets: readonly GeneralizedS
       (!target.partOfSpeech || target.partOfSpeech === partOfSpeech),
     );
     return [null, ...candidates].map((comparison) => {
-      const status = assessFit(interaction, comparison?.gloss ?? target.gloss);
+      const status = interaction.nativeUsage ? "unresolved" : assessFit(interaction, comparison?.gloss ?? target.gloss);
       return {
         target, comparison, status,
         semanticBridge: status === "compatible"
@@ -395,7 +415,8 @@ function compareTargets(interaction: Interaction, targets: readonly GeneralizedS
   });
 }
 
-type ComponentInput = Pick<GeneralizedDiscoveryInputV0_1, "word" | "components" | "componentLemmas" | "sourceLimitsReached">;
+type ComponentInput = Pick<GeneralizedDiscoveryInputV0_1,
+  "word" | "components" | "componentLemmas" | "nativeUsage" | "nativeUsageSenses" | "sourceLimitsReached">;
 
 // A direct reference to the whole word can leak its definition into component
 // proposals. Keep other source-backed component references available.
@@ -475,10 +496,56 @@ export function proposeGeneralizedFunctionalDiscoveryV0_1(input: ComponentInput)
     });
   };
   const complete = dedupe(full);
+  const native: typeof full = [];
+  const usageSenses = input.nativeUsageSenses ?? [];
+  const retainedUsageSenses = [...direct, ...componentLemmas, ...usageSenses];
+  const retainsExactSense = (ref: GeneralizedSourceSenseV0_1) => {
+    const sameSlot = retainedUsageSenses.filter((row) => row.family === ref.family && row.recordId === ref.recordId &&
+      row.senseOrdinal === ref.senseOrdinal && row.glossOrdinal === ref.glossOrdinal);
+    return sameSlot.length > 0 && sameSlot.every((row) => sameGeneralizedSourceSenseV0_1(row, ref));
+  };
+  if (input.word === input.word.normalize("NFC") && validUnique(usageSenses)) for (const usage of input.nativeUsage ?? []) {
+    const { action, usedNoun, nounSenseId, role } = usage;
+    if (action.family !== "Kaikki" || action.partOfSpeech !== "verb" || !action.senseId ||
+      !validReference(action) || !independentComponentSense(action, wordKey) ||
+      usedNoun.family !== "Kaikki" || usedNoun.partOfSpeech !== "noun" || !usedNoun.senseId ||
+      !validReference(usedNoun) || !independentComponentSense(usedNoun, wordKey) ||
+      !retainsExactSense(action) || !retainsExactSense(usedNoun)) continue;
+    for (const split of plan.splits) for (const from of [0, 1] as const) {
+      const to = from === 0 ? 1 : 0;
+      if (generalizedFormKeyV0_1(split[from].span.surface) !== usage.writtenNoun) continue;
+      const verbSpan = [split[to].span, ...split[to].smaller].find((span) =>
+        span.start === split[to].span.start &&
+        generalizedFormKeyV0_1(span.surface) === generalizedFormKeyV0_1(action.form));
+      if (!verbSpan) continue;
+      const nouns = forPart(split[from]).filter(({ source }) =>
+        source.family === "Kaikki" && source.partOfSpeech === "noun" && source.senseId === nounSenseId &&
+        (sameGeneralizedSourceSenseV0_1(source, usedNoun) || (!!generalizedPluralLemmaV0_1(usedNoun) &&
+          generalizedPluralLemmaV0_1(usedNoun) === generalizedFormKeyV0_1(source.form))));
+      const [noun] = nouns;
+      if (!noun || nouns.length !== 1) continue;
+      const nounSpan = split[from].span;
+      const operand = { ...noun, span: nounSpan, contribution: role };
+      const predicate = { span: verbSpan, source: action, contribution: action.gloss };
+      const description = role === "object" ? "the grammatical object" : "the noun complement";
+      const remainder = Array.from(input.word).slice(verbSpan.end, split[to].span.end).join("");
+      const result = `“${nounSpan.surface}” (${noun.source.gloss}) can supply ${description} in the reported use of “${verbSpan.surface}” (${action.gloss}).` +
+        (remainder ? ` The contribution of “${remainder}” remains unresolved in this investigation.` : "");
+      native.push({ split, interaction: {
+        components: from === 0 ? [operand, predicate] : [predicate, operand],
+        spans: from === 0 ? [nounSpan, verbSpan] : [verbSpan, nounSpan],
+        direction: { from, to }, feature: "native usage", roleTerm: null, predicateConcept: null,
+        nativeUsage: usage, functionalStatement: result, result,
+      } });
+    }
+  }
+  const nativeAlternatives = [...new Map(native.map((row) =>
+    [JSON.stringify([row.interaction.spans, row.interaction.nativeUsage]), row])).values()];
   const incomplete = dedupe(partial);
-  if (!complete.length && !incomplete.length && !plan.capped && !input.sourceLimitsReached) return null;
+  if (!complete.length && !incomplete.length && !nativeAlternatives.length && !plan.capped && !input.sourceLimitsReached) return null;
   const selected = complete.slice(0, MAX_ALTERNATIVES);
   if (!selected.length) selected.push(...incomplete.slice(0, MAX_PARTIAL_ALTERNATIVES));
+  selected.push(...nativeAlternatives.slice(0, MAX_NATIVE_USAGE_BINDINGS_V0_1));
 
   return {
     schemaVersion: "open-instrument.generalized-functional-discovery.v0_1" as const,
@@ -489,6 +556,7 @@ export function proposeGeneralizedFunctionalDiscoveryV0_1(input: ComponentInput)
     writtenVoices: plan.writtenVoices,
     lookupCount: plan.lookups.length,
     searchLimitReached: plan.capped || input.sourceLimitsReached || complete.length > MAX_ALTERNATIVES ||
+      nativeAlternatives.length > MAX_NATIVE_USAGE_BINDINGS_V0_1 ||
       (!complete.length && incomplete.length > MAX_PARTIAL_ALTERNATIVES),
     alternatives: selected.map(({ split, interaction }) => ({
       ...interaction,
@@ -540,9 +608,8 @@ export function compareGeneralizedFunctionalProposalsV0_1(
 }
 
 export function buildGeneralizedFunctionalDiscoveryV0_1(input: GeneralizedDiscoveryInputV0_1) {
-  const { word, components, componentLemmas, sourceLimitsReached } = input;
-  const proposals = proposeGeneralizedFunctionalDiscoveryV0_1({ word, components, componentLemmas, sourceLimitsReached });
-  return proposals ? compareGeneralizedFunctionalProposalsV0_1(proposals, input.targets, input.comparisons, sourceLimitsReached) : null;
+  const proposals = proposeGeneralizedFunctionalDiscoveryV0_1(input);
+  return proposals ? compareGeneralizedFunctionalProposalsV0_1(proposals, input.targets, input.comparisons, input.sourceLimitsReached) : null;
 }
 
 export type GeneralizedFunctionalDiscoveryV0_1 = Readonly<{

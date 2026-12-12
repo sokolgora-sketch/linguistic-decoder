@@ -8,9 +8,12 @@ import {
   generalizedFormKeyV0_1,
   generalizedPluralLemmaV0_1,
   MAX_GENERALIZED_COMPARISON_LEMMAS_V0_1,
+  MAX_NATIVE_USAGE_BINDINGS_V0_1,
+  type NativeUsageBindingV0_1,
   MAX_GENERALIZED_SENSES_PER_FORM_V0_1,
   planGeneralizedFunctionalDiscoveryV0_1,
   proposeGeneralizedFunctionalDiscoveryV0_1,
+  sameGeneralizedSourceSenseV0_1,
   type GeneralizedFunctionalDiscoveryV0_1,
   type GeneralizedSourceSenseV0_1,
 } from "./generalizedFunctionalDiscovery.v0_1";
@@ -87,6 +90,7 @@ import {
 } from "@/shared/openInstrument/englishKaikkiServerOnlyExactIndexProvider.v0_1";
 import type { EnglishKaikkiSourceRecordV0_1 } from "@/shared/openInstrument/englishKaikkiSourceFamilyAdapter.v0_1";
 import {
+  getAlbanianKaikkiSenseUsageServerOnlyV0_1,
   type AlbanianKaikkiExactLexicalSourceCategoryV0_1,
   type AlbanianKaikkiExactLexicalSourceFactV0_1,
   type AlbanianKaikkiExactLexicalSourceEtymologyLinkV0_1,
@@ -4428,12 +4432,15 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
     if (senses.length > MAX_GENERALIZED_SENSES_PER_FORM_V0_1) sourceLimitsReached = true;
     return senses.slice(0, MAX_GENERALIZED_SENSES_PER_FORM_V0_1);
   };
+  const usageFacts = new Map<string, readonly AlbanianKaikkiExactLexicalSourceFactV0_1[]>();
   const lookupKaikki = async (form: string) => {
     const lookup = input.kaikkiAvailable ? await input.provider.queryWithMetrics(form).catch(() => null) : null;
     const withinBudget = !lookup || lookup.metrics.indexedLookupBytesRead <= MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1;
     if (!withinBudget) sourceLimitsReached = true;
     const result = withinBudget ? lookup?.result : null;
-    return generalizedKaikkiSensesV0_1(form, result?.status === "MATCHES_FOUND" ? result.facts : []);
+    const facts = result?.status === "MATCHES_FOUND" ? result.facts : [];
+    usageFacts.set(form, facts);
+    return generalizedKaikkiSensesV0_1(form, facts);
   };
   const components: GeneralizedSourceSenseV0_1[] = [];
   // The plan contains unique keys. Bound in-flight source lookups separately from total work.
@@ -4455,8 +4462,84 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
   const componentLemmas = (await Promise.all(lemmaForms.slice(0, 8).map(async (lemma) =>
     capSenses((await lookupKaikki(lemma)).filter(({ partOfSpeech }) => partOfSpeech === "noun")),
   ))).flat();
+  const nativeUsage: NativeUsageBindingV0_1[] = [];
+  // Keep witnessed senses beyond the ordinary per-form cap (and usage-only
+  // inflections) available for replay without expanding ordinary comparisons.
+  const nativeUsageSenses: GeneralizedSourceSenseV0_1[] = [];
+  const retainUsageSense = (sense: GeneralizedSourceSenseV0_1) => {
+    if (![...components, ...componentLemmas, ...nativeUsageSenses].some((row) =>
+      sameGeneralizedSourceSenseV0_1(row, sense))) nativeUsageSenses.push(sense);
+  };
+  const newForms = new Set<string>();
+  const seenUsage = new Set<string>();
+  for (const split of plan.splits) for (const [noun, predicate] of [split, [split[1], split[0]]] as const) {
+    const writtenNoun = noun.forms[0]!;
+    const nounSenses = components.filter((sense) => sense.family === "Kaikki" &&
+      sense.partOfSpeech === "noun" && generalizedFormKeyV0_1(sense.form) === writtenNoun);
+    if (!nounSenses.length) continue;
+    const nounLemmas = nounSenses.flatMap((sense) => {
+      const lemma = generalizedPluralLemmaV0_1(sense);
+      return lemma ? [...components, ...componentLemmas].filter((base) =>
+        base.family === "Kaikki" && base.partOfSpeech === "noun" &&
+        generalizedFormKeyV0_1(base.form) === lemma && !generalizedPluralLemmaV0_1(base)) : [sense];
+    });
+    for (const span of [predicate.span, ...predicate.smaller]) {
+      if (span.start !== predicate.span.start) continue;
+      const verbForm = generalizedFormKeyV0_1(span.surface);
+      const facts = usageFacts.get(verbForm) ?? [];
+      const actionSenses = generalizedKaikkiSensesV0_1(verbForm, facts);
+      for (const action of actionSenses) {
+        if (action.partOfSpeech !== "verb" || !action.senseId || action.glossOrdinal !== 0) continue;
+        const owner = facts.find((fact) => fact.sourceRecordId === action.recordId)?.senses[action.senseOrdinal];
+        if (!owner || owner.senseId !== action.senseId) continue;
+        const usage = getAlbanianKaikkiSenseUsageServerOnlyV0_1(owner);
+        for (const example of usage?.examples ?? []) {
+          // A compact source collocation or source-marked phrase is sufficient to
+          // investigate, while sentences, cross-references and negation stay out.
+          const phrase = /^(→ )?(\p{L}+) (\p{L}+)(?: \(“[^”]+”, literally “([^”]+)”\))?$/u.exec(example.text);
+          if (!phrase || generalizedFormKeyV0_1(phrase[2]!) !== verbForm ||
+            !(example.tags.includes("collocation") || phrase[1])) continue;
+          const usedForm = generalizedFormKeyV0_1(phrase[3]!);
+          if (usedForm === targetForm || usedForm === verbForm) continue;
+          const key = JSON.stringify([writtenNoun, action.recordId, action.senseId, example.ordinal]);
+          if (seenUsage.has(key)) continue;
+          seenUsage.add(key);
+          if (!usageFacts.has(usedForm)) {
+            if (newForms.size >= 4) {
+              sourceLimitsReached = true;
+              continue;
+            }
+            newForms.add(usedForm);
+            await lookupKaikki(usedForm);
+          }
+          const used = generalizedKaikkiSensesV0_1(usedForm, usageFacts.get(usedForm) ?? [])
+            .filter((sense) => sense.partOfSpeech === "noun" && sense.senseId);
+          const bindings = used.flatMap((usedNoun) => {
+            const lemma = generalizedPluralLemmaV0_1(usedNoun);
+            return nounLemmas.filter((base) => base.senseId &&
+              (sameGeneralizedSourceSenseV0_1(usedNoun, base) ||
+                lemma === generalizedFormKeyV0_1(base.form)) &&
+              (!phrase[4] || phrase[4].endsWith(" " + base.gloss)))
+              .map((base) => ({ usedNoun, nounSenseId: base.senseId! }));
+          });
+          if (bindings.length !== 1) continue;
+          if (nativeUsage.length >= MAX_NATIVE_USAGE_BINDINGS_V0_1) {
+            sourceLimitsReached = true;
+            continue;
+          }
+          const [binding] = bindings;
+          retainUsageSense(action);
+          retainUsageSense(binding!.usedNoun);
+          nativeUsage.push({ action, writtenNoun, ...binding!, exampleOrdinal: example.ordinal,
+            role: usage?.tags.includes("transitive") && !usage.tags.includes("intransitive") ? "object" : "noun complement" });
+        }
+      }
+    }
+  }
   const proposalInput = { word: input.word, components, sourceLimitsReached,
-    ...(componentLemmas.length ? { componentLemmas } : {}) };
+    ...(componentLemmas.length ? { componentLemmas } : {}),
+    ...(nativeUsage.length ? { nativeUsage } : {}),
+    ...(nativeUsageSenses.length ? { nativeUsageSenses } : {}) };
   const proposals = proposeGeneralizedFunctionalDiscoveryV0_1(proposalInput);
   if (!proposals) return undefined;
 
@@ -4471,7 +4554,7 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
   if (!result) return undefined;
   const lemmas = [...new Set(targets.filter(({ family }) => family === "Kaikki")
     .flatMap(({ gloss }) => generalizedComparisonLemmasV0_1(gloss)))];
-  const archivePath = lemmas.length && result.alternatives.some(({ direction }) => direction)
+  const archivePath = lemmas.length && result.alternatives.some(({ direction, nativeUsage }) => direction && !nativeUsage)
     ? await resolveOewnArchivePathServerOnlyV0_1() : null;
   if (!archivePath) return { input: parsed.data, result };
   const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(
