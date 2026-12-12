@@ -779,3 +779,52 @@ mixedPinned("keeps a noun context and a native adjective context independently i
   expect(html).toContain("OJ · Possible functional contribution");
   expect(html).toContain("a location or destination becomes a role in the action");
 }, 40_000);
+
+
+pinnedTest.each([
+  ["DUARTROKAS", "en-trokas-sq-verb-GfXuXMMN", 1, "object", "duart", "DUAR", "TROKAS"],
+  ["FRYMËMARRJE", "en-marr-sq-verb-kNHgQg1c", 4, "noun complement", "frymë", "FRYMË", "MARR"],
+])("replays and renders sense-owned native usage for %s", async (
+  word, senseId, exampleOrdinal, role, usedForm, noun, verb,
+) => {
+  const body = await analyzeNative(word);
+  expect(body.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  const discovery = body.motivationDiscoveryV0_2.albanianLexicalReading.generalizedFunctionalDiscovery;
+  expect(discovery.input.nativeUsage).toEqual([expect.objectContaining({
+    action: expect.objectContaining({ senseId }),
+    usedNoun: expect.objectContaining({ form: usedForm }),
+    exampleOrdinal, role,
+  })]);
+  const vm = adaptAnalysisToTelemetryVM(body);
+  const replay = vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.generalizedFunctionalDiscovery?.result;
+  expect(replay).toEqual(discovery.result);
+  expect(replay?.alternatives).toEqual(expect.arrayContaining([expect.objectContaining({
+    feature: "native usage",
+    spans: [expect.objectContaining({ surface: noun }), expect.objectContaining({ surface: verb })],
+    nativeUsage: expect.objectContaining({ exampleOrdinal, role }),
+  })]));
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain(role === "object" ? "the grammatical object" : "the noun complement");
+  const projected = JSON.stringify(discovery);
+  expect(projected.includes("trokas duart")).toBe(false);
+  expect(projected.includes("marr frymë")).toBe(false);
+  // The phrase already occurs in a separate, source-reported derived-form
+  // field. The raw example and its annotations must stay server-side.
+  expect(JSON.stringify(body).includes('literally “to take breath”')).toBe(false);
+
+  if (word === "DUARTROKAS") {
+    expect(discovery.input.components).toEqual(expect.arrayContaining([expect.objectContaining({ form: "duart" })]));
+    expect(replay?.alternatives.map(({ feature }) => feature)).toEqual(expect.arrayContaining([
+      "mutual impact", "impact against another surface", "native usage",
+    ]));
+  } else {
+    expect(discovery.input.nativeUsageSenses).toEqual(expect.arrayContaining([
+      expect.objectContaining({ form: "marr", senseId }),
+    ]));
+    expect(html).toContain("remains unresolved in this investigation");
+  }
+  const alternative = discovery.result.alternatives.find((row: { nativeUsage?: unknown }) => row.nativeUsage);
+  alternative.nativeUsage.exampleOrdinal = 7;
+  expect(adaptAnalysisToTelemetryVM(body).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+    ?.generalizedFunctionalDiscovery).toBeUndefined();
+}, 40_000);

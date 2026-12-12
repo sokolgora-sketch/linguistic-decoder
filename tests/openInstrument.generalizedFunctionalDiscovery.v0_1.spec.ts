@@ -299,3 +299,33 @@ describe("generalized functional discovery v0.1", () => {
     })).toBeNull();
   });
 });
+
+
+it("keeps native usage tied to an exact component and its selected sense", () => {
+  const noun = { ...sense("dorë", "hand", "noun"), senseId: "hand-sense" };
+  const other = { ...sense("dorë", "skill", "noun", 1), senseId: "skill-sense" };
+  const action = { ...sense("trokas", "to strike", "verb"), senseId: "strike-sense" };
+  const usage = {
+    action, writtenNoun: "dorë", usedNoun: noun, nounSenseId: noun.senseId,
+    exampleOrdinal: 0, role: "object" as const,
+  };
+  const base = { ...input, word: "DORËTROKAS", components: [noun, other, action], nativeUsage: [usage] };
+  const build = (values = base) => buildGeneralizedFunctionalDiscoveryV0_1(values)
+    ?.alternatives.filter(({ nativeUsage }) => nativeUsage) ?? [];
+  expect(build()).toHaveLength(1);
+  expect(build()).toEqual(build());
+  expect(build({ ...base, nativeUsage: [] })).toEqual([]);
+  expect(build({ ...base, nativeUsage: [{ ...usage, nounSenseId: other.senseId }] })).toEqual([]);
+  expect(build({ ...base, nativeUsage: [{ ...usage, writtenNoun: "derë" }] })).toEqual([]);
+  expect(build({ ...base, nativeUsage: [{ ...usage, action: { ...action, form: "absent" } }] })).toEqual([]);
+  const absent = { ...base, components: [noun, other] };
+  const retained = { ...absent, nativeUsageSenses: [action] };
+  expect(build(absent)).toEqual([]);
+  expect(build(retained)).toEqual(build());
+  for (const actionRef of [{ ...action, senseId: "another-sense" }, { ...action, gloss: "to knock" }]) {
+    expect(build({ ...base, nativeUsage: [{ ...usage, action: actionRef }] })).toEqual([]);
+    expect(build({ ...retained, nativeUsage: [{ ...usage, action: actionRef }] })).toEqual([]);
+    expect(build({ ...base, nativeUsageSenses: [actionRef], nativeUsage: [{ ...usage, action: actionRef }] })).toEqual([]);
+  }
+  expect(build({ ...base, nativeUsage: [{ ...usage, usedNoun: { ...noun, gloss: "skill" } }] })).toEqual([]);
+});

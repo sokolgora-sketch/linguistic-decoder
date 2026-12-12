@@ -459,6 +459,16 @@ function stringRecordV0_1(value: unknown): Readonly<Record<string, string>> {
   return Object.freeze(Object.fromEntries(entries));
 }
 
+// Raw examples are local to this reader and are never serialized with lexical facts.
+const usageBySense = new WeakMap<AlbanianKaikkiExactLexicalSourceSenseV0_1, Readonly<{
+  tags: readonly string[];
+  examples: readonly Readonly<{ ordinal: number; text: string; tags: readonly string[] }>[];
+}>>();
+
+export function getAlbanianKaikkiSenseUsageServerOnlyV0_1(sense: AlbanianKaikkiExactLexicalSourceSenseV0_1) {
+  return usageBySense.get(sense);
+}
+
 function projectSenseV0_1(value: unknown): AlbanianKaikkiExactLexicalSourceSenseV0_1 {
   const sense = isRecordV0_1(value) ? value : {};
   return Object.freeze({
@@ -509,6 +519,14 @@ function sourceFactV0_1(
   );
   const senses = Object.freeze(rawSenses.map((value, ordinal) => {
     const sense = projectSenseV0_1(value);
+    if (record.pos === "verb" && isRecordV0_1(value) && Array.isArray(value.examples) &&
+      sense.senseId && rawSenseIds.indexOf(sense.senseId) === ordinal && rawSenseIds.lastIndexOf(sense.senseId) === ordinal) {
+      const examples = value.examples.slice(0, 8).flatMap((example, exampleOrdinal) =>
+        isRecordV0_1(example) && typeof example.text === "string" && example.text.length > 0 &&
+        example.text.length <= 240 ? [{ ordinal: exampleOrdinal, text: example.text,
+          tags: stringArrayV0_1(example.tags).slice(0, 8) }] : []);
+      if (examples.length) usageBySense.set(sense, { tags: stringArrayV0_1(value.tags).slice(0, 8), examples });
+    }
     if (record.pos !== "verb" || !sense.senseId || rawSenseIds.indexOf(sense.senseId) !== ordinal ||
       rawSenseIds.lastIndexOf(sense.senseId) !== ordinal || !isRecordV0_1(value)) return sense;
     if (Array.isArray(value.tags) && value.tags.includes("participle") && value.tags.includes("form-of") &&
