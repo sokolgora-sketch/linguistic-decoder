@@ -201,11 +201,18 @@ const structuredRecordSchema = z.object({
   participants: z.array(z.object({ id: text, label: text }).strict()).min(1).max(4),
   assumption: text,
   initial: knowledgeState,
+  application: z.object({
+    condition: text,
+    witness: generalizedSourceSenseSchemaV0_1.pick({
+      form: true, recordId: true, locator: true, senseId: true, gloss: true,
+    }),
+  }).strict().optional(),
   relationships: z.array(z.object({
     id: text, actor: text, action: text, requires: knowledgeState, yields: knowledgeState,
   }).strict()).min(1).max(6),
   unresolved: text,
-}).strict().refine(({ participants, initial, relationships }) => {
+}).strict().refine(({ participants, initial, relationships, application, groundingId }) => {
+  if (application && application.witness.senseId !== groundingId) return false;
   const ids = new Set(participants.map(({ id }) => id));
   return ids.size === participants.length && ids.has(initial.entity) &&
     new Set(relationships.map(({ id }) => id)).size === relationships.length &&
@@ -222,6 +229,20 @@ for (const record of structuredKnowledge.values()) {
   rows.push(record);
   structuredByPrefix.set(key, rows);
 }
+
+const structuredByActionLemma = new Map<string, z.infer<typeof structuredRecordSchema>[]>();
+for (const record of structuredKnowledge.values()) {
+  const lemma = record.application?.witness.form;
+  if (!lemma) continue;
+  const rows = structuredByActionLemma.get(lemma) ?? [];
+  rows.push(record);
+  structuredByActionLemma.set(lemma, rows);
+}
+const MAX_ACTION_KNOWLEDGE = 2;
+const retainedActionKnowledgeSchema = z.object({
+  record: structuredRecordSchema,
+  witness: generalizedSourceSenseSchemaV0_1,
+}).strict();
 
 const retainedKnowledgeSchema = z.object({
   record: structuredRecordSchema,
@@ -248,6 +269,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
   mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
   retainedFunctionalKnowledge: z.array(retainedKnowledgeSchema).max(4).optional().catch(undefined),
+  retainedActionKnowledge: z.array(retainedActionKnowledgeSchema).max(MAX_ACTION_KNOWLEDGE).optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.extend({
@@ -403,7 +425,8 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
     "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" |
-    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE";
+    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE" | "STRUCTURED_ACTION_KNOWLEDGE";
+  actionKnowledgeWitness?: GeneralizedSourceSenseV0_1;
   reciprocalExchange?: NonNullable<ReturnType<typeof investigateReciprocalExchange>>;
   relatedPropertyBridge?: Readonly<{
     action: RecursiveFunctionalSourceReferenceV0_1;
@@ -2967,6 +2990,60 @@ export function selectStructuredFunctionalKnowledgeV0_2(
   return [...retained.values()];
 }
 
+export function selectStructuredActionKnowledgeV0_2(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const actions = senses.flatMap((sense) => {
+    if (sense.family !== "Kaikki" || sense.partOfSpeech !== "verb" || !sense.senseId || !validReference(sense) ||
+      !/^to [a-z]+(?: [a-z]+){0,2}(?:[,;] (?:to )?[a-z]+(?: [a-z]+){0,2})*\.?$/iu.test(sense.gloss)) return [];
+    const records = generalizedComparisonLemmasV0_1(sense.gloss.replace(/\.$/u, ""))
+      .flatMap((lemma) => structuredByActionLemma.get(lemma) ?? []);
+    return records.length ? [{ sense, records }] : [];
+  });
+  if (!actions.length) return [];
+  const exactSpans = new Set(spans.map(spanKey));
+  const wordLength = [...word].length;
+  const edges = planRecursiveFunctionalEmbryoDiscoveryV0_1(word)?.edges ?? [];
+  const candidates = new Map<string, {
+    record: z.infer<typeof structuredRecordSchema>;
+    sense: RecursiveFunctionalSourceSenseV0_1;
+    span: RecursiveFunctionalSpanV0_1;
+  }>();
+  for (const { base, expanded } of edges) {
+    if (base.start !== 0 || expanded.start !== 0 || expanded.end !== wordLength || !exactSpans.has(spanKey(base))) continue;
+    for (const { sense, records } of actions) {
+      if (normalized(sense.form) !== normalized(base.surface)) continue;
+      for (const record of records) {
+        const key = JSON.stringify([record.id, spanKey(base), sourceIdentity(sense)]);
+        candidates.set(key, { record, sense, span: base });
+        if (candidates.size === MAX_ACTION_KNOWLEDGE) return [...candidates.values()];
+      }
+    }
+  }
+  return [...candidates.values()];
+}
+
+function actionKnowledgeWitnessMatches(
+  record: z.infer<typeof structuredRecordSchema>, witness: GeneralizedSourceSenseV0_1,
+) {
+  const expected = record.application?.witness;
+  return !!expected && witness.family === "OEWN" && witness.partOfSpeech === "verb" && validReference(witness) &&
+    witness.form === expected.form && witness.recordId === expected.recordId && witness.locator === expected.locator &&
+    witness.senseId === expected.senseId && witness.gloss === expected.gloss && witness.glossOrdinal === 0;
+}
+
+export function retainStructuredActionKnowledgeV0_2(
+  nominations: ReturnType<typeof selectStructuredActionKnowledgeV0_2>,
+  witnesses: readonly GeneralizedSourceSenseV0_1[],
+) {
+  const retained = new Map<string, z.infer<typeof retainedActionKnowledgeSchema>>();
+  for (const { record } of nominations) {
+    const witness = witnesses.find((candidate) => actionKnowledgeWitnessMatches(record, candidate));
+    if (witness) retained.set(record.id, { record, witness });
+  }
+  return [...retained.values()];
+}
+
 export function composeFunctionalRelationshipsV0_2(value: unknown) {
   const parsed = structuredRecordSchema.safeParse(value);
   if (!parsed.success) return [];
@@ -3572,8 +3649,37 @@ function buildPartialInvestigations(
       }
     }
   }
-  return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values(),
+  const existingRows = [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values(),
     ...(reciprocalPartial ? [reciprocalPartial] : [])].slice(0, 24);
+  if (existingRows.length >= 24 || !input.retainedActionKnowledge?.length ||
+    !meaningReferences(input.word, input.sourceSenses).some((sense) => sense.partOfSpeech === "noun")) return existingRows;
+
+  results.length = 0;
+  for (const { record, sense, span } of selectStructuredActionKnowledgeV0_2(input.word, input.spans, input.sourceSenses)) {
+    const evidence = input.retainedActionKnowledge.find(({ record: retainedRecord, witness }) =>
+      sameIntegratedStructure(record, retainedRecord) && actionKnowledgeWitnessMatches(record, witness));
+    if (!evidence || !record.application) continue;
+    const roles = new Map(record.participants.map(({ id, label }) => [id, label]));
+    for (const path of composeFunctionalRelationshipsV0_2(record)) {
+      const last = path[path.length - 1]!;
+      const actions = path.map(({ actor, action, yields }, index) => {
+        const operation = roles.get(actor) + " can " + action;
+        return index === path.length - 1 ? operation : operation + ", leaving " + roles.get(yields.entity) + " " + yields.state;
+      }).join(". Then ");
+      const before = results.length;
+      add("STRUCTURED_ACTION_KNOWLEDGE", [{
+        span, role: "candidate action", sourceForm: sense.form, sourceMeaning: sense.gloss,
+        sourceReference: refs([sense])[0]!, sourceStatus: "SOURCE_REPORTED", binding: "EXACT_WRITTEN_FORM",
+        evidenceReference: evidence.witness.locator, contributionHypothesis: null,
+      }], "If the " + record.concept + " comparison applies, and " + record.application.condition +
+        ", then if " + record.assumption + ", " + actions + ". " + record.unresolved,
+      "Conditional result: " + roles.get(last.yields.entity) + " is " + last.yields.state + ".");
+      const result = results[before];
+      if (result) results[before] = { ...result, actionKnowledgeWitness: evidence.witness,
+        knowledgeRecordId: record.id, relationshipIds: path.map(({ id }) => id) };
+    }
+  }
+  return [...existingRows, ...results].slice(0, 24);
 }
 
 /** Replays sibling operations, then joins only exact component and whole-word sense identities. */

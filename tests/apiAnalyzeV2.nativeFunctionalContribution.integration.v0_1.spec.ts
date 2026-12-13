@@ -527,6 +527,63 @@ comparativePinnedTest("binds reciprocal speech exchange from linked component se
   ]);
 }, 40_000);
 
+comparativePinnedTest("reuses structured action knowledge across independent word families and accepts a data-only operation", async () => {
+  const examples = [
+    ["VJEDHJE", "VJEDH", "JE", "taking-control-without-consent", "en-vjedh-sq-verb-6exYWwd2", "steal%2:40:00::", "under the taker’s control"],
+    ["GRABITËS", "GRABIT", "ËS", "taking-control-without-consent", "en-grabit-sq-verb-HRai20vm", "steal%2:40:00::", "under the taker’s control"],
+    ["HUMBJE", "HUMB", "JE", "losing-access-by-misplacement", "en-humb-sq-verb-qI9qPkT7", "misplace%2:35:01::", "out of the person’s practical reach"],
+  ] as const;
+  for (const [word, base, gap, record, senseId, witnessId, result] of examples) {
+    const payload = await analyzeNative(word);
+    const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    const integrated = integratedReplay(payload);
+    const partials = integrated?.partialInvestigations ?? [];
+    expect(payload.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+    expect(partials).toEqual(recursive.result.integratedFunctionalReasoning.partialInvestigations);
+    expect(integrated?.interpretationDecisionPolicy).toMatchObject({
+      multipleInterpretationsMayCoexist: true, interpretationDecisionAuthority: "USER_DECIDES",
+    });
+    const rows = partials.filter(({ operation }) => operation === "STRUCTURED_ACTION_KNOWLEDGE");
+    expect(rows).toEqual([expect.objectContaining({
+      knowledgeRecordId: record, relationshipIds: ["change-access"], wholeWordStatus: "UNRESOLVED",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", changedState: expect.stringContaining(result),
+      components: [expect.objectContaining({
+        span: expect.objectContaining({ surface: base, start: 0, end: base.length }),
+        sourceReference: expect.objectContaining({ senseId }), binding: "EXACT_WRITTEN_FORM",
+      })],
+      unresolvedComponents: [expect.objectContaining({
+        span: expect.objectContaining({ surface: gap, start: base.length, end: word.length }), meaning: null,
+      })],
+      actionKnowledgeWitness: expect.objectContaining({ senseId: witnessId }),
+    })]);
+    const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+    expect(html).toContain(result);
+    expect(html).toContain(witnessId);
+    if (word !== "HUMBJE") continue;
+    const legacy = partials.filter(({ operation }) => operation !== "STRUCTURED_ACTION_KNOWLEDGE");
+    const reject = [
+      (value: typeof recursive) => { value.input.retainedActionKnowledge = undefined; },
+      (value: typeof recursive) => { value.input.retainedActionKnowledge[0].record.assumption = "the catalog changed"; },
+      (value: typeof recursive) => { value.input.retainedActionKnowledge[0].witness.gloss = "make a commercial loss"; },
+      (value: typeof recursive) => {
+        value.result.integratedFunctionalReasoning.partialInvestigations[0].actionKnowledgeWitness.locator = "altered";
+      },
+    ];
+    for (const mutate of reject) {
+      const altered = JSON.parse(JSON.stringify(payload));
+      mutate(altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery);
+      expect(integratedReplay(altered)?.partialInvestigations ?? []).toEqual(legacy);
+    }
+    expect(integratedReplay(await analyzeNative(word))?.partialInvestigations).toEqual(partials);
+  }
+}, 40_000);
+
+comparativePinnedTest("keeps incidental overlap outside structured action knowledge", async () => {
+  const payload = await analyzeNative("THELLOJ");
+  const rows = integratedReplay(payload)?.partialInvestigations ?? [];
+  expect(rows.some(({ operation }) => operation === "STRUCTURED_ACTION_KNOWLEDGE")).toBe(false);
+}, 40_000);
+
 comparativePinnedTest("preserves joint work without interpreting it as reciprocal exchange", async () => {
   const payload = await analyzeNative("BASHKËPUNIM");
   const replay = integratedReplay(payload);
