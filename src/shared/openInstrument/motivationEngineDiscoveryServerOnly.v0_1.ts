@@ -54,6 +54,7 @@ import {
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   projectReciprocalActivityEvidenceV0_1, reciprocalActivityEventLemmaV0_1,
+  selectStructuredActionKnowledgeV0_2, retainStructuredActionKnowledgeV0_2,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
   type RecursiveVoiceEvidenceV0_1,
@@ -4293,14 +4294,20 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const mappedCausalProbes = await lookupCiliPwn30VerbsV0_1(
     planMappedCausalProbesV0_1(input.word, plan.spans, boundedDirect),
   );
+  const actionKnowledge = boundedDirect.some((sense) => sense.partOfSpeech === "noun" && generalizedFormKeyV0_1(sense.form) === rootKey)
+    ? selectStructuredActionKnowledgeV0_2(input.word, plan.spans, boundedDirect) : [];
+  const actionWitnessLemmas = [...new Set(actionKnowledge.flatMap(({ record }) =>
+    record.application ? [record.application.witness.form] : []))];
   const needsComparisons = lemmas.length > 0 && boundedDirect.length < 256;
-  const archive = needsComparisons || causalProbes.length || mappedCausalProbes.length
+  const archive = needsComparisons || causalProbes.length || mappedCausalProbes.length || actionWitnessLemmas.length
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
   let passiveResultMorphology: RecursiveFunctionalEmbryoDiscoveryInputV0_1["passiveResultMorphology"];
   let contextualConsequences: RecursiveFunctionalEmbryoDiscoveryInputV0_1["contextualConsequences"];
   let relationalPointerEvidence: RelationalPointerEvidenceV0_1 | undefined;
+  let comparedSenses: readonly GeneralizedSourceSenseV0_1[] = [];
   if (needsComparisons && archive) {
     const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, archive, contextualProbes);
+    comparedSenses = comparisons.senses;
     contextualConsequences = comparisons.contextualConsequences;
     const relationalComparisons = pointer ? comparisons.senses.filter((row) =>
       row.partOfSpeech === "verb" && pointer.lemmas.includes(row.form) && row.gloss.length <= 1200) : [];
@@ -4344,6 +4351,13 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     if (products.capped || productProbes.some((lemma) => !lemmas.includes(lemma)) ||
       (productProbes.length && comparisons.capped)) sourceLimitsReached = true;
   }
+  const unreadActionLemmas = actionWitnessLemmas.filter((lemma) => !needsComparisons || !lemmas.includes(lemma));
+  const actionWitnesses = archive && unreadActionLemmas.length
+    ? await lookupOewnDefinitionComparisonsServerOnlyV0_1(unreadActionLemmas, archive).catch(() => undefined)
+    : undefined;
+  const retainedActionKnowledge = retainStructuredActionKnowledgeV0_2(
+    actionKnowledge, [...comparedSenses, ...(actionWitnesses?.senses ?? [])],
+  );
   const acquiredCausalEvidence = archive && causalProbes.length
     ? await lookupOewnAcquiredCausalRolesV0_1(causalProbes, archive).catch(() => []) : [];
   const mappedCausalEvidence: NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["mappedCausalEvidence"]> = [];
@@ -4383,6 +4397,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ...(acquiredCausalEvidence.length ? { acquiredCausalEvidence } : {}),
     ...(mappedCausalEvidence.length ? { mappedCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
+    ...(retainedActionKnowledge.length ? { retainedActionKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);

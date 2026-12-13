@@ -349,6 +349,14 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.actionKnowledgeWitness ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Comparative evidence for the conditional action</summary>
+                      <p>Open English WordNet 2025 (CC BY 4.0) · {partial.actionKnowledgeWitness.gloss}
+                        {" "}· {partial.actionKnowledgeWitness.locator}.</p>
+                      <p>Functional knowledge record {partial.knowledgeRecordId}.</p>
+                    </details>
+                  ) : null}
                   {partial.contextualConsequence ? (
                     <details className="mt-1 text-xs">
                       <summary>Comparative evidence for the conditional result</summary>

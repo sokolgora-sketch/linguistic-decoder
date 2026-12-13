@@ -100,5 +100,101 @@
       }
     ],
     "unresolved": "The specific authority and its governmental activity remain unresolved."
+  },
+  {
+    "id": "taking-control-without-consent",
+    "version": "v0_2",
+    "groundingId": "steal%2:40:00::",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "unauthorized taking",
+    "application": {
+      "witness": {
+        "form": "steal",
+        "recordId": "02326737-v",
+        "locator": "oewn:2025:02326737-v#steal%2:40:00::",
+        "senseId": "steal%2:40:00::",
+        "gloss": "take without the owner's consent"
+      },
+      "condition": "another party possesses the item"
+    },
+    "participants": [
+      {
+        "id": "actor",
+        "label": "the taker"
+      },
+      {
+        "id": "item",
+        "label": "the item"
+      }
+    ],
+    "assumption": "a taker acts without the owner’s consent",
+    "initial": {
+      "entity": "item",
+      "state": "within prior possession or access"
+    },
+    "relationships": [
+      {
+        "id": "change-access",
+        "actor": "actor",
+        "action": "take the item",
+        "requires": {
+          "entity": "item",
+          "state": "within prior possession or access"
+        },
+        "yields": {
+          "entity": "item",
+          "state": "under the taker’s control"
+        }
+      }
+    ],
+    "unresolved": "Ownership, participant identities, and whether the larger word names the action or someone associated with it remain unresolved."
+  },
+  {
+    "id": "losing-access-by-misplacement",
+    "version": "v0_2",
+    "groundingId": "misplace%2:35:01::",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "loss of access through misplacement",
+    "application": {
+      "witness": {
+        "form": "misplace",
+        "recordId": "01505740-v",
+        "locator": "oewn:2025:01505740-v#misplace%2:35:01::",
+        "senseId": "misplace%2:35:01::",
+        "gloss": "place (something) where one cannot find it again"
+      },
+      "condition": "the person can initially locate the item"
+    },
+    "participants": [
+      {
+        "id": "actor",
+        "label": "the person"
+      },
+      {
+        "id": "item",
+        "label": "the item"
+      }
+    ],
+    "assumption": "the loss occurs by misplacing the item",
+    "initial": {
+      "entity": "item",
+      "state": "within prior possession or access"
+    },
+    "relationships": [
+      {
+        "id": "change-access",
+        "actor": "actor",
+        "action": "put the item somewhere they cannot find it again",
+        "requires": {
+          "entity": "item",
+          "state": "within prior possession or access"
+        },
+        "yields": {
+          "entity": "item",
+          "state": "out of the person’s practical reach"
+        }
+      }
+    ],
+    "unresolved": "The item’s whereabouts and any change of ownership remain unresolved."
   }
 ]
