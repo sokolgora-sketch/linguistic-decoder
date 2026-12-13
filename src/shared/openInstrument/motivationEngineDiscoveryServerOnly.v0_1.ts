@@ -24,7 +24,7 @@ import {
   independentCompositionFormKeyV0_1,
   independentCompositionSplitsV0_1,
   independentModifierProbesV0_1,
-  isLocalActivityModifierV0_1,
+  isLocalActivityModifierV0_1, investigateLocalJointActivityV0_1,
   type IndependentCompositionInputV0_1,
   type IndependentCompositionRecordV0_1,
   type IndependentFunctionalCompositionV0_1,
@@ -53,6 +53,7 @@ import {
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
+  projectReciprocalActivityEvidenceV0_1, reciprocalActivityEventLemmaV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
   type RecursiveVoiceEvidenceV0_1,
@@ -1719,6 +1720,18 @@ async function discoverIndependentComponentRecords(
     }
   }
   return { records };
+}
+
+async function discoverReciprocalActivityEvidence(
+  action: RecursiveFunctionalSourceSenseV0_1, archive: string,
+) {
+  const lemmas = generalizedComparisonLemmasV0_1(action.gloss).slice(0, 2);
+  if (!lemmas.length) return undefined;
+  const { senses: actions } = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, archive);
+  const events = [...new Set(actions.flatMap((sense) => reciprocalActivityEventLemmaV0_1(sense) ?? []))].slice(0, 2);
+  if (!events.length) return undefined;
+  const { senses: exchanges } = await lookupOewnDefinitionComparisonsServerOnlyV0_1(events, archive);
+  return projectReciprocalActivityEvidenceV0_1(action, actions, exchanges);
 }
 
 async function discoverIndependentCompositionInput(input: Readonly<{
@@ -4706,6 +4719,15 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const independentComponentRecords = independentDiscovery?.records ?? [];
   const linkedActivityEvidence = independentDiscovery?.linkedActivityEvidence;
   const partialComponentRecords = localActivityRecords(input.word, independentComponentRecords);
+  const reciprocalAnchor = recursiveDiscovery && validatedLinkedActivityV0_1(linkedActivityEvidence);
+  const reciprocalArchive = reciprocalAnchor &&
+    investigateLocalJointActivityV0_1(input.word, partialComponentRecords, reciprocalAnchor.noun)
+      .some(({ temporal, sourceLinked }) => sourceLinked && !temporal)
+    ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null)
+    : undefined;
+  const reciprocalActivityEvidence = reciprocalArchive && reciprocalAnchor
+    ? await discoverReciprocalActivityEvidence(reciprocalAnchor.verb, reciprocalArchive).catch(() => undefined)
+    : undefined;
   const generalizedFields = generalizedDiscovery ? { generalizedFunctionalDiscovery: generalizedDiscovery } : {};
   let contextualRecursive = recursiveDiscovery;
   let contextualVoiceEvidence: ReturnType<typeof recursiveVoiceEvidenceSchemaV0_1.parse> = [];
@@ -4718,6 +4740,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     const voiceEvidence = parsed.success ? parsed.data : [];
     contextualVoiceEvidence = voiceEvidence;
     contextualRecursive = { ...recursiveDiscovery, voiceEvidence,
+      ...(reciprocalActivityEvidence ? { input: { ...recursiveDiscovery.input, reciprocalActivityEvidence } } : {}),
       ...(partialComponentRecords.length ? { partialComponentRecords } : {}),
       ...(linkedActivityEvidence ? { linkedActivityEvidence } : {}) };
   }
@@ -4912,7 +4935,8 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const sourceLinkedComparison = selectedRelatedCandidate?.sourceLinkedComparison ?? null;
   const selectedRelatedFunctionalBridge = selectedRelatedCandidate?.functionalMeaningBridge ?? null;
   const targetComponentEvidence = sourceComponentReferencesV0_1(primary);
-  const oewnArchivePath = await resolveOewnArchivePathServerOnlyV0_1();
+  const oewnArchivePath = reciprocalArchive === undefined
+    ? await resolveOewnArchivePathServerOnlyV0_1() : reciprocalArchive;
   const sourceLinkedComponentReading = (
     targetComponentEvidence?.relation === "SOURCE_AUTHORED_AF_TEMPLATE" ||
     targetComponentEvidence?.relation === "SOURCE_AUTHORED_SUFFIX_TEMPLATE"

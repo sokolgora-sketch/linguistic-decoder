@@ -403,6 +403,15 @@ export function PrimaryAlbanianReadingCardV0_1({
                         {" "}Albanian applicability remains conditional.</p>
                     </details>
                   ) : null}
+                  {partial.reciprocalExchange ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Comparative evidence for reciprocal exchange</summary>
+                      <p>Open English WordNet 2025 (CC BY 4.0) · {partial.reciprocalExchange.comparedAction.gloss}
+                        {" "}· {partial.reciprocalExchange.comparedAction.locator}.</p>
+                      <p>{partial.reciprocalExchange.exchange.gloss} · {partial.reciprocalExchange.exchange.locator}.</p>
+                      <p>Applicability to the Albanian action remains conditional.</p>
+                    </details>
+                  ) : null}
                   {partial.linkedActivityEvidence ? (
                     <p className="mt-1 text-xs [overflow-wrap:anywhere]">
                       Nearby activity noun: “{partial.linkedActivityEvidence.noun.form}”
