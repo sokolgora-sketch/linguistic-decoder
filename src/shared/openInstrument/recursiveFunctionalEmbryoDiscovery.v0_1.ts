@@ -90,6 +90,10 @@ const sourceReferenceSchema = z.object({
   relatedForms: z.array(recursiveRelatedFormSchemaV0_1).max(MAX_RECURSIVE_RELATED_FORMS_V0_1),
   participleOf: z.string().regex(/^\p{L}{2,24}$/u).optional().catch(undefined),
   alternativeVerbAssertion: alternativeVerbAssertionSchema.optional().catch(undefined),
+  writtenRoleSourceFeatures: z.object({
+    tags: z.array(z.enum(["countable", "uncountable", "plural-only", "form-of", "alt-of"])).max(5),
+    topics: z.array(z.string().min(1).max(120)).max(8),
+  }).strict().optional(),
 }).strict();
 
 const linkedActivityEvidenceSchema = z.object({
@@ -192,6 +196,19 @@ for (const record of functionalKnowledge.values()) {
 }
 
 const knowledgeState = z.object({ entity: text, state: text }).strict();
+const writtenRoleFeatureSchema = z.object({
+  field: z.enum(["tags", "topics"]),
+  value: z.string().min(1).max(120),
+}).strict();
+const writtenRoleSchema = z.object({
+  name: text,
+  partOfSpeech: z.string().min(1).max(32),
+  glosses: z.array(text).min(1).max(16).optional(),
+  semanticEvidence: z.object({
+    supports: z.array(writtenRoleFeatureSchema).max(8),
+    conflicts: z.array(writtenRoleFeatureSchema).max(8),
+  }).strict().optional(),
+}).strict();
 const structuredRecordSchema = z.object({
   id: z.string().min(1).max(100),
   version: z.literal("v0_2"),
@@ -201,6 +218,7 @@ const structuredRecordSchema = z.object({
   participants: z.array(z.object({ id: text, label: text }).strict()).min(1).max(4),
   assumption: text,
   initial: knowledgeState,
+  roleBinding: z.object({ left: writtenRoleSchema, right: writtenRoleSchema }).strict().optional(),
   application: z.object({
     condition: text,
     witness: generalizedSourceSenseSchemaV0_1.pick({
@@ -238,6 +256,20 @@ for (const record of structuredKnowledge.values()) {
   rows.push(record);
   structuredByActionLemma.set(lemma, rows);
 }
+const MAX_WRITTEN_ROLE_RECORDS = 4;
+const MAX_WRITTEN_ROLE_ROWS = 8;
+const derivativeRoleComponentSchema = sourceReferenceSchema.omit({
+  synonyms: true, relatedForms: true, participleOf: true, alternativeVerbAssertion: true, writtenRoleSourceFeatures: true,
+});
+const derivativeRoleComparisonSchema = z.object({
+  ownerRecordId: text,
+  ownerLocator: text,
+  assertion: recursiveRelatedFormSchemaV0_1,
+  components: z.tuple([derivativeRoleComponentSchema, derivativeRoleComponentSchema]),
+}).strict();
+type DerivativeRoleComparison = z.infer<typeof derivativeRoleComparisonSchema>;
+type ReadDerivativeDescriptor = (assertion: z.infer<typeof recursiveRelatedFormSchemaV0_1>) => string | undefined;
+const writtenRoleKnowledge = [...structuredKnowledge.values()].filter(({ roleBinding }) => roleBinding);
 const MAX_ACTION_KNOWLEDGE = 2;
 const retainedActionKnowledgeSchema = z.object({
   record: structuredRecordSchema,
@@ -270,6 +302,8 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
   retainedFunctionalKnowledge: z.array(retainedKnowledgeSchema).max(4).optional().catch(undefined),
   retainedActionKnowledge: z.array(retainedActionKnowledgeSchema).max(MAX_ACTION_KNOWLEDGE).optional().catch(undefined),
+  retainedWrittenRoleKnowledge: z.array(structuredRecordSchema).max(MAX_WRITTEN_ROLE_RECORDS).optional().catch(undefined),
+  derivativeRoleComparisons: z.array(derivativeRoleComparisonSchema).max(MAX_WRITTEN_ROLE_ROWS).optional().catch(undefined),
 }).strict();
 export const recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1 =
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.extend({
@@ -425,7 +459,18 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
     "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" |
-    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE" | "STRUCTURED_ACTION_KNOWLEDGE";
+    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE" | "STRUCTURED_ACTION_KNOWLEDGE" | "STRUCTURED_WRITTEN_ROLE_BINDING";
+  roleBindingStatus?: "COMPATIBLE" | "UNKNOWN";
+  derivativeRoleComparison?: DerivativeRoleComparison;
+  roleBindingComparisons?: readonly Readonly<{
+    target: RecursiveFunctionalSourceReferenceV0_1;
+    alignment: "UNRESOLVED";
+    lexicalRelations: readonly Readonly<{
+      component: RecursiveFunctionalSourceReferenceV0_1;
+      owner: "COMPONENT" | "TARGET";
+      assertion: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
+    }>[];
+  }>[];
   actionKnowledgeWitness?: GeneralizedSourceSenseV0_1;
   reciprocalExchange?: NonNullable<ReturnType<typeof investigateReciprocalExchange>>;
   relatedPropertyBridge?: Readonly<{
@@ -2531,6 +2576,7 @@ export function investigateRecursiveVoicesV0_1(
 }
 
 type IntegratedOperationBundleV0_1 = Readonly<{
+  readDerivativeDescriptor?: ReadDerivativeDescriptor;
   predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
   generalized?: unknown;
   independentComposition?: unknown;
@@ -3044,6 +3090,83 @@ export function retainStructuredActionKnowledgeV0_2(
   return [...retained.values()];
 }
 
+function assessWrittenRole(
+  role: z.infer<typeof writtenRoleSchema>, sense: RecursiveFunctionalSourceSenseV0_1,
+): Readonly<{ status: "COMPATIBLE" | "UNKNOWN" | "CONFLICTING"; reason: string | null }> {
+  if (sense.partOfSpeech !== role.partOfSpeech ||
+    (role.glosses && !role.glosses.some((eligible) => normalized(eligible) === normalized(sense.gloss)))) {
+    return { status: "CONFLICTING", reason: null };
+  }
+  const featureMatches = ({ field, value }: z.infer<typeof writtenRoleFeatureSchema>) =>
+    sense.writtenRoleSourceFeatures?.[field].some((feature) => feature === value);
+  const supports = role.semanticEvidence?.supports.find(featureMatches);
+  const conflicts = role.semanticEvidence?.conflicts.find(featureMatches);
+  if (conflicts && !supports) return { status: "CONFLICTING", reason: null };
+  if (conflicts) return { status: "UNKNOWN", reason: "Source signals about this role are mixed." };
+  if (supports) return {
+    status: "COMPATIBLE",
+    reason: "Role evidence from this source sense: " + supports.value + ".",
+  };
+  if (role.glosses && !role.semanticEvidence) return { status: "COMPATIBLE", reason: null };
+  return { status: "UNKNOWN", reason: "Applicability to the " + role.name + " role remains unresolved." };
+}
+
+function nominateWrittenRoleBindings(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const points = [...word];
+  const local = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
+  for (const sense of senses) {
+    const key = normalized(sense.form);
+    if (sense.family !== "Kaikki" || !sense.senseId || !validReference(sense) || key === normalized(word)) continue;
+    const list = local.get(key) ?? [];
+    list.push(sense);
+    local.set(key, list);
+  }
+  const exact = spans.filter(({ surface, start, end }) =>
+    start >= 0 && end > start && end <= points.length && end - start < points.length &&
+    points.slice(start, end).join("") === surface);
+  const matches = (span: RecursiveFunctionalSpanV0_1, role: z.infer<typeof writtenRoleSchema>) =>
+    (local.get(normalized(span.surface)) ?? []).flatMap((sense) => {
+      const tags = sense.writtenRoleSourceFeatures?.tags ?? [];
+      if (tags.includes("form-of") || tags.includes("alt-of")) return [];
+      if (!role.glosses && (sense.participleOf || sense.alternativeVerbAssertion ||
+        /\b(?:inflection of|form of|synonym of)\b/iu.test(sense.gloss))) return [];
+      const assessment = assessWrittenRole(role, sense);
+      return assessment.status === "CONFLICTING" ? [] : [{
+        span, sense, role: role.name, assessment,
+        operand: role.glosses ? sense.gloss.split(/[,;]/u)[0]!.trim() : sense.gloss,
+      }];
+    });
+
+  return writtenRoleKnowledge.flatMap((record) => {
+    const roles = record.roleBinding!;
+    const readings = exact.filter((span) => span.start === 0).flatMap((left) => {
+      const actors = matches(left, roles.left);
+      if (!actors.length) return [];
+      return exact.filter((right) => right.start === left.end).flatMap((right) =>
+        matches(right, roles.right).flatMap((other) => actors.map((actor) => [actor, other] as const)));
+    });
+    const distinct = new Map<string, typeof readings[number]>();
+    const unresolvedCount = (pair: typeof readings[number]) =>
+      pair.filter(({ assessment }) => assessment.status === "UNKNOWN").length;
+    readings.sort((left, right) => unresolvedCount(left) - unresolvedCount(right));
+    for (const pair of readings) {
+      const key = JSON.stringify(pair.map(({ span, sense, assessment }) =>
+        [spanKey(span), normalized(sense.gloss), assessment.status, assessment.reason]));
+      if (!distinct.has(key)) distinct.set(key, pair);
+      if (distinct.size === MAX_WRITTEN_ROLE_ROWS) break;
+    }
+    return distinct.size ? [{ record, bindings: [...distinct.values()] }] : [];
+  }).slice(0, MAX_WRITTEN_ROLE_RECORDS);
+}
+
+export function selectWrittenRoleKnowledgeV0_2(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  return nominateWrittenRoleBindings(word, spans, senses).map(({ record }) => record);
+}
+
 export function composeFunctionalRelationshipsV0_2(value: unknown) {
   const parsed = structuredRecordSchema.safeParse(value);
   if (!parsed.success) return [];
@@ -3299,11 +3422,44 @@ export function planRelatedPropertyActionsV0_1(
     .map(({ assertion }) => normalized(assertion.form)))].slice(0, 4);
 }
 
+function matchDerivativeRoleComparison(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  components: readonly [RecursiveFunctionalSourceSenseV0_1, RecursiveFunctionalSourceSenseV0_1],
+  readDescriptor?: ReadDerivativeDescriptor,
+) {
+  if (!readDescriptor && !input.derivativeRoleComparisons?.length) return undefined;
+  // A complete ordered phrase must account for both independently reported
+  // meanings. Shared words or substrings alone do not support the roles.
+  const phrases = (sense: RecursiveFunctionalSourceSenseV0_1) => sense.gloss.split(/[,;]/u)
+    .map(normalized).filter((part) => /^[\p{L}]+(?:[ -][\p{L}]+)*$/u.test(part)).slice(0, 8);
+  for (const owner of components) {
+    for (const assertion of owner.relatedForms) {
+      if (assertion.relation !== "SOURCE_DERIVED_FORM" || normalized(assertion.form) !== normalized(input.word) ||
+        !relatedAssertionIsWellFormed(owner, assertion) ||
+        (assertion.sourceRelationAssertion.assertionScope !== "SOURCE_RECORD" &&
+          assertion.sourceRelationAssertion.sourceSenseIdentityStatus !== "VERIFIED")) continue;
+      const comparison: DerivativeRoleComparison = {
+        ownerRecordId: owner.recordId, ownerLocator: owner.locator, assertion,
+        components: [refs([components[0]])[0]!, refs([components[1]])[0]!],
+      };
+      if (readDescriptor) {
+        const descriptor = readDescriptor(assertion);
+        if (descriptor && descriptor.length <= 120 && phrases(components[0]).some((left) =>
+          phrases(components[1]).some((right) => left + " " + right === normalized(descriptor)))) return comparison;
+      } else if (input.derivativeRoleComparisons?.some((retained) => sameIntegratedStructure(retained, comparison))) {
+        return comparison;
+      }
+    }
+  }
+  return undefined;
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
   linkedActivityEvidence: unknown,
   relationalPointerEvidence: unknown,
+  readDerivativeDescriptor?: ReadDerivativeDescriptor,
 ): IntegratedFunctionalPartialInvestigationV0_1[] {
   const letters = [...input.word.normalize("NFC")];
   const writtenVoices = letters.flatMap((letter, position) => {
@@ -3651,12 +3807,13 @@ function buildPartialInvestigations(
   }
   const existingRows = [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values(),
     ...(reciprocalPartial ? [reciprocalPartial] : [])].slice(0, 24);
-  if (existingRows.length >= 24 || !input.retainedActionKnowledge?.length ||
-    !meaningReferences(input.word, input.sourceSenses).some((sense) => sense.partOfSpeech === "noun")) return existingRows;
-
+  if (existingRows.length >= 24) return existingRows;
   results.length = 0;
-  for (const { record, sense, span } of selectStructuredActionKnowledgeV0_2(input.word, input.spans, input.sourceSenses)) {
-    const evidence = input.retainedActionKnowledge.find(({ record: retainedRecord, witness }) =>
+  const wholeSenses = meaningReferences(input.word, input.sourceSenses);
+  const actionCandidates = input.retainedActionKnowledge?.length && wholeSenses.some((sense) => sense.partOfSpeech === "noun")
+    ? selectStructuredActionKnowledgeV0_2(input.word, input.spans, input.sourceSenses) : [];
+  for (const { record, sense, span } of actionCandidates) {
+    const evidence = input.retainedActionKnowledge?.find(({ record: retainedRecord, witness }) =>
       sameIntegratedStructure(record, retainedRecord) && actionKnowledgeWitnessMatches(record, witness));
     if (!evidence || !record.application) continue;
     const roles = new Map(record.participants.map(({ id, label }) => [id, label]));
@@ -3677,6 +3834,61 @@ function buildPartialInvestigations(
       const result = results[before];
       if (result) results[before] = { ...result, actionKnowledgeWitness: evidence.witness,
         knowledgeRecordId: record.id, relationshipIds: path.map(({ id }) => id) };
+    }
+  }
+  const roleCandidates = input.retainedWrittenRoleKnowledge?.length
+    ? nominateWrittenRoleBindings(input.word, input.spans, input.sourceSenses) : [];
+  const roleLimit = Math.min(24 - existingRows.length, results.length + MAX_WRITTEN_ROLE_ROWS);
+  for (const { record, bindings } of roleCandidates) {
+    if (!input.retainedWrittenRoleKnowledge?.some((retainedRecord) => sameIntegratedStructure(retainedRecord, record))) continue;
+    const entities = new Map(record.participants.map(({ id, label }) => [id, label]));
+    const paths = composeFunctionalRelationshipsV0_2(record);
+    for (const pair of bindings) {
+      const unresolved = pair.filter(({ assessment }) => assessment.status === "UNKNOWN");
+      const conditional = unresolved.length > 0;
+      const instantiate = (text: string) => text.replace(/\{(left|right)\}/gu,
+        (_, role: string) => pair[role === "left" ? 0 : 1].operand);
+      const assumedRoles = unresolved.map(({ sense, role }) =>
+        "the “" + sense.gloss + "” sense fills the " + role + " role");
+      const assumptions = [...assumedRoles, instantiate(record.assumption)].join(" and ");
+      for (const path of paths) {
+        if (results.length >= roleLimit) break;
+        const last = path.at(-1)!.yields;
+        const actions = path.map(({ actor, action }) => entities.get(actor) + " can " + instantiate(action));
+        const interaction = "If " + assumptions + ", " + actions.join(". Then ") + ". " +
+          (conditional ? "Applicability of the assumed roles remains unresolved. " : "") + instantiate(record.unresolved);
+        const consequence = (conditional ? "Conditional relation: " : "Possible relation: ") +
+          entities.get(last.entity) + " may be " + instantiate(last.state) + ".";
+        const derivativeRoleComparison = matchDerivativeRoleComparison(
+          input, [pair[0].sense, pair[1].sense], readDerivativeDescriptor,
+        );
+        // Inspect lexical links only after component assessment. Even an owned
+        // assertion about an expansion does not identify the applicable target sense.
+        const comparisons = wholeSenses.slice(0, 8).map((sense) => ({
+          target: refs([sense])[0]!,
+          alignment: "UNRESOLVED" as const,
+          lexicalRelations: pair.flatMap(({ sense: component }) => [
+            ...component.relatedForms.filter((assertion) => normalized(assertion.form) === normalized(sense.form) &&
+              relatedAssertionIsWellFormed(component, assertion)).map((assertion) =>
+              ({ component: refs([component])[0]!, owner: "COMPONENT" as const, assertion })),
+            ...sense.relatedForms.filter((assertion) => normalized(assertion.form) === normalized(component.form) &&
+              relatedAssertionIsWellFormed(sense, assertion)).map((assertion) =>
+              ({ component: refs([component])[0]!, owner: "TARGET" as const, assertion })),
+          ]).slice(0, 4),
+        }));
+        const before = results.length;
+        add("STRUCTURED_WRITTEN_ROLE_BINDING", pair.map(({ span, sense, role, assessment }) => ({
+          span, role, sourceForm: sense.form, sourceMeaning: sense.gloss, sourceReference: refs([sense])[0]!,
+          binding: "EXACT_WRITTEN_FORM", sourceStatus: "SOURCE_REPORTED", contributionHypothesis: assessment.reason,
+          evidenceReference: sense.locator,
+        })), interaction, consequence);
+        if (results[before]) results[before] = {
+          ...results[before], roleBindingComparisons: comparisons, knowledgeRecordId: record.id,
+          roleBindingStatus: conditional ? "UNKNOWN" : "COMPATIBLE",
+          ...(derivativeRoleComparison ? { derivativeRoleComparison } : {}),
+          relationshipIds: path.map(({ id }) => id),
+        };
+      }
     }
   }
   return [...existingRows, ...results].slice(0, 24);
@@ -4071,6 +4283,7 @@ export function buildIntegratedFunctionalReasoningV0_1(
   ).slice(0, 48);
   const partialInvestigations = buildPartialInvestigations(
     input, operations.partialComponentRecords, operations.linkedActivityEvidence, operations.relationalPointerEvidence,
+    operations.readDerivativeDescriptor,
   );
   return {
     schemaVersion: "open-instrument.integrated-functional-reasoning.v0_1",

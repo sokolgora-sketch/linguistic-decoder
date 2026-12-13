@@ -54,7 +54,7 @@ import {
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
   projectReciprocalActivityEvidenceV0_1, reciprocalActivityEventLemmaV0_1,
-  selectStructuredActionKnowledgeV0_2, retainStructuredActionKnowledgeV0_2,
+  selectStructuredActionKnowledgeV0_2, retainStructuredActionKnowledgeV0_2, selectWrittenRoleKnowledgeV0_2,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
   type RecursiveVoiceEvidenceV0_1,
@@ -93,6 +93,8 @@ import {
 import type { EnglishKaikkiSourceRecordV0_1 } from "@/shared/openInstrument/englishKaikkiSourceFamilyAdapter.v0_1";
 import {
   getAlbanianKaikkiSenseUsageServerOnlyV0_1,
+  getAlbanianKaikkiNounRoleTagsServerOnlyV0_1,
+  getAlbanianKaikkiDerivativeDescriptorServerOnlyV0_1,
   type AlbanianKaikkiExactLexicalSourceCategoryV0_1,
   type AlbanianKaikkiExactLexicalSourceFactV0_1,
   type AlbanianKaikkiExactLexicalSourceEtymologyLinkV0_1,
@@ -3952,6 +3954,42 @@ function generalizedKaikkiSensesV0_1(
   ));
 }
 
+function projectWrittenRoleSourceFeatures(
+  fact: AlbanianKaikkiExactLexicalSourceFactV0_1,
+  sense: AlbanianKaikkiExactLexicalSourceFactV0_1["senses"][number],
+): Pick<RecursiveFunctionalSourceSenseV0_1, "writtenRoleSourceFeatures"> {
+  if (fact.partOfSpeech !== "noun" || !sense.senseId ||
+    fact.senses.filter((other) => other.senseId === sense.senseId).length !== 1) return {};
+  const tags = [...getAlbanianKaikkiNounRoleTagsServerOnlyV0_1(sense)];
+  // A topic repeated under another sense may have been inherited from the entry.
+  const topics = sense.glosses.length === 1 ? [...new Set((sense.categories ?? [])
+    .filter(({ name, orig, langcode }) => langcode === "sq" && orig === "sq:" + name &&
+      name.length > 0 && name.length <= 120 && !fact.senses.some((other) =>
+        other !== sense && other.categories?.some((category) => category.orig === orig)))
+    .map(({ name }) => name))].slice(0, 8) : [];
+  return tags.length || topics.length ? { writtenRoleSourceFeatures: { tags, topics } } : {};
+}
+
+const recursiveDerivativeDescriptors =
+  new WeakMap<RecursiveFunctionalSourceSenseV0_1["relatedForms"][number], string>();
+
+function buildIntegratedReasoningWithDerivativeEvidence(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  operations: Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[2],
+) {
+  const integratedFunctionalReasoning = buildIntegratedFunctionalReasoningV0_1(input, recursive, {
+    ...operations, readDerivativeDescriptor: (assertion) => recursiveDerivativeDescriptors.get(assertion),
+  });
+  const derivativeRoleComparisons = integratedFunctionalReasoning.partialInvestigations?.flatMap(
+    ({ derivativeRoleComparison }) => derivativeRoleComparison ? [derivativeRoleComparison] : [],
+  );
+  return {
+    input: derivativeRoleComparisons?.length ? { ...input, derivativeRoleComparisons } : input,
+    integratedFunctionalReasoning,
+  };
+}
+
 function recursiveKaikkiSensesV0_1(
   form: string,
   facts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[],
@@ -3972,6 +4010,7 @@ function recursiveKaikkiSensesV0_1(
       glossOrdinal,
       gloss,
       synonyms: [...(sense.synonyms ?? [])].filter((synonym) => synonym.length > 0 && synonym.length <= 240),
+      ...projectWrittenRoleSourceFeatures(fact, sense),
       ...(sense.participleOf ? { participleOf: sense.participleOf } : {}),
       ...(sense.alternativeVerbForm && sense.senseId && fact.partOfSpeech === "verb" ? {
         alternativeVerbAssertion: {
@@ -3984,23 +4023,17 @@ function recursiveKaikkiSensesV0_1(
           },
         },
       } : {}),
-      relatedForms: (fact.relatedForms ?? []).map(({ form: relatedForm, relation, entryLocator,
-        sourceRelationAssertion }) => ({
-        form: relatedForm,
-        relation,
-        entryLocator,
-        sourceRelationAssertion: {
-          ...sourceRelationAssertion,
-          reasonCodes: [...sourceRelationAssertion.reasonCodes],
-        },
-      })),
+      relatedForms: (fact.relatedForms ?? []).flatMap((related) => {
+        const parsed = recursiveRelatedFormSchemaV0_1.safeParse(related);
+        if (!parsed.success) return [];
+        const descriptor = getAlbanianKaikkiDerivativeDescriptorServerOnlyV0_1(related);
+        if (descriptor) recursiveDerivativeDescriptors.set(parsed.data, descriptor);
+        return [parsed.data];
+      }),
     }] : []),
   )).map((projected) => ({
     ...projected,
-    relatedForms: projected.relatedForms.flatMap((related) => {
-      const parsed = recursiveRelatedFormSchemaV0_1.safeParse(related);
-      return parsed.success && relatedAssertionIsWellFormed(projected, parsed.data) ? [parsed.data] : [];
-    }),
+    relatedForms: projected.relatedForms.filter((related) => relatedAssertionIsWellFormed(projected, related)),
   }));
 }
 
@@ -4285,6 +4318,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const pointer = planRelationalPointerV0_1(plan, input.word, boundedDirect);
   const productProbes = planComparativeCreatedProductProbesV0_1(plan, input.word, boundedDirect);
   const retainedFunctionalKnowledge = selectStructuredFunctionalKnowledgeV0_2(input.word, plan.spans, boundedDirect);
+  const retainedWrittenRoleKnowledge = selectWrittenRoleKnowledgeV0_2(input.word, plan.spans, boundedDirect);
   const contextualProbes = [...new Set([
     ...planContextualConsequenceProbesV0_1(input.word, plan.spans, boundedDirect),
     ...retainedFunctionalKnowledge.map(({ grounding }) => grounding.comparison.lemma),
@@ -4398,6 +4432,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ...(mappedCausalEvidence.length ? { mappedCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),
     ...(retainedActionKnowledge.length ? { retainedActionKnowledge } : {}),
+    ...(retainedWrittenRoleKnowledge.length ? { retainedWrittenRoleKnowledge } : {}),
   };
   const familyComparisons = input.sourceStatus.status === "UNAVAILABLE" ? [] :
     await collectRecursiveFamilyComparisons(recursiveInput, input.provider).catch(() => []);
@@ -4770,7 +4805,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
       const contextualResult = { ...contextualRecursive.result,
         voiceInvestigations: voiceInvestigation.investigations,
         voiceInvestigationsTruncated: voiceInvestigation.truncated };
-      const integratedFunctionalReasoning = buildIntegratedFunctionalReasoningV0_1(
+      const integrated = buildIntegratedReasoningWithDerivativeEvidence(
         contextualRecursive.input, contextualResult, {
           generalized: generalizedDiscovery,
           nativeSeparativeEventToState,
@@ -4779,8 +4814,8 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           linkedActivityEvidence,
           relationalPointerEvidence: contextualRecursive.relationalPointerEvidence,
         });
-      contextualRecursive = { ...contextualRecursive, result: {
-        ...contextualResult, integratedFunctionalReasoning,
+      contextualRecursive = { ...contextualRecursive, input: integrated.input, result: {
+        ...contextualResult, integratedFunctionalReasoning: integrated.integratedFunctionalReasoning,
       } };
       recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
     }
@@ -5037,7 +5072,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         ? (await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, oewnArchivePath)).senses
           .filter((sense) => sense.partOfSpeech === "verb")
         : [];
-      const integratedFunctionalReasoning = buildIntegratedFunctionalReasoningV0_1(
+      const integrated = buildIntegratedReasoningWithDerivativeEvidence(
         contextualRecursive.input, voiceResult, {
           predicateFrames,
           generalized: generalizedDiscovery,
@@ -5054,9 +5089,10 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           linkedActivityEvidence,
           relationalPointerEvidence: contextualRecursive.relationalPointerEvidence,
         });
-      contextualRecursive = { ...contextualRecursive, voiceEvidence: availableEvidence, ...(predicateFrames.length ? { predicateFrames } : {}), result: {
-        ...voiceResult, integratedFunctionalReasoning,
-      } };
+      contextualRecursive = { ...contextualRecursive, input: integrated.input,
+        voiceEvidence: availableEvidence, ...(predicateFrames.length ? { predicateFrames } : {}), result: {
+          ...voiceResult, integratedFunctionalReasoning: integrated.integratedFunctionalReasoning,
+        } };
       recursiveFields = { recursiveFunctionalEmbryoDiscovery: contextualRecursive };
     }
   }
