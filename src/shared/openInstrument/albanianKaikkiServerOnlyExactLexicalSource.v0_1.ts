@@ -192,6 +192,12 @@ export type AlbanianKaikkiSourceRelationAssertionV0_1 = Readonly<{
   reasonCodes: readonly string[];
 }>;
 
+const derivativeDescriptors = new WeakMap<AlbanianKaikkiExactLexicalSourceRelatedFormV0_1, string>();
+
+export function getAlbanianKaikkiDerivativeDescriptorServerOnlyV0_1(assertion: AlbanianKaikkiExactLexicalSourceRelatedFormV0_1) {
+  return derivativeDescriptors.get(assertion);
+}
+
 export type AlbanianKaikkiExactLexicalSourceRelatedFormV0_1 = Readonly<{
   form: string;
   relation: "SOURCE_RELATED_FORM" | "SOURCE_DERIVED_FORM";
@@ -465,6 +471,13 @@ const usageBySense = new WeakMap<AlbanianKaikkiExactLexicalSourceSenseV0_1, Read
   examples: readonly Readonly<{ ordinal: number; text: string; tags: readonly string[] }>[];
 }>>();
 
+type NounRoleTag = "countable" | "uncountable" | "plural-only" | "form-of" | "alt-of";
+const nounRoleTagsBySense = new WeakMap<AlbanianKaikkiExactLexicalSourceSenseV0_1, readonly NounRoleTag[]>();
+
+export function getAlbanianKaikkiNounRoleTagsServerOnlyV0_1(sense: AlbanianKaikkiExactLexicalSourceSenseV0_1) {
+  return nounRoleTagsBySense.get(sense) ?? [];
+}
+
 export function getAlbanianKaikkiSenseUsageServerOnlyV0_1(sense: AlbanianKaikkiExactLexicalSourceSenseV0_1) {
   return usageBySense.get(sense);
 }
@@ -519,6 +532,12 @@ function sourceFactV0_1(
   );
   const senses = Object.freeze(rawSenses.map((value, ordinal) => {
     const sense = projectSenseV0_1(value);
+    if (record.pos === "noun" && isRecordV0_1(value) && sense.senseId &&
+      rawSenseIds.indexOf(sense.senseId) === ordinal && rawSenseIds.lastIndexOf(sense.senseId) === ordinal) {
+      const tags = stringArrayV0_1(value.tags).filter((tag): tag is NounRoleTag =>
+        tag === "countable" || tag === "uncountable" || tag === "plural-only" || tag === "form-of" || tag === "alt-of");
+      if (tags.length) nounRoleTagsBySense.set(sense, Object.freeze([...new Set(tags)]));
+    }
     if (record.pos === "verb" && isRecordV0_1(value) && Array.isArray(value.examples) &&
       sense.senseId && rawSenseIds.indexOf(sense.senseId) === ordinal && rawSenseIds.lastIndexOf(sense.senseId) === ordinal) {
       const examples = value.examples.slice(0, 8).flatMap((example, exampleOrdinal) =>
@@ -594,7 +613,7 @@ function sourceFactV0_1(
             : sourceSenseIdCount !== 1
               ? Object.freeze(["SOURCE_SENSE_ID_DUPLICATE"])
               : Object.freeze([]);
-        return [{
+        const assertion = Object.freeze({
           form: relatedForm,
           relation,
           entryLocator: `jsonl://word/${relatedEncodedForm}`,
@@ -606,7 +625,16 @@ function sourceFactV0_1(
             sourceAssertionOrdinal,
             reasonCodes: sourceSenseIdentityReasonCodes,
           }),
-        }];
+        });
+        if (relation === "SOURCE_DERIVED_FORM" && sourceSenseIdentityStatus !== "UNKNOWN_OR_NULL") {
+          const english = textV0_1(relatedRecord?.english);
+          const translation = textV0_1(relatedRecord?.translation);
+          const descriptor = english ?? translation;
+          if (descriptor && descriptor.length <= 120 && (!english || !translation || english === translation)) {
+            derivativeDescriptors.set(assertion, descriptor);
+          }
+        }
+        return [assertion];
       })
     : [];
   const senseDerivedForms = rawSenses.flatMap((value, sourceSenseOrdinal) => {

@@ -196,5 +196,317 @@
       }
     ],
     "unresolved": "The item’s whereabouts and any change of ownership remain unresolved."
+  },
+  {
+    "id": "path-crossing-configuration",
+    "version": "v0_2",
+    "groundingId": "path-crossing-configuration",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "crossing configuration",
+    "roleBinding": {
+      "left": {
+        "name": "path",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "way, road",
+          "road",
+          "path"
+        ]
+      },
+      "right": {
+        "name": "configuration",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "cross"
+        ]
+      }
+    },
+    "participants": [
+      {
+        "id": "subject",
+        "label": "the path"
+      }
+    ],
+    "assumption": "the cross describes the arrangement of the paths",
+    "initial": {
+      "entity": "subject",
+      "state": "available to connect"
+    },
+    "relationships": [
+      {
+        "id": "bind-result",
+        "actor": "subject",
+        "action": "meet another path at a crossing",
+        "requires": {
+          "entity": "subject",
+          "state": "available to connect"
+        },
+        "yields": {
+          "entity": "subject",
+          "state": "connected at a junction with multiple onward routes"
+        }
+      }
+    ],
+    "unresolved": "A particular route choice or movement remains unresolved."
+  },
+  {
+    "id": "multiple-instances-or-varieties",
+    "version": "v0_2",
+    "groundingId": "multiple-instances-or-varieties",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "quantity over an independently reported domain",
+    "roleBinding": {
+      "left": {
+        "name": "quantity",
+        "partOfSpeech": "det",
+        "glosses": [
+          "a lot (of), much; many"
+        ]
+      },
+      "right": {
+        "name": "counted domain",
+        "partOfSpeech": "noun",
+        "semanticEvidence": {
+          "supports": [
+            { "field": "tags", "value": "countable" },
+            { "field": "tags", "value": "plural-only" },
+            { "field": "topics", "value": "Colors" },
+            { "field": "topics", "value": "Body parts" }
+          ],
+          "conflicts": [
+            { "field": "tags", "value": "uncountable" }
+          ]
+        }
+      }
+    },
+    "participants": [
+      {
+        "id": "subject",
+        "label": "the described entity"
+      }
+    ],
+    "assumption": "the quantity ranges over distinguishable instances associated with the same entity",
+    "initial": {
+      "entity": "subject",
+      "state": "available for a quantity description"
+    },
+    "relationships": [
+      {
+        "id": "bind-result",
+        "actor": "subject",
+        "action": "have multiple instances of “{right}”",
+        "requires": {
+          "entity": "subject",
+          "state": "available for a quantity description"
+        },
+        "yields": {
+          "entity": "subject",
+          "state": "characterized by several instances of “{right}”"
+        }
+      }
+    ],
+    "unresolved": "The exact count and any independent function of the remaining letters stay unresolved."
+  },
+  {
+    "id": "self-as-service-provider-and-beneficiary",
+    "version": "v0_2",
+    "groundingId": "self-as-service-provider-and-beneficiary",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "shared participant in service",
+    "roleBinding": {
+      "left": {
+        "name": "shared participant",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "self"
+        ]
+      },
+      "right": {
+        "name": "activity",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "service",
+          "assistance"
+        ]
+      }
+    },
+    "participants": [
+      {
+        "id": "subject",
+        "label": "the beneficiary"
+      }
+    ],
+    "assumption": "the self reading identifies the beneficiary with the provider",
+    "initial": {
+      "entity": "subject",
+      "state": "in need of the relevant service"
+    },
+    "relationships": [
+      {
+        "id": "bind-result",
+        "actor": "subject",
+        "action": "perform the relevant service for themself",
+        "requires": {
+          "entity": "subject",
+          "state": "in need of the relevant service"
+        },
+        "yields": {
+          "entity": "subject",
+          "state": "served through their own action without a separate provider for that step"
+        }
+      }
+    ],
+    "unresolved": "The particular service and any separate providers for other steps remain unresolved."
+  },
+  {
+    "id": "shared-time-reference",
+    "version": "v0_2",
+    "groundingId": "shared-time-reference",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "shared time reference",
+    "roleBinding": {
+      "left": {
+        "name": "shared reference",
+        "partOfSpeech": "num",
+        "glosses": [
+          "one"
+        ]
+      },
+      "right": {
+        "name": "reference domain",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "time"
+        ]
+      }
+    },
+    "participants": [
+      {
+        "id": "subject",
+        "label": "the occurrences"
+      }
+    ],
+    "assumption": "the same time reference is assigned to distinct occurrences",
+    "initial": {
+      "entity": "subject",
+      "state": "separately identifiable"
+    },
+    "relationships": [
+      {
+        "id": "bind-result",
+        "actor": "subject",
+        "action": "share a time window",
+        "requires": {
+          "entity": "subject",
+          "state": "separately identifiable"
+        },
+        "yields": {
+          "entity": "subject",
+          "state": "temporally overlapping without a required common start or duration"
+        }
+      }
+    ],
+    "unresolved": "Joint action and event order within that window remain unresolved."
+  },
+  {
+    "id": "resource-offered-to-recipient",
+    "version": "v0_2",
+    "groundingId": "resource-offered-to-recipient",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "making a resource available",
+    "roleBinding": {
+      "left": {
+        "name": "offered resource",
+        "partOfSpeech": "noun"
+      },
+      "right": {
+        "name": "offeror",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "donor, giver, offeror",
+          "giver",
+          "offeror"
+        ]
+      }
+    },
+    "participants": [
+      {
+        "id": "subject",
+        "label": "the offeror"
+      }
+    ],
+    "assumption": "another participant is in a position to receive or use “{left}”",
+    "initial": {
+      "entity": "subject",
+      "state": "positioned to offer a resource"
+    },
+    "relationships": [
+      {
+        "id": "bind-result",
+        "actor": "subject",
+        "action": "make “{left}” available to another participant",
+        "requires": {
+          "entity": "subject",
+          "state": "positioned to offer a resource"
+        },
+        "yields": {
+          "entity": "subject",
+          "state": "related to a potential recipient through the resource on offer"
+        }
+      }
+    ],
+    "unresolved": "Acceptance, payment and the actual transfer of the resource remain unresolved."
+  },
+  {
+    "id": "date-anchored-by-event",
+    "version": "v0_2",
+    "groundingId": "date-anchored-by-event",
+    "status": "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    "concept": "event as a calendar anchor",
+    "roleBinding": {
+      "left": {
+        "name": "calendar unit",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "day"
+        ]
+      },
+      "right": {
+        "name": "anchoring event",
+        "partOfSpeech": "noun",
+        "glosses": [
+          "birth",
+          "arrival",
+          "departure"
+        ]
+      }
+    },
+    "participants": [
+      {
+        "id": "subject",
+        "label": "the calendar day"
+      }
+    ],
+    "assumption": "the event selects the relevant calendar day",
+    "initial": {
+      "entity": "subject",
+      "state": "available as a time reference"
+    },
+    "relationships": [
+      {
+        "id": "bind-result",
+        "actor": "subject",
+        "action": "be identified by when “{right}” occurs",
+        "requires": {
+          "entity": "subject",
+          "state": "available as a time reference"
+        },
+        "yields": {
+          "entity": "subject",
+          "state": "anchored to the event for identification or commemoration"
+        }
+      }
+    ],
+    "unresolved": "Whether the larger word refers to the original date or a recurring observance remains unresolved."
   }
 ]

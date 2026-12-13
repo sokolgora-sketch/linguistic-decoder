@@ -349,6 +349,37 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.derivativeRoleComparison ? (
+                    <p className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      A {partial.derivativeRoleComparison.assertion.sourceRelationAssertion.assertionScope === "SOURCE_RECORD"
+                        ? "record-level" : "sense-level"} derivative descriptor provisionally supports both roles.
+                      {" "}Contextual applicability and whole-word alignment remain unresolved.
+                      {" "}Kaikki · {partial.derivativeRoleComparison.ownerLocator} · derived[
+                      {partial.derivativeRoleComparison.assertion.sourceRelationAssertion.sourceAssertionOrdinal}] ·{" "}
+                      {partial.derivativeRoleComparison.assertion.entryLocator}.
+                    </p>
+                  ) : null}
+                  {partial.roleBindingComparisons ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Whole-word comparison after role binding</summary>
+                      <p>Functional knowledge record {partial.knowledgeRecordId}.</p>
+                      {partial.roleBindingComparisons.length ? (
+                        <ul>{partial.roleBindingComparisons.map(({ target, lexicalRelations }, index) => (
+                          <li key={index}>{target.gloss} · {target.locator} · {target.senseId ?? "Unknown sense"}.
+                            {" "}Functional alignment remains unresolved.
+                            {lexicalRelations.length ? (
+                              <ul>{lexicalRelations.map(({ component, owner, assertion }, relationIndex) => (
+                                <li key={relationIndex}>Source-reported {assertion.sourceRelationAssertion.assertionScope === "SOURCE_SENSE"
+                                  ? "sense-level" : assertion.sourceRelationAssertion.assertionScope === "SOURCE_RECORD"
+                                    ? "record-level" : "scope-unresolved"} lexical link · {component.form} ·{" "}
+                                  {owner === "COMPONENT" ? component.locator : target.locator} · {assertion.entryLocator}.</li>
+                              ))}</ul>
+                            ) : null}
+                          </li>
+                        ))}</ul>
+                      ) : <p>Whole-word evidence remains unavailable.</p>}
+                    </details>
+                  ) : null}
                   {partial.actionKnowledgeWitness ? (
                     <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
                       <summary>Comparative evidence for the conditional action</summary>

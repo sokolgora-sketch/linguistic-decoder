@@ -578,6 +578,69 @@ comparativePinnedTest("reuses structured action knowledge across independent wor
   }
 }, 40_000);
 
+pinnedTest("binds independent written roles before comparing the whole word and replays the scoped evidence", async () => {
+  const payload = await analyzeNative("UDHËKRYQ");
+  expect(payload.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const bindings = (result: ReturnType<typeof integratedReplay>) =>
+    result?.partialInvestigations?.filter(({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING") ?? [];
+  const before = integratedReplay(payload);
+  const [crossing] = bindings(before);
+  expect(bindings(before)).toHaveLength(1);
+  expect(crossing).toMatchObject({
+    knowledgeRecordId: "path-crossing-configuration", wholeWordStatus: "UNRESOLVED",
+    claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", changedState: expect.stringContaining("junction"),
+    components: [
+      { span: { surface: "UDHË", start: 0, end: 4 }, binding: "EXACT_WRITTEN_FORM",
+        sourceReference: { senseId: "en-udhë-sq-noun-uw2xdFi4" } },
+      { span: { surface: "KRYQ", start: 4, end: 8 }, binding: "EXACT_WRITTEN_FORM",
+        sourceReference: { senseId: "en-kryq-sq-noun-s5hpUrFF" } },
+    ],
+    roleBindingStatus: "COMPATIBLE",
+    roleBindingComparisons: [expect.objectContaining({
+      target: expect.objectContaining({ gloss: "intersection" }), alignment: "UNRESOLVED",
+    })],
+  });
+  expect(integratedReplay(await analyzeNative("UDHËKRYQ"))).toEqual(before);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("meet another path at a crossing");
+  expect(html).toContain("Whole-word comparison after role binding");
+
+  const noTarget = { ...reading.input, sourceSenses: reading.input.sourceSenses.filter(
+    ({ form }: { form: string }) => form !== "udhëkryq",
+  ) };
+  expect(bindings(buildIntegratedFunctionalReasoningV0_1(noTarget, reading.result, {})))
+    .toEqual([{ ...crossing, roleBindingComparisons: [] }]);
+
+  const incompatible = { ...reading.input, sourceSenses: reading.input.sourceSenses.map(
+    (sense: { form: string; gloss: string }) => sense.form === "kryq" ? { ...sense, gloss: "religious emblem" } : sense,
+  ) };
+  expect(bindings(buildIntegratedFunctionalReasoningV0_1(incompatible, reading.result, {}))).toEqual([]);
+  const altered = JSON.parse(JSON.stringify(payload));
+  const optional = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  optional.input.retainedWrittenRoleKnowledge[0].assumption = "an altered condition";
+  expect(bindings(integratedReplay(altered))).toEqual([]);
+  const alteredResult = JSON.parse(JSON.stringify(payload));
+  const row = alteredResult.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+    .result.integratedFunctionalReasoning.partialInvestigations.find(({ operation }: { operation: string }) =>
+      operation === "STRUCTURED_WRITTEN_ROLE_BINDING");
+  row.components[1].sourceReference.senseId = "altered";
+  expect(bindings(integratedReplay(alteredResult))).toEqual([]);
+}, 40_000);
+
+pinnedTest("retains the independently discovered component and local gap in a data-only role operation", async () => {
+  const payload = await analyzeNative("DITËLINDJE");
+  const rows = integratedReplay(payload)?.partialInvestigations ?? [];
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+    operation: "STRUCTURED_WRITTEN_ROLE_BINDING", knowledgeRecordId: "date-anchored-by-event",
+    components: [
+      expect.objectContaining({ span: expect.objectContaining({ surface: "DITË" }) }),
+      expect.objectContaining({ span: expect.objectContaining({ surface: "LINDJE" }) }),
+    ],
+    wholeWordStatus: "UNRESOLVED",
+  })]));
+}, 40_000);
+
 comparativePinnedTest("keeps incidental overlap outside structured action knowledge", async () => {
   const payload = await analyzeNative("THELLOJ");
   const rows = integratedReplay(payload)?.partialInvestigations ?? [];
@@ -967,4 +1030,204 @@ pinnedTest.each([
   alternative.nativeUsage.exampleOrdinal = 7;
   expect(adaptAnalysisToTelemetryVM(body).motivationDiscoveryV0_2?.value?.albanianLexicalReading
     ?.generalizedFunctionalDiscovery).toBeUndefined();
+}, 40_000);
+
+pinnedTest("uses sense-owned quantity evidence while retaining plausible unresolved roles", async () => {
+  const payload = await analyzeNative("SHUMËNGJYRËSH");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const bindings = (result: ReturnType<typeof integratedReplay>) =>
+    result?.partialInvestigations?.filter(({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING") ?? [];
+  const rows = bindings(integratedReplay(payload));
+  expect(rows).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      roleBindingStatus: "COMPATIBLE", changedState: expect.stringContaining("several instances of “color”"),
+      components: expect.arrayContaining([expect.objectContaining({
+        sourceMeaning: "color", contributionHypothesis: "Role evidence from this source sense: Colors.",
+      })]),
+    }),
+    expect.objectContaining({
+      roleBindingStatus: "UNKNOWN",
+      interaction: expect.stringContaining("the “complexion” sense fills the counted domain role"),
+      changedState: expect.stringContaining("Conditional relation:"),
+      relationshipIds: ["bind-result"],
+      components: expect.arrayContaining([expect.objectContaining({ sourceMeaning: "complexion" })]),
+    }),
+  ]));
+  expect(bindings(integratedReplay(await analyzeNative("SHUMËNGJYRËSH")))).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("Functional alignment remains unresolved");
+  expect(html).toContain("Applicability of the assumed roles remains unresolved.");
+  expect(html).toContain("Conditional relation:");
+
+  type Input = Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[0];
+  const check = (sourceSenses: Input["sourceSenses"]) =>
+    bindings(buildIntegratedFunctionalReasoningV0_1({ ...reading.input, sourceSenses }, reading.result, {}));
+  const sourceSenses: Input["sourceSenses"] = reading.input.sourceSenses;
+  const withConflict = sourceSenses.map((sense) => sense.form === "ngjyrë" && sense.gloss === "color"
+    ? { ...sense, writtenRoleSourceFeatures: { tags: ["uncountable" as const], topics: [] } } : sense);
+  const conflictRows = check(withConflict);
+  expect(conflictRows).toHaveLength(rows.length - 1);
+  expect(conflictRows.every(({ components }) => components[1]?.sourceMeaning !== "color")).toBe(true);
+  expect(withConflict.find((sense) => sense.gloss === "color")?.senseId).toBe("en-ngjyrë-sq-noun-dChNncvM");
+
+  const altered = JSON.parse(JSON.stringify(payload));
+  altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery.input.sourceSenses = withConflict;
+  expect(bindings(integratedReplay(altered)).filter(({ roleBindingStatus }) =>
+    roleBindingStatus === "COMPATIBLE")).toEqual([]);
+
+  const overlappingTarget = check(sourceSenses.map((sense) => sense.form === "shumëngjyrësh"
+    ? { ...sense, gloss: "using color in a metaphor" } : sense));
+  expect(overlappingTarget[0]?.interaction).toBe(rows[0]?.interaction);
+  expect(overlappingTarget[0]?.roleBindingComparisons?.[0]).toMatchObject({
+    target: { gloss: "using color in a metaphor" }, alignment: "UNRESOLVED",
+  });
+}, 40_000);
+
+pinnedTest("composes a conditional offer without promoting offered-resource eligibility", async () => {
+  const payload = await analyzeNative("PUNËDHËNËS");
+  const binding = (result: ReturnType<typeof integratedReplay>) => result?.partialInvestigations?.find(
+    ({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING",
+  );
+  const offer = binding(integratedReplay(payload));
+  expect(offer).toMatchObject({
+    roleBindingStatus: "UNKNOWN", wholeWordStatus: "UNRESOLVED", relationshipIds: ["bind-result"],
+    interaction: expect.stringContaining("the “work; labour; job” sense fills the offered resource role"),
+    changedState: expect.stringContaining("Conditional relation: the offeror may be related to a potential recipient"),
+    components: expect.arrayContaining([expect.objectContaining({ sourceMeaning: "work; labour; job" })]),
+    roleBindingComparisons: expect.arrayContaining([expect.objectContaining({
+      target: expect.objectContaining({ gloss: "employer" }), alignment: "UNRESOLVED",
+    })]),
+  });
+  expect(offer?.interaction).toContain("Acceptance, payment and the actual transfer");
+  expect(binding(integratedReplay(await analyzeNative("PUNËDHËNËS")))).toEqual(offer);
+
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const withoutTarget = {
+    ...recursive.input,
+    sourceSenses: recursive.input.sourceSenses.filter(({ form }: { form: string }) => form !== "punëdhënës"),
+  };
+  expect(binding(buildIntegratedFunctionalReasoningV0_1(withoutTarget, recursive.result, {})))
+    .toEqual({ ...offer, roleBindingComparisons: [] });
+
+  const altered = JSON.parse(JSON.stringify(payload));
+  const alteredRow = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+    .result.integratedFunctionalReasoning.partialInvestigations.find(
+      ({ operation }: { operation: string }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING",
+    );
+  alteredRow.roleBindingStatus = "COMPATIBLE";
+  expect(binding(integratedReplay(altered))).toBeUndefined();
+}, 40_000);
+
+pinnedTest("distinguishes an exposed inflection pointer from an unresolved countable-object reading", async () => {
+  const payload = await analyzeNative("SHUMËGJUHËSH");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([
+    expect.objectContaining({
+      gloss: "indefinite ablative plural of gjuhë", writtenRoleSourceFeatures: expect.objectContaining({
+        tags: expect.arrayContaining(["form-of"]),
+      }),
+    }),
+  ]));
+  const rows = integratedReplay(payload)?.partialInvestigations?.filter(
+    ({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING",
+  ) ?? [];
+  expect(rows.flatMap(({ components }) => components.map(({ sourceMeaning }) => sourceMeaning)))
+    .not.toContain("indefinite ablative plural of gjuhë");
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+    roleBindingStatus: "UNKNOWN", changedState: expect.stringContaining("Conditional relation:"),
+    components: expect.arrayContaining([expect.objectContaining({ sourceMeaning: "bell clapper, clanger, tongue" })]),
+  })]));
+}, 40_000);
+
+pinnedTest("rejects the source-marked uncountable activity before conditional composition", async () => {
+  const payload = await analyzeNative("SHUMËNOT");
+  const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const swimming = "en-not-sq-noun-fdYzrlK8";
+  expect(recursive.input.sourceSenses).toEqual(expect.arrayContaining([expect.objectContaining({
+    senseId: swimming, writtenRoleSourceFeatures: expect.objectContaining({ tags: ["uncountable"] }),
+  })]));
+  const bindings = integratedReplay(payload)?.partialInvestigations?.filter(
+    ({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING",
+  ) ?? [];
+  expect(bindings.length).toBeGreaterThan(0);
+  expect(bindings.flatMap(({ components }) => components.map(({ sourceReference }) => sourceReference?.senseId)))
+    .not.toContain(swimming);
+}, 40_000);
+
+pinnedTest("compares both roles with an owned derivative descriptor after composition even without a whole-word sense", async () => {
+  const payload = await analyzeNative("MITËDHËNËS");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(reading.result.wholeWordSenses).toEqual([]);
+  const roleRows = (result: ReturnType<typeof integratedReplay>) =>
+    result?.partialInvestigations?.filter(({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING") ?? [];
+  const rows = roleRows(integratedReplay(payload));
+  const shoot = rows.find(({ components }) => components[0]?.sourceMeaning === "shoot");
+  const bribe = rows.find(({ components }) => components[0]?.sourceMeaning === "bribe");
+  expect(rows).toHaveLength(2);
+  expect(shoot).toMatchObject({ roleBindingStatus: "UNKNOWN", wholeWordStatus: "UNRESOLVED" });
+  expect(shoot?.derivativeRoleComparison).toBeUndefined();
+  expect(bribe).toMatchObject({
+    roleBindingStatus: "UNKNOWN", wholeWordStatus: "UNRESOLVED", roleBindingComparisons: [],
+    derivativeRoleComparison: {
+      ownerRecordId: "kaikki-albanian-jsonl:word=dh%C3%ABn%C3%ABs:ordinal=1",
+      ownerLocator: "jsonl://word/dh%C3%ABn%C3%ABs/match/1",
+      assertion: {
+        form: "mitëdhënës", relation: "SOURCE_DERIVED_FORM", sourceRelationAssertion: {
+          assertionScope: "SOURCE_RECORD", sourceAssertionOrdinal: 1,
+          sourceSenseId: null, sourceSenseOrdinal: null, sourceSenseIdentityStatus: "NOT_APPLICABLE",
+        },
+      },
+      components: [
+        { senseId: "en-mitë-sq-noun-~OBzJODn" }, { senseId: "en-dhënës-sq-noun-gf6FLXa~" },
+      ],
+    },
+  });
+  expect(reading.input.derivativeRoleComparisons).toEqual([bribe?.derivativeRoleComparison]);
+  expect(JSON.stringify(payload)).not.toContain("bribe giver");
+  expect(roleRows(integratedReplay(await analyzeNative("MITËDHËNËS")))).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("derivative descriptor provisionally supports both roles");
+  expect(html).toContain("shoot");
+  expect(html).toContain("Contextual applicability and whole-word alignment remain unresolved.");
+
+  type Input = Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[0];
+  const base: Input = reading.input;
+  const noWitness = { ...base, derivativeRoleComparisons: undefined };
+  const compare = (descriptor: string, input = noWitness) => roleRows(
+    buildIntegratedFunctionalReasoningV0_1(input, reading.result, { readDerivativeDescriptor: () => descriptor }),
+  );
+  const unchanged = rows.map(({ derivativeRoleComparison: witness, ...row }) => {
+    void witness;
+    return row;
+  });
+  expect(compare("bribe giver")).toEqual(rows);
+  for (const descriptor of ["bribe", "giver", "giver bribe", "bribe maker", "ordinary bribe giver"]) {
+    expect(compare(descriptor)).toEqual(unchanged);
+  }
+  const replaceAssertion = (
+    transform: (relation: Input["sourceSenses"][number]["relatedForms"][number]) =>
+      Input["sourceSenses"][number]["relatedForms"][number],
+  ) => ({
+    ...noWitness,
+    sourceSenses: noWitness.sourceSenses.map((sense) => ({
+      ...sense, relatedForms: sense.relatedForms.map((relation) =>
+        relation.form === "mitëdhënës" ? transform(relation) : relation),
+    })),
+  });
+  expect(compare("bribe giver", replaceAssertion((relation) => ({
+    ...relation, form: "punëdhënës", entryLocator: "jsonl://word/pun%C3%ABdh%C3%ABn%C3%ABs",
+  })))).toEqual(unchanged);
+  expect(compare("bribe giver", replaceAssertion((relation) => ({
+    ...relation, sourceRelationAssertion: { ...relation.sourceRelationAssertion, sourceSenseId: "altered" },
+  })))).toEqual(unchanged);
+
+  for (const change of ["owner", "ordinal", "target"] as const) {
+    const altered = JSON.parse(JSON.stringify(payload));
+    const [retained] = altered.motivationDiscoveryV0_2.albanianLexicalReading
+      .recursiveFunctionalEmbryoDiscovery.input.derivativeRoleComparisons;
+    if (change === "owner") retained.ownerRecordId = "altered";
+    if (change === "ordinal") retained.assertion.sourceRelationAssertion.sourceAssertionOrdinal = 0;
+    if (change === "target") retained.assertion.form = "punëdhënës";
+    expect(roleRows(integratedReplay(altered))).toEqual([shoot]);
+  }
 }, 40_000);
