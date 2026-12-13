@@ -410,7 +410,8 @@ comparativePinnedTest.each([
 pinnedTest("renders separate linked conversation hypotheses and retains the written gap in BASHKËBISEDIM", async () => {
   const payload = await analyzeNative("BASHKËBISEDIM");
   const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
-  const rows = reading.result.integratedFunctionalReasoning.partialInvestigations;
+  const partials = reading.result.integratedFunctionalReasoning.partialInvestigations;
+  const rows = partials.filter(({ operation }: { operation: string }) => operation === "JOINT_PARTICIPATION");
   expect(rows).toHaveLength(2);
   expect(rows).toEqual(expect.arrayContaining([
     expect.objectContaining({
@@ -442,13 +443,95 @@ pinnedTest("renders separate linked conversation hypotheses and retains the writ
   }
   const vm = adaptAnalysisToTelemetryVM(payload);
   expect(vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery
-    ?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(rows);
+    ?.result.integratedFunctionalReasoning?.partialInvestigations).toEqual(partials);
   const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
   expect(html).toContain("record-level (sense alignment unresolved)");
   expect(html).toContain("en-bisedoj-sq-verb-UQfd2DO0");
   expect(html).toContain("Unresolved spans: “IM” [11, 13)");
   reading.relationalPointerEvidence = { actions: "malformed" };
-  expect(integratedReplay(payload)?.partialInvestigations).toEqual(rows);
+  expect(integratedReplay(payload)?.partialInvestigations).toEqual(partials);
+}, 40_000);
+
+comparativePinnedTest("binds reciprocal speech exchange from linked component senses and replays the Instrument reading", async () => {
+  const payload = await analyzeNative("BASHKËBISEDIM");
+  expect(payload.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  const recursive = (value: typeof payload) =>
+    value.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const reading = recursive(payload);
+  const partials = reading.result.integratedFunctionalReasoning.partialInvestigations;
+  const reciprocal = (rows: { operation: string }[]) => rows.filter(({ operation }) => operation === "RECIPROCAL_EXCHANGE");
+  expect(reciprocal(partials)).toEqual([expect.objectContaining({
+    reciprocalExchange: {
+      comparedAction: expect.objectContaining({ senseId: "converse%2:32:00::", locator: "oewn:2025:00966726-v#converse%2:32:00::" }),
+      exchange: expect.objectContaining({ senseId: "conversation%1:10:00::", locator: "oewn:2025:07148409-n#conversation%1:10:00::" }),
+      medium: "speech", content: "views or ideas or information",
+      possibleDirections: [{ from: "A", to: "B" }, { from: "B", to: "A" }],
+      participantIdentities: null, order: null, senseAlignment: null,
+    },
+    linkedActivityEvidence: expect.objectContaining({
+      verb: expect.objectContaining({ senseId: "en-bisedoj-sq-verb-UQfd2DO0" }),
+    }),
+    components: [
+      expect.objectContaining({ span: { surface: "BASHKË", start: 0, end: 6, reductionIds: [] },
+        binding: "EXACT_WRITTEN_FORM", sourceReference: expect.objectContaining({ senseId: "en-bashkë-sq-adv-DCRzTXv1" }) }),
+      expect.objectContaining({ span: { surface: "BISED", start: 6, end: 11, reductionIds: [] },
+        binding: "NEARBY_LEXICAL_PROBE", sourceForm: "bisedë" }),
+    ],
+    unresolvedComponents: [{ span: { surface: "IM", start: 11, end: 13, reductionIds: [] }, meaning: null }],
+    writtenVoices: [{ voice: "A", position: 1 }, { voice: "Ë", position: 5 },
+      { voice: "I", position: 7 }, { voice: "E", position: 9 }, { voice: "I", position: 11 }],
+    changedState: null, claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", wholeWordStatus: "UNRESOLVED",
+  })]);
+  expect(reading.result.wholeWordSenses.map(({ gloss }: { gloss: string }) => gloss)).toEqual(expect.arrayContaining([
+    "gerund of bashkëbisedoj", "colloquy; conference", "final oral examination",
+  ]));
+  expect(integratedReplay(payload)).toMatchObject({
+    userDecisionPosture: "user_decides", automaticInterpretationSelection: "DISABLED",
+    interpretationDecisionPolicy: { multipleInterpretationsMayCoexist: true, interpretationDecisionAuthority: "USER_DECIDES" },
+    partialInvestigations: partials,
+  });
+  expect(integratedReplay(await analyzeNative("BASHKËBISEDIM"))?.partialInvestigations).toEqual(partials);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("participants can exchange views or ideas or information through speech");
+  expect(html).toContain("Who contributes or responds, and in what order, remains unresolved");
+  expect(html).toContain("oewn:2025:07148409-n#conversation%1:10:00::");
+  expect(html).toContain("Unresolved spans: “IM” [11, 13)");
+
+  const legacy = partials.filter(({ operation }: { operation: string }) => operation === "JOINT_PARTICIPATION");
+  const rejectionControls = [
+    (row: typeof reading) => { delete row.input.reciprocalActivityEvidence; },
+    (row: typeof reading) => { row.input.reciprocalActivityEvidence.action.senseId += "-another-sense"; },
+    (row: typeof reading) => { row.input.reciprocalActivityEvidence.comparedAction.gloss = "carry on a monologue"; },
+    (row: typeof reading) => { row.input.reciprocalActivityEvidence.exchange.gloss = "an informal speech"; },
+    (row: typeof reading) => {
+      row.result.integratedFunctionalReasoning.partialInvestigations
+        .find(({ operation }: { operation: string }) => operation === "RECIPROCAL_EXCHANGE").reciprocalExchange.exchange.locator = "altered";
+    },
+  ];
+  for (const mutate of rejectionControls) {
+    const altered = JSON.parse(JSON.stringify(payload));
+    mutate(recursive(altered));
+    expect(integratedReplay(altered)?.partialInvestigations).toEqual(legacy);
+  }
+
+  const temporalOnly = JSON.parse(JSON.stringify(payload));
+  const temporalReading = recursive(temporalOnly);
+  for (const record of temporalReading.partialComponentRecords) {
+    if (record.form === "bashkë") for (const sense of record.senses) {
+      // Preserve the ordinal of the simultaneous sense.
+      if (sense.glosses.includes("together")) sense.glosses = ["at a shared place"];
+    }
+  }
+  expect(integratedReplay(temporalOnly)?.partialInvestigations).toEqual([
+    expect.objectContaining({ interaction: "Participants may converse at the same time. Their activities can remain independent." }),
+  ]);
+}, 40_000);
+
+comparativePinnedTest("preserves joint work without interpreting it as reciprocal exchange", async () => {
+  const payload = await analyzeNative("BASHKËPUNIM");
+  const replay = integratedReplay(payload);
+  expect(replay?.partialInvestigations?.map(({ operation }) => operation)).toEqual(["JOINT_PARTICIPATION", "JOINT_PARTICIPATION"]);
+  expect(replay?.partialInvestigations?.some(({ interaction }) => interaction.includes("coordinate their activities"))).toBe(true);
 }, 40_000);
 
 pinnedTest("investigates attachment from a form pointer while keeping the joint-activity lane separate", async () => {

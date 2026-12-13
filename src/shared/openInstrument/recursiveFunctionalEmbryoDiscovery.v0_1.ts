@@ -100,6 +100,12 @@ const linkedActivityEvidenceSchema = z.object({
 
 export type LinkedActivityEvidenceV0_1 = z.infer<typeof linkedActivityEvidenceSchema>;
 
+const reciprocalActivityEvidenceSchema = z.object({
+  action: generalizedSourceSenseSchemaV0_1,
+  comparedAction: generalizedSourceSenseSchemaV0_1,
+  exchange: generalizedSourceSenseSchemaV0_1,
+}).strict();
+
 const relationalPointerEvidenceSchema = z.object({
   actions: z.array(sourceReferenceSchema).min(1).max(MAX_RECURSIVE_SENSES_PER_FORM_V0_1),
   comparisons: z.array(sourceReferenceSchema).min(1).max(16),
@@ -237,6 +243,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   relatedPropertyActions: z.array(sourceReferenceSchema).max(12).optional().catch(undefined),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
+  reciprocalActivityEvidence: reciprocalActivityEvidenceSchema.optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
   mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
@@ -395,7 +402,9 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
-    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" | "EXPANSION_INSTRUMENT";
+    "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" |
+    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE";
+  reciprocalExchange?: NonNullable<ReturnType<typeof investigateReciprocalExchange>>;
   relatedPropertyBridge?: Readonly<{
     action: RecursiveFunctionalSourceReferenceV0_1;
     target: RecursiveFunctionalSourceReferenceV0_1;
@@ -2979,6 +2988,76 @@ export function composeFunctionalRelationshipsV0_2(value: unknown) {
   return paths;
 }
 
+export function reciprocalActivityEventLemmaV0_1(candidate: GeneralizedSourceSenseV0_1) {
+  if (candidate.family !== "OEWN" || candidate.partOfSpeech !== "verb" || !validReference(candidate)) return undefined;
+  return /^carry on (?:a|an) ([a-z]+)$/iu.exec(candidate.gloss)?.[1];
+}
+
+function reciprocalExchangeContent(exchange: GeneralizedSourceSenseV0_1) {
+  if (exchange.family !== "OEWN" || exchange.partOfSpeech !== "noun" || !validReference(exchange)) return undefined;
+  const [, medium, content] = /^(?:the )?use of ([a-z]+) for (?:informal |formal )?exchange of ([a-z ]+?)(?: etc\.?)?$/iu
+    .exec(exchange.gloss) ?? [];
+  if (medium && content) return { medium, content };
+  return undefined;
+}
+
+export function projectReciprocalActivityEvidenceV0_1(
+  action: RecursiveFunctionalSourceSenseV0_1,
+  comparedActions: readonly GeneralizedSourceSenseV0_1[],
+  exchanges: readonly GeneralizedSourceSenseV0_1[],
+) {
+  const lemmas = generalizedComparisonLemmasV0_1(action.gloss).slice(0, 2);
+  for (const comparedAction of comparedActions) {
+    if (!lemmas.includes(comparedAction.form)) continue;
+    const eventLemma = reciprocalActivityEventLemmaV0_1(comparedAction);
+    if (!eventLemma) continue;
+    const exchange = exchanges.find((candidate) => candidate.form === eventLemma && reciprocalExchangeContent(candidate));
+    if (exchange) return { action: refs([action])[0]!, comparedAction, exchange };
+  }
+  return undefined;
+}
+
+function investigateReciprocalExchange(
+  action: RecursiveFunctionalSourceSenseV0_1, value: unknown,
+) {
+  const parsed = reciprocalActivityEvidenceSchema.safeParse(value);
+  if (!parsed.success || sourceIdentity(parsed.data.action) !== sourceIdentity(action)) return null;
+  const { comparedAction, exchange } = parsed.data;
+  if (!projectReciprocalActivityEvidenceV0_1(action, [comparedAction], [exchange])) return null;
+  const content = reciprocalExchangeContent(exchange);
+  if (!content) return null;
+
+  // These states track the investigation. Neither direction requires an
+  // actual turn, order, identity, or outcome in the activity itself.
+  const evidenceState = (state: string) => ({ entity: "investigation", state });
+  const paths = composeFunctionalRelationshipsV0_2({
+    id: "reciprocal-participant-binding", version: "v0_2", groundingId: exchange.senseId,
+    status: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", concept: "reciprocal exchange",
+    participants: [
+      { id: "A", label: "anonymous participant A" },
+      { id: "B", label: "anonymous participant B" },
+      { id: "investigation", label: "evidence status" },
+    ],
+    assumption: "The comparative exchange sense may apply to the independently reported action.",
+    initial: evidenceState("distinct participants in a joint context"),
+    relationships: [
+      { id: "first-direction", actor: "A", action: "B",
+        requires: evidenceState("distinct participants in a joint context"),
+        yields: evidenceState("one direction represented") },
+      { id: "reverse-direction", actor: "B", action: "A",
+        requires: evidenceState("one direction represented"), yields: evidenceState("both directions possible") },
+    ],
+    unresolved: "Participant identities, order and resulting state remain unresolved.",
+  });
+  const path = paths[0];
+  if (path?.length !== 2) return null;
+  return {
+    ...content, comparedAction, exchange,
+    possibleDirections: path.map(({ actor, action: recipient }) => ({ from: actor, to: recipient })),
+    participantIdentities: null, order: null, senseAlignment: null,
+  };
+}
+
 export function planContextualConsequenceProbesV0_1(
   word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
 ) {
@@ -3230,19 +3309,33 @@ function buildPartialInvestigations(
     binding: normalized(surface) === normalized(record.form) ? "EXACT_WRITTEN_FORM" : "NEARBY_LEXICAL_PROBE",
   });
   const linked = validatedLinkedActivityV0_1(linkedActivityEvidence);
+  let reciprocalPartial: IntegratedFunctionalPartialInvestigationV0_1 | undefined;
   for (const { modifier, activity, temporal, sourceLinked } of
       investigateLocalJointActivityV0_1(input.word, partialComponentRecords, linked?.noun)) {
     const contribution = temporal ? "Relate occasions by time." : "Relate participants through what they do.";
     if (sourceLinked && linked) {
-      add("JOINT_PARTICIPATION", [
+      const linkedComponents = [
         component(modifier, temporal ? "temporal modifier" : "joint modifier", contribution),
         component(activity, "nearby activity noun", `Investigate “${activity.gloss}” through the independently reported action “${linked.verb.gloss}”.`),
-      ], temporal
+      ];
+      const before = results.length;
+      add("JOINT_PARTICIPATION", linkedComponents, temporal
         ? `Participants may ${linked.action} at the same time. Their activities can remain independent.`
         : `Participants may ${linked.action} together and coordinate their contributions to the activity.`,
       null, undefined, undefined, {
         noun: refs([linked.noun])[0]!, assertion: linked.assertion, verb: refs([linked.verb])[0]!,
       });
+      const joint = results[before];
+      if (!temporal && !reciprocalPartial && joint) {
+        const exchange = investigateReciprocalExchange(linked.verb, input.reciprocalActivityEvidence);
+        if (exchange) {
+          const directions = exchange.possibleDirections.map(({ from, to }) => from + " to " + to).join(" or ");
+          reciprocalPartial = { ...joint, operation: "RECIPROCAL_EXCHANGE", reciprocalExchange: exchange,
+            interaction: "If the comparative sense applies, participants can exchange " + exchange.content +
+              " through " + exchange.medium + ". A contribution may go from " + directions +
+              ". Who contributes or responds, and in what order, remains unresolved." };
+        }
+      }
       continue;
     }
     add("JOINT_PARTICIPATION", [
@@ -3479,7 +3572,8 @@ function buildPartialInvestigations(
       }
     }
   }
-  return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values()].slice(0, 24);
+  return [...retained, ...new Map(results.map((row) => [JSON.stringify(row), row])).values(),
+    ...(reciprocalPartial ? [reciprocalPartial] : [])].slice(0, 24);
 }
 
 /** Replays sibling operations, then joins only exact component and whole-word sense identities. */
