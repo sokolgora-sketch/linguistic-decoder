@@ -696,6 +696,137 @@ const integratedReplay = (payload: Awaited<ReturnType<typeof analyzeNative>>) =>
   adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
     ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
 
+const expansionRoles = (result: ReturnType<typeof integratedReplay>) =>
+  result?.partialInvestigations?.filter(({ operation }) => operation === "EXPANSION_ACTION_ROLE") ?? [];
+const pinnedExpansionRoleTest = process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH &&
+  process.env.OPEN_INSTRUMENT_OEWN_2025_ARCHIVE_PATH ? pinnedTest : test.skip;
+
+pinnedExpansionRoleTest("replays separate event and enabling-route roles with exact OEWN endpoints", async () => {
+  const payload = await analyzeNative("DALJE");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const rows = expansionRoles(integratedReplay(payload));
+  expect(rows.map(({ expansionActionRole }) => expansionActionRole?.role)).toEqual(["EVENT", "MEANS"]);
+  for (const [i, field, endpoint] of [[0, "event", "exit%1:04:00::"], [1, "by_means_of", "exit%1:06:00::"]] as const) {
+    expect(rows[i]).toMatchObject({
+      changedState: null, wholeWordStatus: "UNRESOLVED",
+      components: [{ span: { surface: "DAL", start: 0, end: 3 }, sourceReference: { senseId: "en-dal-sq-verb-j4pGJz4o" } }],
+      unresolvedComponents: [{ span: { surface: "JE" }, meaning: null }],
+      expansionActionRole: {
+        relation: { field, ownerSenseId: "exit%2:38:00::", endpointSenseId: endpoint, ordinal: 0 },
+        comparativeAction: { recordId: "02019450-v", senseId: "exit%2:38:00::" },
+        comparison: { senseId: endpoint }, senseAlignment: null,
+      },
+    });
+  }
+  expect(expansionRoles(integratedReplay(await analyzeNative("DALJE")))).toEqual(rows);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("This reading concerns what happens when the action occurs.");
+  expect(html).toContain("The route permits that movement even if nobody exits.");
+  expect(html).toContain("oewn:2025:02019450-v#exit%2:38:00::");
+
+  type Input = Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[0];
+  const input: Input = reading.input;
+  const recompute = (evidence: Input["expansionRoleEvidence"]) => expansionRoles(
+    buildIntegratedFunctionalReasoningV0_1({ ...input, expansionRoleEvidence: evidence }, reading.result, {}),
+  );
+  const noComparison = recompute(undefined);
+  expect(noComparison.map(({ expansionActionRole }) => expansionActionRole?.role)).toEqual(["EVENT", "MEANS"]);
+  expect(noComparison.every(({ expansionActionRole }) => expansionActionRole?.relation === null)).toBe(true);
+  const evidence = input.expansionRoleEvidence!;
+  for (const altered of [{ ownerSenseId: "exit%2:33:00::" }, { endpointSenseId: "exit%1:04:00::" }]) {
+    const relations = evidence.relations.map((relation) =>
+      relation.field === "by_means_of" ? { ...relation, ...altered } : relation);
+    expect(recompute({ ...evidence, relations })[1]?.expansionActionRole?.relation).toBeNull();
+    const replay = JSON.parse(JSON.stringify(payload));
+    replay.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+      .input.expansionRoleEvidence.relations = relations;
+    expect(expansionRoles(integratedReplay(replay))).toEqual([rows[0]]);
+  }
+}, 40_000);
+
+pinnedExpansionRoleTest("expresses the written path as a means using one expansion sense", async () => {
+  const payload = await analyzeNative("RRUGËDALJE");
+  const rows = expansionRoles(integratedReplay(payload));
+  expect(rows).toHaveLength(1);
+  expect(rows[0]).toMatchObject({
+    interaction: expect.stringContaining("“RRUGË” may supply the traversable route"),
+    components: [
+      expect.objectContaining({ span: expect.objectContaining({ surface: "RRUGË", start: 0, end: 5 }) }),
+      expect.objectContaining({ span: expect.objectContaining({ surface: "DAL", start: 5, end: 8 }) }),
+    ],
+    expansionActionRole: { role: "MEANS", expansion: { form: "rrugëdalje", senseId: "03303965-n" },
+      senseAlignment: null },
+  });
+  const controls = integratedReplay(await analyzeNative("NDARJE"));
+  expect(expansionRoles(controls)).toEqual([]);
+  expect(controls?.partialInvestigations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ operation: "SEPARATIVE_EVENT_TO_STATE" }),
+  ]));
+}, 40_000);
+
+pinnedExpansionRoleTest("keeps the vent affordance separate from opening occurrence and causation", async () => {
+  const payload = await analyzeNative("HAPJE");
+  const result = integratedReplay(payload);
+  const rows = expansionRoles(result);
+  expect(rows.map(({ expansionActionRole }) => expansionActionRole?.role)).toEqual(["EVENT", "MEANS"]);
+  expect(rows[0]).toMatchObject({
+    expansionActionRole: {
+      expansion: { senseId: "en-hapje-sq-noun-Kz~fBcTd" },
+      comparison: null, comparativeAction: null, relation: null, senseAlignment: null,
+    },
+    changedState: null,
+  });
+  expect(rows[1]).toMatchObject({
+    components: [{ span: { surface: "HAP", end: 3 }, sourceReference: { senseId: "en-hap-sq-verb-nJHqs-jy" } }],
+    expansionActionRole: {
+      expansion: { senseId: "en-hapje-sq-noun-qn~4L0k1" },
+      comparison: { senseId: "vent%1:06:00::" }, comparativeAction: null, relation: null, senseAlignment: null,
+    },
+    changedState: null,
+    unresolvedComponents: [{ span: { surface: "JE" }, meaning: null }],
+  });
+  expect(result?.partialInvestigations).toEqual(expect.arrayContaining([
+    expect.objectContaining({ operation: "ACQUIRED_CAUSAL_ROLE" }),
+  ]));
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("relevant to the retained action “to open”");
+  expect(html).toContain("The passage may exist without anything passing through it.");
+  expect(html).toContain("oewn:2025:04533536-n#vent%1:06:00::");
+  expect(expansionRoles(integratedReplay(await analyzeNative("HAPJE")))).toEqual(rows);
+
+  type Input = Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[0];
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const input: Input = reading.input;
+  const recompute = (sourceSenses: Input["sourceSenses"]) => expansionRoles(
+    buildIntegratedFunctionalReasoningV0_1({ ...input, sourceSenses }, reading.result, {}),
+  );
+  const unrelatedState = input.sourceSenses.map((sense) =>
+    sense.senseId === "00383390-n" ? { ...sense, gloss: "të bëhesh i ftohtë" } : sense);
+  expect(recompute(unrelatedState)).toEqual(rows);
+  const withoutActionLink = unrelatedState.map((sense) => sense.form === "hap" || sense.form === "hapje"
+    ? { ...sense, relatedForms: [] } : sense);
+  expect(recompute(withoutActionLink).map(({ expansionActionRole }) => expansionActionRole?.role)).toEqual(["MEANS"]);
+
+  // Synthetic non-opening sense pair with the same independent passage affordance.
+  const nonOpening = input.sourceSenses.map((sense) => {
+    if (sense.senseId === "en-hap-sq-verb-nJHqs-jy") {
+      return { ...sense, senseId: "fixture-cut-action", gloss: "to cut" };
+    }
+    if (sense.senseId === "en-hapje-sq-noun-Kz~fBcTd") {
+      return { ...sense, senseId: "fixture-cutting-event", gloss: "cutting" };
+    }
+    return sense;
+  });
+  const means = recompute(nonOpening).find(({ expansionActionRole }) => expansionActionRole?.role === "MEANS");
+  expect(means).toMatchObject({
+    components: [{ sourceReference: { senseId: "fixture-cut-action", gloss: "to cut" } }],
+    interaction: expect.stringContaining("relevant to the retained action “to cut”"),
+    expansionActionRole: { comparison: { senseId: "vent%1:06:00::" }, senseAlignment: null },
+    changedState: null,
+  });
+  expect(means?.interaction).not.toMatch(/opening action|affected entity/u);
+}, 40_000);
+
 const generatedContinuation = (result: ReturnType<typeof integratedReplay>) =>
   result?.partialInvestigations?.filter(({ knowledgeRecordId }) => knowledgeRecordId === "generated-condition-continuation") ?? [];
 

@@ -285,6 +285,18 @@ type RetainedKnowledge = z.infer<typeof retainedKnowledgeSchema>;
 
 export type ContextualConsequenceV0_1 = z.infer<typeof contextualConsequenceSchema>;
 
+const expansionRoleRelationSchema = z.object({
+  field: z.enum(["event", "by_means_of"]),
+  ownerSenseId: z.string().min(1).max(240),
+  endpointSenseId: z.string().min(1).max(240),
+  ordinal: z.number().int().min(0).max(7),
+}).strict();
+export type ExpansionRoleRelationV0_1 = z.infer<typeof expansionRoleRelationSchema>;
+const expansionRoleEvidenceSchema = z.object({
+  senses: z.array(generalizedSourceSenseSchemaV0_1).max(16),
+  relations: z.array(expansionRoleRelationSchema).max(16),
+}).strict();
+
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   word: z.string().min(4).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
@@ -296,6 +308,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   relatedPropertyActions: z.array(sourceReferenceSchema).max(12).optional().catch(undefined),
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
+  expansionRoleEvidence: expansionRoleEvidenceSchema.optional().catch(undefined),
   reciprocalActivityEvidence: reciprocalActivityEvidenceSchema.optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
@@ -459,7 +472,16 @@ export type IntegratedFunctionalConnectionV0_1 = Readonly<{
 export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
     "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" |
-    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE" | "STRUCTURED_ACTION_KNOWLEDGE" | "STRUCTURED_WRITTEN_ROLE_BINDING";
+    "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE" | "STRUCTURED_ACTION_KNOWLEDGE" | "STRUCTURED_WRITTEN_ROLE_BINDING" |
+    "EXPANSION_ACTION_ROLE";
+  expansionActionRole?: Readonly<{
+    role: "EVENT" | "MEANS";
+    expansion: RecursiveFunctionalSourceReferenceV0_1;
+    comparison: RecursiveFunctionalSourceReferenceV0_1 | null;
+    comparativeAction: RecursiveFunctionalSourceReferenceV0_1 | null;
+    relation: ExpansionRoleRelationV0_1 | null;
+    senseAlignment: null;
+  }>;
   roleBindingStatus?: "COMPATIBLE" | "UNKNOWN";
   derivativeRoleComparison?: DerivativeRoleComparison;
   roleBindingComparisons?: readonly Readonly<{
@@ -3454,6 +3476,120 @@ function matchDerivativeRoleComparison(
   return undefined;
 }
 
+function expansionRoleAnchors(word: string, spans: readonly RecursiveFunctionalSpanV0_1[],
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  const end = [...word].length;
+  return spans.filter((expanded) => expanded.end === end).flatMap((expanded) => {
+    const nouns = meaningReferences(expanded.surface, senses).filter((sense) =>
+      sense.partOfSpeech === "noun" && sense.senseId && validReference(sense));
+    if (!nouns.length) return [];
+    const actions = spans.filter((span) => span.start === expanded.start && span.end < expanded.end)
+      .sort((left, right) => left.end - right.end)
+      .flatMap((span) => meaningReferences(span.surface, senses).filter((sense) =>
+        sense.family === "Kaikki" && sense.partOfSpeech === "verb" && sense.senseId && validReference(sense) &&
+        !sense.participleOf && !sense.alternativeVerbAssertion && comparableActionClauses(sense.gloss).length)
+        .map((action) => ({ span, action })));
+    return actions.length ? [{ expanded, nouns, actions }] : [];
+  });
+}
+
+export function planExpansionActionRoleProbesV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  return [...new Set(expansionRoleAnchors(word, spans, senses).flatMap(({ nouns }) =>
+    nouns.filter((sense) => sense.family === "Kaikki" && /^[a-z]{2,32}$/iu.test(sense.gloss.trim()))
+      .map((sense) => sense.gloss.trim().toLowerCase())))].slice(0, 2);
+}
+
+const passageAffordance = /^(?:an? )?(?:opening|hole|path|route|passage|door(?:way)?)\b.{0,30}\b(?:that (?:permits|allows)|for (?:the )?(?:escape|passage) of|where (?:you|one) (?:can|get))\b/iu;
+const nativeRoute = /^(?:shteg|rrugë)\s.{0,70}\bmund të\s/iu;
+
+function investigateExpansionActionRoles(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  type Reference = RecursiveFunctionalSourceReferenceV0_1;
+  type Witness = NonNullable<IntegratedFunctionalPartialInvestigationV0_1["expansionActionRole"]>;
+  const comparisons: readonly Reference[] = (input.expansionRoleEvidence?.senses ?? [])
+    .filter((sense) => sense.family === "OEWN" && validReference(sense));
+  const bySense = new Map(comparisons.map((sense) => [sense.senseId, sense]));
+  if (bySense.size !== comparisons.length) return [];
+  const relations = (input.expansionRoleEvidence?.relations ?? []).flatMap((relation) => {
+    const owner = bySense.get(relation.ownerSenseId);
+    const endpoint = bySense.get(relation.endpointSenseId);
+    return owner?.partOfSpeech === "verb" && endpoint?.partOfSpeech === "noun"
+      ? [{ relation, owner, endpoint }] : [];
+  });
+  const whole = meaningReferences(input.word, input.sourceSenses);
+  const findings: { components: IntegratedFunctionalPartialInvestigationV0_1["components"];
+    interaction: string; witness: Witness }[] = [];
+  const bound = (span: RecursiveFunctionalSpanV0_1, sense: RecursiveFunctionalSourceSenseV0_1, role: string) => ({
+    span, role, sourceForm: sense.form, sourceMeaning: sense.gloss, sourceReference: exactSourceReference(sense),
+    sourceStatus: "SOURCE_REPORTED" as const, binding: "EXACT_WRITTEN_FORM" as const,
+    evidenceReference: sense.locator, contributionHypothesis: null,
+  });
+  for (const { expanded, nouns, actions } of expansionRoleAnchors(input.word, input.spans, input.sourceSenses)) {
+    for (const { span, action } of actions) {
+      const clauses = comparableActionClauses(action.gloss);
+      const outward = /\b(?:go|move|get) out\b/iu.test(action.gloss);
+      const candidates = relations.filter(({ owner }) => clauses.includes("to " + owner.form) &&
+        (!outward || /\b(?:go|move|get) out\b/iu.test(owner.gloss)));
+      // Keep the role relation attached to the verb sense that owns it.
+      const event = candidates.find(({ relation, endpoint }) => relation.field === "event" &&
+        comparativeEventPredicate(endpoint.gloss));
+      const means = candidates.find(({ relation, endpoint }) => relation.field === "by_means_of" &&
+        passageAffordance.test(endpoint.gloss));
+      const eventNoun = nouns.find((noun) => {
+        if (noun.family !== "Kaikki" || !/^[a-z]+$/iu.test(noun.gloss.trim())) return false;
+        const result = inferTransformation(action, noun, [], [], [], expanded.start === 0);
+        return result?.label === COMPARATIVE_ACTION_EVENT ||
+          result?.label === "an action is expressed as an event, process, or result";
+      });
+      if (!eventNoun && !event && !means) continue;
+      const carrier = nouns.find((noun) => noun.family === "AlbaNet" && nativeRoute.test(noun.gloss));
+      const nativeEvent = outward ? nouns.find((noun) => noun.family === "AlbaNet" &&
+        /^veprimi\b.{0,60}\bjashtë(?!\p{L})/iu.test(noun.gloss)) : undefined;
+      // A verified lexical link can nominate an occurrence for investigation.
+      // It does not bind a separate state definition to the selected action.
+      const linkedEvent = !outward && eventNoun && relationEvidenceForPair(action, eventNoun)
+        .some(({ relation }) => relation === "SOURCE_DERIVED_FORM");
+      const motion = outward ? " In the outward reading, the same mover goes from inside the place to outside it." : "";
+      if (expanded.start === 0 && eventNoun && (event || nativeEvent || linkedEvent) &&
+          !findings.some(({ witness }) => witness.role === "EVENT")) {
+        const expansion = nativeEvent ?? eventNoun;
+        findings.push({ components: [bound(span, action, "retained action")],
+          interaction: `Event hypothesis: “${eventNoun.form}” may name an occurrence of “${action.gloss}”.${motion} This reading concerns what happens when the action occurs. Exact sense alignment remains unresolved.`,
+          witness: { role: "EVENT", expansion: exactSourceReference(expansion), comparison: event?.endpoint ?? null,
+            comparativeAction: event?.owner ?? null, relation: event?.relation ?? null, senseAlignment: null } });
+      }
+      if (findings.some(({ witness }) => witness.role === "MEANS")) continue;
+      const route = carrier && outward ? carrier : undefined;
+      const affordance = eventNoun && comparisons.find((sense) => sense.partOfSpeech === "noun" &&
+        passageAffordance.test(sense.gloss) && nouns.some((noun) =>
+          noun.family === "Kaikki" && normalized(noun.gloss) === sense.form && noun !== eventNoun));
+      const lexicalMeans = affordance && nouns.find((noun) => noun.family === "Kaikki" && normalized(noun.gloss) === affordance.form);
+      const roleNoun = route ?? lexicalMeans;
+      if (!roleNoun) continue;
+      const prefix = expanded.start === 0 ? undefined :
+        input.spans.find((part) => part.start === 0 && part.end === expanded.start);
+      const shared = prefix && whole.find((sense) => sense.family === roleNoun.family && sense.senseId === roleNoun.senseId);
+      const routeComponent = prefix && shared && meaningReferences(prefix.surface, input.sourceSenses).find((sense) =>
+        sense.family === "Kaikki" && sense.partOfSpeech === "noun" && validReference(sense) &&
+        /^(?:path|route|road(?:, street)?)$/iu.test(sense.gloss));
+      if (expanded.start !== 0 && (!routeComponent || !route || !prefix)) continue;
+      const components = [bound(span, action, "retained action")];
+      if (prefix && routeComponent) components.unshift(bound(prefix, routeComponent, "traversable means"));
+      const interaction = route
+        ? `Means hypothesis: ${routeComponent ? `“${prefix!.surface}” may supply the traversable route` : "A route may provide a way"} for the mover to go from inside the place to outside it. The route permits that movement even if nobody exits. The mover, place and exact sense alignment remain unresolved.`
+        : `Means hypothesis: the source compares this noun with “${affordance!.gloss}”. If that passage is relevant to the retained action “${action.gloss}”, its possible role is to let something through. The passage may exist without anything passing through it. Exact action-sense alignment remains unresolved.`;
+      findings.push({ components, interaction,
+        witness: { role: "MEANS", expansion: exactSourceReference(shared ?? roleNoun),
+          comparison: route ? means?.endpoint ?? null : affordance || null,
+          comparativeAction: route ? means?.owner ?? null : null,
+          relation: route ? means?.relation ?? null : null, senseAlignment: null } });
+    }
+    if (findings.length >= 2) break;
+  }
+  return findings;
+}
+
 function investigateConditionContinuation(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const length = [...input.word].length;
   const exactSenses = (form: string) => meaningReferences(form, input.sourceSenses)
@@ -3984,6 +4120,20 @@ function buildPartialInvestigations(
       }));
       results[before] = { ...results[before], knowledgeRecordId: record.id, relationshipIds: [step.id],
         roleBindingStatus: "UNKNOWN", roleBindingComparisons };
+    }
+  }
+  if (existingRows.length + results.length < 24) {
+    for (const { components, interaction, witness } of investigateExpansionActionRoles(input)) {
+      if (existingRows.length + results.length === 24) break;
+      const before = results.length;
+      const { expansion, comparison, comparativeAction, relation } = witness;
+      const grounding = [`Expansion sense: ${expansion.locator} · ${expansion.senseId}.`,
+        ...(comparison ? [`Comparative sense: ${comparison.locator}.`] : []),
+        ...(comparativeAction && relation
+          ? [`Source relation: ${comparativeAction.locator} · ${relation.field}[${relation.ordinal}].`] : [])].join(" ");
+      add("EXPANSION_ACTION_ROLE", components.map((component) => component.role === "retained action"
+        ? { ...component, contributionHypothesis: grounding } : component), interaction, null);
+      if (results[before]) results[before] = { ...results[before], expansionActionRole: witness };
     }
   }
   return [...existingRows, ...results].slice(0, 24);
