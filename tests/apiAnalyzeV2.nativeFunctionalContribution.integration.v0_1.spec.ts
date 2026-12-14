@@ -696,6 +696,75 @@ const integratedReplay = (payload: Awaited<ReturnType<typeof analyzeNative>>) =>
   adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
     ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
 
+const generatedContinuation = (result: ReturnType<typeof integratedReplay>) =>
+  result?.partialInvestigations?.filter(({ knowledgeRecordId }) => knowledgeRecordId === "generated-condition-continuation") ?? [];
+
+const pinnedAlbaNetTest = process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH ? pinnedTest : test.skip;
+pinnedAlbaNetTest("binds an adjective to a source condition slot and replays the conditional continuity", async () => {
+  const payload = await analyzeNative("MIRËMBAJTJE");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const rows = generatedContinuation(integratedReplay(payload));
+  expect(rows).toEqual([expect.objectContaining({
+    roleBindingStatus: "UNKNOWN",
+    relationshipIds: ["retain-condition-through-action"],
+    wholeWordStatus: "UNRESOLVED",
+    changedState: null,
+    components: [
+      expect.objectContaining({
+        span: { surface: "MIRË", start: 0, end: 4, reductionIds: [] },
+        sourceReference: expect.objectContaining({ senseId: "en-mirë-sq-adj-dw5gdiTW", gloss: "good" }),
+        contributionHypothesis: expect.stringContaining("en-mirë-sq-adv-p3Irdl0V"),
+      }),
+      expect.objectContaining({
+        span: { surface: "MBAJ", start: 4, end: 8, reductionIds: [] },
+        sourceReference: expect.objectContaining({ senseId: "02681795-v", family: "AlbaNet" }),
+        contributionHypothesis: expect.stringContaining("jsonl://word/mbaj/match/0 · derived[1]"),
+      }),
+    ],
+    unresolvedComponents: [{ span: { surface: "TJE", start: 8, end: 11, reductionIds: [] }, meaning: null }],
+  })]);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("The same entity may remain in the same condition throughout the action and afterward.");
+  expect(html).toContain("A separate manner hypothesis is performing an activity");
+  expect(html).toContain("en-mbajtje-sq-noun-jiIBJEAd");
+  expect(generatedContinuation(integratedReplay(await analyzeNative("MIRËMBAJTJE")))).toEqual(rows);
+
+  type Input = Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[0];
+  const input: Input = reading.input;
+  const recompute = (sourceSenses: Input["sourceSenses"]) => generatedContinuation(
+    buildIntegratedFunctionalReasoningV0_1({ ...input, sourceSenses }, reading.result, {}),
+  );
+  expect(recompute(input.sourceSenses.filter(({ form }) => form !== "mirëmbajtje")))
+    .toEqual([{ ...rows[0], roleBindingComparisons: [] }]);
+  expect(recompute(input.sourceSenses.filter(({ senseId }) => senseId !== "en-mirë-sq-adj-dw5gdiTW"))).toEqual([]);
+  for (const gloss of ["mbaj në pronësi", "e bëj më të mirë"]) {
+    expect(recompute(input.sourceSenses.map((sense) =>
+      sense.senseId === "02681795-v" ? { ...sense, gloss } : sense))).toEqual([]);
+  }
+  expect(recompute(input.sourceSenses.map((sense) => sense.form === "mbaj"
+    ? { ...sense, relatedForms: sense.relatedForms.filter(({ form }) => form !== "mbajtje") } : sense))).toEqual([]);
+
+  for (const altered of [{ senseId: "02684924-v" }, { gloss: "mbaj në pronësi" }]) {
+    const replay = JSON.parse(JSON.stringify(payload));
+    const supplied = replay.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+      .result.integratedFunctionalReasoning.partialInvestigations.find(
+        ({ knowledgeRecordId }: { knowledgeRecordId: string }) => knowledgeRecordId === "generated-condition-continuation",
+      );
+    Object.assign(supplied.components[1].sourceReference, altered);
+    expect(generatedContinuation(integratedReplay(replay))).toEqual([]);
+  }
+}, 40_000);
+
+pinnedAlbaNetTest("keeps unsupported preservation and existing separative reasoning distinct", async () => {
+  const preservation = integratedReplay(await analyzeNative("RUAJTJE"));
+  expect(generatedContinuation(preservation)).toEqual([]);
+  const separation = integratedReplay(await analyzeNative("NDARJE"));
+  expect(generatedContinuation(separation)).toEqual([]);
+  expect(separation?.partialInvestigations).toEqual(expect.arrayContaining([expect.objectContaining({
+    operation: "SEPARATIVE_EVENT_TO_STATE", components: [expect.objectContaining({ span: expect.objectContaining({ surface: "DA" }) })],
+  })]));
+}, 40_000);
+
 pinnedTest("renders spatial placement and rejects altered replay provenance while preserving the legacy result", async () => {
   const payload = await analyzeNative("NËNVIZOJ");
   const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
