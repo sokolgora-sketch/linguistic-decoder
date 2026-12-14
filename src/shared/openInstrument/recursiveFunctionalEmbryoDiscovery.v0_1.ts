@@ -3454,6 +3454,70 @@ function matchDerivativeRoleComparison(
   return undefined;
 }
 
+function investigateConditionContinuation(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const length = [...input.word].length;
+  const exactSenses = (form: string) => meaningReferences(form, input.sourceSenses)
+    .filter((sense) => sense.senseId && validReference(sense));
+  for (const expanded of input.spans) {
+    if (expanded.start === 0 || expanded.end !== length) continue;
+    const carrier = exactSenses(expanded.surface).find((sense) =>
+      partOfSpeechClass(sense.partOfSpeech) === "noun" &&
+      /^(?:keeping|maintenance|preservation|retention)$/iu.test(sense.gloss.trim()));
+    if (!carrier) continue;
+    const prefix = input.spans.find((span) => span.start === 0 && span.end === expanded.start);
+    if (!prefix) continue;
+    const modifiers = exactSenses(prefix.surface);
+    const property = modifiers.find((sense) => partOfSpeechClass(sense.partOfSpeech) === "adj" &&
+      /^[\p{L}-]+(?: [\p{L}-]+){0,2}$/u.test(sense.gloss) && !/\b(?:form|participle) of\b/iu.test(sense.gloss));
+    if (!property) continue;
+    for (const span of input.spans) {
+      if (span.start !== expanded.start || span.end >= expanded.end) continue;
+      const actions = exactSenses(span.surface).filter((sense) =>
+        partOfSpeechClass(sense.partOfSpeech) === "verb" && !sense.participleOf && !sense.alternativeVerbAssertion);
+      // The construction describes keeping an affected entity in an unspecified condition.
+      // A possession, storage or improvement sense cannot supply that open condition.
+      const action = actions.find((sense) => sense.family === "AlbaNet" &&
+        /^(?:mbaj|mban|ruaj|ruan) n[eë] nj[eë] gjendje t[eë] caktuar(?:\s*,\s*pozicion ose aktivitet)?\.?$/iu.test(sense.gloss.trim()));
+      if (!action) continue;
+      const relation = actions.flatMap((owner) => relationEvidenceForPair(owner, carrier)).find((link) =>
+        normalized(link.sourceForm) === normalized(action.form) &&
+        normalized(link.targetForm) === normalized(carrier.form) &&
+        link.relation === "SOURCE_DERIVED_FORM" && link.assertionScope === "SOURCE_RECORD");
+      if (!relation) continue;
+
+      const condition = `the condition described as “${property.gloss}”`;
+      const initial = { entity: "affected_entity", state: `in ${condition} at entry` };
+      // The hypothesis adds an interval claim to the entry condition. Both
+      // assertions concern the same entity and property.
+      const relationship = {
+        id: "retain-condition-through-action",
+        actor: "actor",
+        action: `keep an affected entity in ${condition}`,
+        requires: initial,
+        yields: { entity: initial.entity, state: "in the same condition throughout the action and afterward" },
+      };
+      const record = {
+        id: "generated-condition-continuation",
+        version: "v0_2",
+        groundingId: action.senseId,
+        status: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        concept: "condition continuation",
+        participants: [{ id: relationship.actor, label: "An unspecified actor" },
+          { id: initial.entity, label: "An affected entity" }],
+        assumption: `the adjectival sense specifies the condition and the “${carrier.gloss}” expansion carries this action`,
+        initial,
+        relationships: [relationship],
+        unresolved: "The actor, affected entity and alignment of the action and expanded senses remain unresolved.",
+      };
+      const step = composeFunctionalRelationshipsV0_2(record)[0]?.[0];
+      if (!step) continue;
+      const manner = modifiers.find((sense) => sense.partOfSpeech === "adv");
+      return { prefix, property, span, action, carrier, manner, relation, record, step };
+    }
+  }
+  return undefined;
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -3889,6 +3953,37 @@ function buildPartialInvestigations(
           relationshipIds: path.map(({ id }) => id),
         };
       }
+    }
+  }
+  const continuation = existingRows.length + results.length < 24 ? investigateConditionContinuation(input) : undefined;
+  if (continuation) {
+    const { prefix, property, span, action, carrier, manner, relation, record, step } = continuation;
+    const before = results.length;
+    const independentManner = manner
+      ? ` A separate manner hypothesis is performing an activity “${manner.gloss}” (${manner.recordId} · ${manner.locator} · ${manner.senseId}).`
+      : "";
+    add("STRUCTURED_WRITTEN_ROLE_BINDING", [{
+      span: prefix, role: "possible retained condition", sourceForm: property.form, sourceMeaning: property.gloss,
+      sourceReference: exactSourceReference(property), binding: "EXACT_WRITTEN_FORM", sourceStatus: "SOURCE_REPORTED",
+      evidenceReference: property.locator, contributionHypothesis: `The property may fill the action’s open condition slot.${independentManner}`,
+    }, {
+      span, role: "condition-continuation action", sourceForm: action.form, sourceMeaning: action.gloss,
+      sourceReference: exactSourceReference(action), binding: "EXACT_WRITTEN_FORM", sourceStatus: "SOURCE_REPORTED",
+      evidenceReference: action.locator, contributionHypothesis: `The noun “${carrier.form}” supplies “${carrier.gloss}” (${carrier.recordId} · ${carrier.locator} · ${carrier.senseId}). Kaikki reports the lexical expansion at record level (${relation.sourceRecordId} · ${relation.sourceLocator} · derived[${relation.sourceAssertionOrdinal}] → ${relation.targetLocator}).`,
+    }], `If ${record.assumption} and the affected entity already has that condition at entry, an unspecified actor can ${step.action}. The same entity may remain ${step.yields.state}. ${record.unresolved}`,
+    null);
+    if (results[before]) {
+      // Compare target senses after construction. A lexical expansion is still
+      // evidence of a source relationship, with whole-word alignment unresolved.
+      const roleBindingComparisons = wholeSenses.slice(0, 8).map((sense) => ({
+        target: exactSourceReference(sense),
+        alignment: "UNRESOLVED" as const,
+        lexicalRelations: carrier.relatedForms.filter((assertion) =>
+          normalized(assertion.form) === normalized(sense.form) && relatedAssertionIsWellFormed(carrier, assertion))
+          .slice(0, 4).map((assertion) => ({ component: exactSourceReference(carrier), owner: "COMPONENT" as const, assertion })),
+      }));
+      results[before] = { ...results[before], knowledgeRecordId: record.id, relationshipIds: [step.id],
+        roleBindingStatus: "UNKNOWN", roleBindingComparisons };
     }
   }
   return [...existingRows, ...results].slice(0, 24);
