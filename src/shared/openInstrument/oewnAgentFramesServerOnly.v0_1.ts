@@ -1,5 +1,5 @@
 import { bindAcquiredCausalRoleV0_1, type AcquiredCausalEvidenceV0_1, type CausalCrosswalkV0_1 } from "./acquiredFunctionalRelationship.v0_1";
-import type { ContextualConsequenceV0_1 } from "./recursiveFunctionalEmbryoDiscovery.v0_1";
+import type { ContextualConsequenceV0_1, ExpansionRoleRelationV0_1 } from "./recursiveFunctionalEmbryoDiscovery.v0_1";
 import { createHash } from "node:crypto";
 import { readFile, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
@@ -37,7 +37,7 @@ export async function resolveOewnArchivePathServerOnlyV0_1(): Promise<string | n
   return result.status === "MATERIALIZED" ? result.sourcePath : null;
 }
 
-type VerbSense = { id: string; synset: string; sent?: string[]; subcat?: string[] };
+type VerbSense = { id: string; synset: string; sent?: string[]; subcat?: string[]; event?: string[]; by_means_of?: string[] };
 type LexicalEntries = Record<string, {
   n?: { sense?: { id: string; synset: string }[] };
   v?: { sense?: VerbSense[]; form?: string[] };
@@ -50,6 +50,7 @@ type OewnDefinitionComparisons = Readonly<{
   senses: GeneralizedSourceSenseV0_1[];
   capped: boolean;
   contextualConsequences?: ContextualConsequenceV0_1[];
+  expansionRoleRelations?: ExpansionRoleRelationV0_1[];
 }>;
 export type OewnVerbFormV0_1 = Readonly<{
   family: "OEWN";
@@ -235,7 +236,20 @@ async function openFrameLookup(path: string): Promise<OewnLookups | null> {
             ? parents.map((parent) => ({ child: source, parent })) : [{ child: source }]).slice(0, 16 - contextualConsequences.length));
         }
       }
-      return { senses: results, capped, ...(contextualConsequences.length ? { contextualConsequences } : {}) };
+      // Project only endpoints in this bounded comparison read. Neither a
+      // spelling match nor a newly queried endpoint can replace the sense key.
+      const nounIds = new Set(results.filter(({ partOfSpeech }) => partOfSpeech === "noun").map(({ senseId }) => senseId));
+      const verbIds = new Set(results.filter(({ partOfSpeech }) => partOfSpeech === "verb").map(({ senseId }) => senseId));
+      const expansionRoleRelations = entries.flat().flatMap((entry) => {
+        if (entry.pos !== "v" || !verbIds.has(entry.id)) return [];
+        const sense: VerbSense = entry;
+        return (["event", "by_means_of"] as const).flatMap((field) =>
+          (sense[field] ?? []).slice(0, 8).flatMap((endpointSenseId, ordinal) => nounIds.has(endpointSenseId) ? [{
+            field, ownerSenseId: sense.id, endpointSenseId, ordinal,
+          }] : []));
+      }).slice(0, 16);
+      return { senses: results, capped, ...(contextualConsequences.length ? { contextualConsequences } : {}),
+        ...(expansionRoleRelations.length ? { expansionRoleRelations } : {}) };
     };
     let mappedVerbCategories: Promise<Map<string, DefinitionSynsets | undefined>> | undefined;
     const loadMappedVerbCategories = () => mappedVerbCategories ??= (async () => {
