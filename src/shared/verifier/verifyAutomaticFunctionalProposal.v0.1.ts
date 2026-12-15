@@ -2,6 +2,7 @@ import {
   buildAutomaticFunctionalProposalContextV0_1,
   type AutomaticFunctionalProposalResultV0_1,
   type FunctionalCandidateProposalV0_1,
+  type FunctionalProposalEnvelopeV0_1,
 } from "@/shared/orchestrator/automaticFunctionalCandidateProposal.v0.1";
 import {
   extractSevenVowelsFromString,
@@ -449,7 +450,7 @@ function buildPromotedProposedCandidate(
   args: {
     word: string;
     proposalIndex: number;
-    provider: string;
+    provider: string | null;
     candidate:
       FunctionalCandidateProposalV0_1;
     candidateVowelPath: string[];
@@ -516,7 +517,7 @@ function buildPromotedProposedCandidate(
       candidate.candidateExpression,
 
     sourceKind:
-      "automatic_llm_functional_proposal",
+      provider === null ? "subscription_research_functional_proposal" : "automatic_llm_functional_proposal",
     sourceStatus:
       "deterministically_verified_proposed",
     proposalProvider:
@@ -551,7 +552,9 @@ function buildPromotedProposedCandidate(
       null,
 
     sourceNote:
-      "Automatic real-provider functional proposal accepted by the deterministic Slice E proposal verifier. It remains Proposed; no reviewed candidate truth is claimed.",
+      provider === null
+        ? "Subscription research proposal. Exploratory and unreviewed."
+        : "Automatic real-provider functional proposal accepted by the deterministic Slice E proposal verifier. It remains Proposed; no reviewed candidate truth is claimed.",
 
     segmentation: {
       kind:
@@ -578,7 +581,7 @@ function buildPromotedProposedCandidate(
       "not_evaluated",
 
     validationReasons: [
-      "automatic_real_provider_proposal",
+      provider === null ? "subscription_research_proposal" : "automatic_real_provider_proposal",
       "deterministic_proposal_structure_verified",
       "promoted_as_proposed_only",
       ...checks
@@ -671,6 +674,24 @@ export function verifyAutomaticFunctionalProposalV0_1(
     return notApplicable;
   }
 
+  return verifyProposalCandidates(analysis, automaticProposal.proposal, proposalProvider);
+}
+
+// The local research importer establishes packet binding before invoking shared candidate checks.
+export function verifySubscriptionResearchCandidatesV0_1(
+  analysis: unknown,
+  proposal: FunctionalProposalEnvelopeV0_1,
+  evidenceChecks: ReadonlyArray<ReadonlyArray<AutomaticFunctionalProposalVerificationCheckV0_1>>,
+): AutomaticFunctionalProposalVerificationV0_1 {
+  return verifyProposalCandidates(analysis, proposal, null, evidenceChecks);
+}
+
+function verifyProposalCandidates(
+  analysis: unknown,
+  proposal: FunctionalProposalEnvelopeV0_1,
+  provider: string | null,
+  evidenceChecks?: ReadonlyArray<ReadonlyArray<AutomaticFunctionalProposalVerificationCheckV0_1>>,
+): AutomaticFunctionalProposalVerificationV0_1 {
   const root =
     isRecord(analysis)
       ? analysis
@@ -678,9 +699,6 @@ export function verifyAutomaticFunctionalProposalV0_1(
 
   const analysisWord =
     text(root["word"]) ?? "";
-
-  const proposal =
-    automaticProposal.proposal;
 
   const context =
     buildAutomaticFunctionalProposalContextV0_1(
@@ -721,9 +739,7 @@ export function verifyAutomaticFunctionalProposalV0_1(
     );
 
   const seenKeys =
-    existingCandidateKeys(
-      analysis,
-    );
+    provider === null ? new Set<string>() : existingCandidateKeys(analysis);
 
   const results:
     AutomaticFunctionalProposalVerificationCandidateV0_1[] =
@@ -758,13 +774,24 @@ export function verifyAutomaticFunctionalProposalV0_1(
         AutomaticFunctionalProposalVerificationCheckV0_1[] =
           [];
 
-      checks.push(
-        makeCheck(
+      if (provider === null) {
+        const packetChecks = evidenceChecks?.[proposalIndex] ?? [];
+        checks.push(...packetChecks);
+        for (const id of ["EXACT_PACKET_COMPONENT_SPANS", "EXACT_PACKET_SOURCE_REFERENCES"]) {
+          const matches = packetChecks.filter((check) => check.id === id);
+          if (matches.length !== 1) {
+            checks.push(makeCheck("RESEARCH_PACKET_CHECKS_MISSING", false, `Expected exactly one ${id} check`));
+          } else if (matches[0].pass !== true) {
+            checks.push(makeCheck("RESEARCH_PACKET_CHECK_FAILED", false, `${id} did not pass`));
+          }
+        }
+      } else {
+        checks.push(makeCheck(
           "REAL_PROVIDER_PROPOSAL",
           true,
           "proposal came from the explicit openai_compat real-provider lane",
-        ),
-      );
+        ));
+      }
 
       checks.push(
         makeCheck(
@@ -1110,8 +1137,9 @@ export function verifyAutomaticFunctionalProposalV0_1(
         ),
       );
 
-      const key =
-        `${normalizedLanguageKey(
+      const key = provider === null
+        ? JSON.stringify(candidate)
+        : `${normalizedLanguageKey(
           candidate.language,
         )}|${expressionKey(
           candidate.candidateExpression,
@@ -1187,8 +1215,7 @@ export function verifyAutomaticFunctionalProposalV0_1(
           word:
             analysisWord,
           proposalIndex,
-          provider:
-            proposalProvider,
+          provider,
           candidate,
           candidateVowelPath,
           reviewed,
@@ -1266,8 +1293,7 @@ export function verifyAutomaticFunctionalProposalV0_1(
     schemaVersion:
       AUTOMATIC_FUNCTIONAL_PROPOSAL_VERIFICATION_SCHEMA_V0_1,
     status,
-    provider:
-      automaticProposal.provider,
+    provider,
     promotionPolicy:
       "proposed_only",
     acceptedCount:
