@@ -10,6 +10,7 @@ import {
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
+  planContextualReferenceFormsV0_1,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
   planComparativePassiveResultProbesV0_1, planPassiveResultVerbLookupV0_1, projectComparativePassiveResultSensesV0_1,
@@ -1405,5 +1406,70 @@ describe("native Albanian property transformations", () => {
   ] as const)("abstains from a negated, incidental or ambiguous binding for %s", (gloss, bases) => {
     const request = { ...input("BALTOJ", [...bases, target(gloss)]), nativeAlbanianPropertyTransformation: true as const };
     expect(nativeSteps(buildRecursiveFunctionalEmbryoDiscoveryV0_1(request))).toHaveLength(0);
+  });
+});
+
+describe("contextual reference investigation", () => {
+  const partials = (request: RecursiveFunctionalEmbryoDiscoveryInputV0_1) =>
+    buildIntegratedFunctionalReasoningV0_1(request, buildRecursiveFunctionalEmbryoDiscoveryV0_1(request)!, {})
+      .partialInvestigations?.filter(({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING") ?? [];
+
+  test("binds precedence to the independently supported temporal domain without selecting a cutoff", () => {
+    const relation = sourceSense("para", "prep", "before");
+    const account = sourceSense("histori", "noun", "një përshkrim e asaj cfare ka ndodhur ne te shkuarën");
+    const request = input("PARAHISTORI", [relation, account, sourceSense("para", "noun", "money", 1)]);
+    const rows = partials(request);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      changedState: null,
+      wholeWordStatus: "UNRESOLVED",
+      interaction: expect.stringContaining("before the period it describes"),
+      components: [
+        { span: { surface: "PARA" }, sourceReference: { senseId: relation.senseId } },
+        { span: { surface: "HISTORI" }, sourceReference: { senseId: account.senseId } },
+      ],
+    });
+    expect(partials(JSON.parse(JSON.stringify(request)))).toEqual(rows);
+    const unsupported = { ...account, gloss: "a piece of stone" };
+    expect(partials(input("PARAHISTORI", [relation, unsupported]))[0]).toMatchObject({
+      components: [{ sourceForm: "para" }],
+      unresolvedComponents: [{ span: { surface: "HISTORI" }, meaning: null }],
+    });
+  });
+
+  test("nominates the recorded noun lemma without borrowing from a nested dawn verb", () => {
+    const relation = sourceSense("pas", "prep", "after");
+    const written = sourceSense("dite", "noun", "indefinite dative/ablative singular of ditë");
+    const nested = sourceSense("di", "verb", "to dawn (daylight)");
+    const request = input("PASDITE", [relation, written, nested]);
+    expect(planContextualReferenceFormsV0_1(request.word, request.spans, request.sourceSenses)).toEqual(["ditë"]);
+    expect(partials(request)[0]).toMatchObject({
+      components: [{ sourceForm: "pas" }],
+      unresolvedComponents: [{ span: { surface: "DITE" }, meaning: null }],
+    });
+    const rows = partials({ ...request, sourceSenses: [...request.sourceSenses, sourceSense("ditë", "noun", "day")] });
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      components: [
+        { sourceForm: "pas" },
+        { sourceForm: "dite", span: { surface: "DITE" }, contributionHypothesis: expect.stringContaining("independently reported sense “day”") },
+      ],
+      interaction: expect.stringContaining("does not select an edge"),
+    });
+  });
+
+  test("opens a boundary slot without fabricating a reference or treating an interior substring as a modifier", () => {
+    const relation = sourceSense("jashtë", "prep", "outside");
+    const word = "JASHTËZAKONSHËM";
+    const unrelated = sourceSense("zakonshëm", "noun", "a tool", 0);
+    const rows = partials(input(word, [relation, unrelated, sourceSense(word.toLowerCase(), "adj", "unusual")]));
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      interaction: expect.stringContaining("without implying movement"),
+      components: [{ sourceForm: "jashtë" }],
+      unresolvedComponents: [{ span: { surface: "ZAKONSHËM" }, meaning: null }],
+    });
+    expect(partials(input("AJASHTËZAKONSHËM", [relation, unrelated]))).toEqual([]);
   });
 });

@@ -3654,6 +3654,112 @@ function investigateConditionContinuation(input: RecursiveFunctionalEmbryoDiscov
   return undefined;
 }
 
+function relationalReferenceCandidates(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  const points = [...word];
+  const exact = spans.filter(({ surface, start, end }) =>
+    start >= 0 && end > start && end <= points.length && end - start < points.length &&
+    points.slice(start, end).join("") === surface);
+  return exact.filter(({ start }) => start === 0).flatMap((left) => {
+    const right = exact.find(({ start, end }) => start === left.end && end === points.length);
+    if (!right) return [];
+    const seen = new Set<string>();
+    return meaningReferences(left.surface, senses).flatMap((sense) => {
+      if (!sense.senseId || sense.partOfSpeech !== "prep" || !validReference(sense)) return [];
+      const gloss = sense.gloss.trim().toLowerCase();
+      // A spatially ambiguous preposition can supply an exploratory reading.
+      // A temporal reference must be found independently of this lexical cue.
+      if (!/^(?:before|after|out of; outside|outside|beyond)$/u.test(gloss)) return [];
+      const relation: "before" | "after" | "outside" = gloss === "before" || gloss === "after" ? gloss : "outside";
+      if (seen.has(relation)) return [];
+      seen.add(relation);
+      return [{ left, right, sense, relation }];
+    });
+  }).slice(0, 4);
+}
+
+function referenceNouns(span: RecursiveFunctionalSpanV0_1, senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  return meaningReferences(span.surface, senses).filter((sense) =>
+    sense.partOfSpeech === "noun" && !!sense.senseId && validReference(sense));
+}
+
+function referenceInflectionLemma(sense: RecursiveFunctionalSourceSenseV0_1) {
+  return sense.family === "Kaikki" &&
+    /\b(?:dative|ablative|genitive)(?:\/[\p{L}]+)* singular of ([\p{L}-]+)$/iu.exec(sense.gloss)?.[1] || null;
+}
+
+/** Nominate only an independently recorded noun lemma for the complete written reference. */
+export function planContextualReferenceFormsV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  return relationalReferenceCandidates(word, spans, senses).flatMap(({ right, relation }) =>
+    relation === "outside" ? [] : referenceNouns(right, senses).flatMap((sense) => {
+      const lemma = referenceInflectionLemma(sense);
+      return lemma && normalized(lemma) !== normalized(word) ? [normalized(lemma)] : [];
+    })).slice(0, 2);
+}
+
+function referenceScope(
+  sense: RecursiveFunctionalSourceSenseV0_1, relation: "before" | "after" | "outside",
+) {
+  const definition = sense.gloss.trim().toLocaleLowerCase("sq-AL");
+  if (relation === "outside") {
+    return /\b(?:boundary|limit|perimeter)\b/u.test(definition) ? "boundary" : null;
+  }
+  // Read the role from the definition, not the target's translation or the
+  // reference noun's spelling. An account and an interval have different edges.
+  if (/\b(?:account|record|description)\b/u.test(definition) && /\b(?:past|events)\b/u.test(definition) ||
+      /\bpërshkrim\b/u.test(definition) && definition.includes("ndodhur") && definition.includes("shkuarën")) return "account";
+  if (/^(?:day|daylight|night|hour|week|month|year|time interval|period of time)$/u.test(definition)) return "interval";
+  if (/^(?:the )?(?:act|event|occurrence) of [\p{L} ]+$/u.test(definition)) return "event";
+  return null;
+}
+
+function investigateContextualReference(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  return relationalReferenceCandidates(input.word, input.spans, input.sourceSenses).flatMap(({ left, right, sense, relation }) => {
+    const anchors = referenceNouns(right, input.sourceSenses).flatMap((owner) => {
+      const lemma = relation === "outside" ? null : referenceInflectionLemma(owner);
+      const meanings = lemma ? meaningReferences(lemma, input.sourceSenses).filter((row) =>
+        row.family === "Kaikki" && row.partOfSpeech === "noun" && !!row.senseId && validReference(row)) : [owner];
+      return meanings.flatMap((meaning) => {
+        const scope = referenceScope(meaning, relation);
+        return scope ? [{ owner, meaning, scope }] : [];
+      });
+    }).slice(0, 2);
+    const role = relation === "outside" ? "possible boundary relation" : "possible temporal relation";
+    const modifier = {
+      span: left, role, sourceForm: sense.form, sourceMeaning: sense.gloss,
+      sourceReference: exactSourceReference(sense), sourceStatus: "SOURCE_REPORTED" as const,
+      binding: "EXACT_WRITTEN_FORM" as const, evidenceReference: sense.locator,
+      contributionHypothesis: relation === "outside" ? "Tests where something falls relative to the limits of a reference."
+        : "Orders something relative to a time reference.",
+    };
+    if (!anchors.length) {
+      const interaction = relation === "outside"
+        ? "The relational component could place something beyond the limits of a reference without implying movement. Which entity or category supplies those limits remains unresolved."
+        : `On the temporal reading, the relational component orders something ${relation} a reference point. It could order two occurrences, or locate an occurrence relative to an interval. The written remainder does not yet supply a supported point or interval for this investigation.`;
+      return [{ components: [modifier], interaction }];
+    }
+    return anchors.map(({ owner, meaning, scope }) => {
+      const interaction = scope === "account"
+        ? `If the account supplies the time reference, the relation places occurrences ${relation} the period it describes. This orders occurrences relative to what the account covers; it leaves the historical cutoff unresolved.`
+        : scope === "interval"
+          ? `If the interval expressed by “${meaning.gloss}” supplies the reference, the relation positions something ${relation} a point associated with that interval. The sense alone does not select an edge or a point within the interval.`
+          : scope === "event"
+            ? `If the reported event supplies the reference, the relation orders another occurrence ${relation} it. The earlier and later roles do not imply causation.`
+            : "If the reported limit supplies the reference, the relation locates something beyond that limit without deciding how it got there.";
+      return { interaction, components: [modifier, {
+        span: right, role: "candidate reference", sourceForm: owner.form, sourceMeaning: owner.gloss,
+        sourceReference: exactSourceReference(owner), sourceStatus: "SOURCE_REPORTED" as const,
+        binding: "EXACT_WRITTEN_FORM" as const, evidenceReference: owner.locator,
+        contributionHypothesis: owner === meaning ? "This sense may supply the reference domain."
+          : `The written form points to “${meaning.form}”. Its independently reported sense “${meaning.gloss}” may supply the reference (${meaning.locator} · ${meaning.senseId}).`,
+      }] };
+    });
+  }).slice(0, 4);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -4134,6 +4240,12 @@ function buildPartialInvestigations(
       add("EXPANSION_ACTION_ROLE", components.map((component) => component.role === "retained action"
         ? { ...component, contributionHypothesis: grounding } : component), interaction, null);
       if (results[before]) results[before] = { ...results[before], expansionActionRole: witness };
+    }
+  }
+  if (existingRows.length + results.length < 24) {
+    for (const { components, interaction } of investigateContextualReference(input)) {
+      if (existingRows.length + results.length === 24) break;
+      add("STRUCTURED_WRITTEN_ROLE_BINDING", components, interaction, null);
     }
   }
   return [...existingRows, ...results].slice(0, 24);

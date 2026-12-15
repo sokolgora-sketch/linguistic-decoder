@@ -52,7 +52,7 @@ import {
   planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
-  buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1,
+  buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1, planContextualReferenceFormsV0_1,
   projectReciprocalActivityEvidenceV0_1, reciprocalActivityEventLemmaV0_1,
   selectStructuredActionKnowledgeV0_2, retainStructuredActionKnowledgeV0_2, selectWrittenRoleKnowledgeV0_2,
   investigateRecursiveVoicesV0_1,
@@ -4296,6 +4296,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ...planRelatedPossibilityAffixesV0_1(input.word, plan.spans, boundedDirect),
     ...planRelatedPossibilityActionsV0_1(input.word, plan.spans, boundedDirect),
     ...planAlbanianInstrumentPurposeFormsV0_1(input.word, plan.spans, boundedDirect),
+    ...planContextualReferenceFormsV0_1(input.word, plan.spans, boundedDirect),
   ])].filter((form) => !directByForm.has(form));
   if (optionalForms.length > 4) sourceLimitsReached = true;
   for (const form of optionalForms.slice(0, 4)) {
