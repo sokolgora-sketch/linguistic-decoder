@@ -49,7 +49,7 @@ import {
   buildRecursiveFunctionalEmbryoDiscoveryV0_1,
   hasUnresolvedContributionBaseV0_1,
   THREE_STEP_RECURSIVE_REASONING_POLICY, MIXED_SOURCE_RECURSIVE_REASONING_POLICY, planRelatedPossibilityAffixesV0_1, planRelatedPossibilityActionsV0_1,
-  planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
+  planLinkedFunctionalFamilyFormsV0_1, planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1, planContextualReferenceFormsV0_1,
@@ -4437,10 +4437,27 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const relatedPropertyActions = planRelatedPropertyActionsV0_1(input.word, plan.spans, boundedDirect)
     .flatMap((form) => recursiveAlbaNetSensesV0_1(form, input.albanetSourceAdapter)
       .filter((sense) => sense.partOfSpeech === "verb")).slice(0, 12);
+  const linkedFamilySenses: RecursiveFunctionalSourceSenseV0_1[] = [];
+  if (input.sourceStatus.status !== "UNAVAILABLE") {
+    const budget = { records: 24, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+    for (const form of planLinkedFunctionalFamilyFormsV0_1(input.word, plan.spans, boundedDirect)) {
+      const existing = directByForm.get(generalizedFormKeyV0_1(form));
+      const lookup = existing ? undefined : await input.provider.queryWithinExpansionBudget?.(
+        form, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1,
+      ).catch(() => null);
+      const candidates = existing ?? (lookup?.status === "MATCHES_FOUND"
+        ? boundFormSenses(recursiveKaikkiSensesV0_1(form, lookup.facts)) : []);
+      linkedFamilySenses.push(...candidates.filter((sense) =>
+        recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.shape.sourceSenses.element.safeParse(sense).success)
+        .slice(0, 24 - linkedFamilySenses.length));
+      if (linkedFamilySenses.length === 24) break;
+    }
+  }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
+    ...(linkedFamilySenses.length ? { linkedFamilySenses } : {}),
     contextualContributionApplicability: true,
     ...(relatedPropertyActions.length ? { relatedPropertyActions } : {}),
     sourceLimitsReached,

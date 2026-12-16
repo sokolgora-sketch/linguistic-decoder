@@ -1577,3 +1577,56 @@ describe("source-matched action consequences", () => {
     expect(investigations([active, { ...affected, gloss: "to become larger" }, voice])).toEqual([]);
   });
 });
+
+describe("source-owned functional family coverage", () => {
+  const link = (form: string, owner: RecursiveFunctionalSourceSenseV0_1): RecursiveFunctionalSourceSenseV0_1["relatedForms"][number] => ({
+    form, relation: "SOURCE_DERIVED_FORM", entryLocator: "jsonl://word/" + encodeURIComponent(form),
+    sourceRelationAssertion: { assertionScope: "SOURCE_SENSE", sourceSenseId: owner.senseId,
+      sourceSenseOrdinal: owner.senseOrdinal, sourceSenseIdentityStatus: "VERIFIED", sourceAssertionOrdinal: 0, reasonCodes: [] },
+  });
+  const replay = (request: RecursiveFunctionalEmbryoDiscoveryInputV0_1) =>
+    buildIntegratedFunctionalReasoningV0_1(request, buildRecursiveFunctionalEmbryoDiscoveryV0_1(request)!, {})
+      .partialInvestigations ?? [];
+
+  test("opens a whole short base only and requires the linked sense to retain its property", () => {
+    const base = sourceSense("zor", "adv", "hard, difficult");
+    const owned = { ...base, relatedForms: [link("zorshëm", base)] };
+    const witness = sourceSense("zorshëm", "adj", "difficult, hard");
+    const request = { ...input("ZOR", [owned]), linkedFamilySenses: [witness] };
+    expect(request.spans).toEqual([{ surface: "ZOR", start: 0, end: 3, reductionIds: [] }]);
+    expect(replay(request)).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("the same property"),
+      changedState: null, wholeWordStatus: "UNRESOLVED",
+    })]);
+    expect(replay({ ...request, linkedFamilySenses: [] })).toEqual([]);
+    expect(replay({ ...request, linkedFamilySenses: [{ ...witness, gloss: "soft" }] })).toEqual([]);
+    expect(replay({ ...request, sourceSenses: [base] })).toEqual([]);
+  });
+
+  test("tests compatible and incompatible linked readings before projecting a property", () => {
+    const base = sourceSense("xheloz", "adj", "jealous");
+    const owned = { ...base, relatedForms: [link("xhelozi", base)] };
+    const request = { ...input("XHELOZ", [owned]), linkedFamilySenses: [sourceSense("xhelozi", "noun", "jealousy (suspicion of betrayal)")] };
+    expect(replay(request)[0]?.interaction).toContain("names the property or condition itself");
+    expect(replay({ ...request, linkedFamilySenses: [sourceSense("xhelozi", "noun", "envy")] })).toEqual([]);
+    expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+  });
+
+  test("binds a giving participant without treating the borrowed action as a written span", () => {
+    const base = { ...sourceSense("dhënë", "verb", "past participle of jap"), participleOf: "jap" };
+    const owningBase = { ...base, relatedForms: [link("dhënës", base)] };
+    const noun = sourceSense("dhënës", "noun", "donor, giver, offeror");
+    const affix = sourceSense("-ës", "suffix", "used to form agent nouns. -er");
+    const action = sourceSense("jap", "verb", "to give");
+    const request = { ...input("DHËNËS", [owningBase, noun, affix]), linkedFamilySenses: [action] };
+    expect(replay(request)).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("the person who can give"),
+      components: [expect.objectContaining({ sourceForm: "dhënë", span: expect.objectContaining({ surface: "DHËNË" }) })],
+      unresolvedComponents: [{ span: { surface: "S", start: 5, end: 6, reductionIds: [] }, meaning: null }],
+      changedState: null,
+    })]);
+    expect(replay({ ...request, linkedFamilySenses: [] })).toEqual([]);
+    expect(replay({ ...request, sourceSenses: [owningBase, { ...noun, gloss: "receiver" }, affix] })).toEqual([]);
+    expect(replay({ ...request, sourceSenses: [owningBase, noun] })).toEqual([]);
+  });
+});
