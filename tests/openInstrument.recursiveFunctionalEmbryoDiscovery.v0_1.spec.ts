@@ -1473,3 +1473,85 @@ describe("contextual reference investigation", () => {
     expect(partials(input("AJASHTËZAKONSHËM", [relation, unrelated]))).toEqual([]);
   });
 });
+
+describe("native component role composition", () => {
+  const integrated = (request: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+    operations: Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[2] = {}) =>
+    buildIntegratedFunctionalReasoningV0_1(request, buildRecursiveFunctionalEmbryoDiscoveryV0_1(request)!, operations);
+  const roles = (request: RecursiveFunctionalEmbryoDiscoveryInputV0_1) =>
+    integrated(request).partialInvestigations?.filter(({ operation }) => operation === "STRUCTURED_WRITTEN_ROLE_BINDING") ?? [];
+
+  test.each([["MESNATË", "natë", "night"], ["MESDITË", "ditë", "day"]])(
+    "locates an interior time with exact component provenance for %s",
+    (word, form, gloss) => {
+      const middle = sourceSense("mes", "noun", "middle");
+      const interval = sourceSense(form, "noun", gloss);
+      const request = input(word, [middle, interval]);
+      const rows = roles(request);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        wholeWordStatus: "UNRESOLVED",
+        changedState: null,
+        components: [{ sourceReference: middle }, { sourceReference: interval }].map(({ sourceReference }) => ({
+          sourceReference: { senseId: sourceReference.senseId, gloss: sourceReference.gloss, locator: sourceReference.locator },
+        })),
+        interaction: expect.stringContaining("an earlier and a later portion"),
+      });
+      expect(roles(JSON.parse(JSON.stringify(request)))).toEqual(rows);
+      expect(roles(input(word, [middle, { ...interval, gloss: "a stone tool" }]))).toEqual([]);
+      const altered = input(word, [middle, { ...interval, locator: middle.locator }]);
+      expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(altered)).toBeNull();
+      expect(roles(input(word, [interval, sourceSense("mes", "noun", "an area far from surrounding districts")]))).toEqual([]);
+    },
+  );
+
+  test("the geometry and written operand are both required for a crossing", () => {
+    const word = sourceSense("fjalë", "noun", "word");
+    const senseId = "03135532-n";
+    const crossing = {
+      ...sourceSense("kryq", "noun", "Send që bëhet nga dy vija, shufra etj., të cilat presin njëra-tjetrën."),
+      family: "AlbaNet" as const, senseId,
+      recordId: `${ALBANET_SOURCE_FAMILY_ID_V0_1}:${senseId}:lemma=kryq`,
+      locator: `${ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1}#synset=${senseId};lemma=kryq`,
+    };
+    expect(roles(input("FJALËKRYQ", [word, crossing]))[0]).toMatchObject({
+      interaction: expect.stringContaining("shared letter position"), changedState: null,
+      components: [{ span: { surface: "FJALË" } }, { span: { surface: "KRYQ" }, sourceReference: { senseId } }],
+    });
+    expect(roles(input("FJALËKRYQ", [word, sourceSense("kryq", "noun", "cross")]))).toEqual([]);
+    expect(roles(input("FJALËKRYQ", [{ ...word, gloss: "elephant" }, crossing]))).toEqual([]);
+  });
+
+  test("keeps shorter feeding senses as source facts without presenting unsupported activity", () => {
+    const together = sourceSense("bashkë", "adv", "together");
+    const guilt = sourceSense("fajësi", "noun", "guilt (the state of being guilty)");
+    const feeding = sourceSense("faj", "verb", "to sate (with food or drink), gorge, stuff");
+    const partialComponentRecords = [together, guilt, feeding].map((sense) => ({
+      form: sense.form, partOfSpeech: sense.partOfSpeech, sourceRecordId: sense.recordId,
+      entryLocator: sense.locator, senses: [{ senseId: sense.senseId, glosses: [sense.gloss] }],
+    }));
+    const request = input("BASHKËFAJËSI", [together, guilt, feeding]);
+    const rows = integrated(request, { partialComponentRecords }).partialInvestigations ?? [];
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      interaction: expect.stringContaining("bear responsibility for the same matter"),
+      components: [{ span: { surface: "BASHKË" } }, { span: { surface: "FAJËSI" } }],
+    });
+    const remaining = input(request.word, [together, feeding]);
+    const ablatedRecords = partialComponentRecords.filter(({ form }) => form !== guilt.form);
+    const ablated = integrated(remaining, { partialComponentRecords: ablatedRecords }).partialInvestigations;
+    expect(ablated).toEqual([expect.objectContaining({
+      operation: "JOINT_PARTICIPATION",
+      interaction: expect.stringContaining("how it relates to the modifier, remains unresolved"),
+      changedState: null,
+      wholeWordStatus: "UNRESOLVED",
+      components: [
+        expect.objectContaining({ span: expect.objectContaining({ surface: "BASHKË" }) }),
+        expect.objectContaining({ role: "attested smaller activity",
+          sourceReference: expect.objectContaining({ senseId: feeding.senseId, gloss: feeding.gloss }) }),
+      ],
+      unresolvedComponents: [{ span: { surface: "ËSI", start: 9, end: 12, reductionIds: [] }, meaning: null }],
+    })]);
+  });
+});

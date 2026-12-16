@@ -221,10 +221,10 @@ describe("target-independent partial investigations", () => {
         unresolvedComponents: [{ span: { surface: "IM", start: 9, end: 11 }, meaning: null }],
       });
     }
-    expect(joint?.map(({ interaction }) => interaction)).toEqual(expect.arrayContaining([
-      expect.stringContaining("coordinate their activities"),
-      expect.stringContaining("remaining independent"),
-    ]));
+    expect(joint?.map(({ interaction, changedState }) => ({ interaction, changedState }))).toEqual([
+      { interaction: expect.stringContaining("how it relates to the modifier, remains unresolved"), changedState: null },
+      { interaction: expect.stringContaining("how it relates to the modifier, remains unresolved"), changedState: null },
+    ]);
     expect(oewn.lookupOewnCompositionComparisonsServerOnlyV0_1).not.toHaveBeenCalled();
     expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(bashke) })))
       .toContain("primary-albanian-partial-functional-investigations");
@@ -283,7 +283,12 @@ describe("target-independent partial investigations", () => {
     expect(partials(payload)).toHaveLength(1);
     expect(partials(payload)?.[0]).toMatchObject({
       operation: "JOINT_PARTICIPATION",
-      interaction: "The activities may overlap in time while remaining independent.",
+      interaction: expect.stringContaining("how it relates to the modifier, remains unresolved"),
+      changedState: null,
+      components: [
+        expect.objectContaining({ role: "temporal modifier" }),
+        expect.objectContaining({ role: "attested smaller activity" }),
+      ],
       wholeWordStatus: "UNRESOLVED",
       claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
       unresolvedComponents: [{ span: { surface: "IM", start: 9, end: 11 }, meaning: null }],

@@ -3760,6 +3760,100 @@ function investigateContextualReference(input: RecursiveFunctionalEmbryoDiscover
   }).slice(0, 4);
 }
 
+type ContextualRoleEvidence = "midpoint" | "interval" | "crossing" | "written-symbol" | "joint" | "responsibility";
+
+function contextualRoleEvidence(sense: RecursiveFunctionalSourceSenseV0_1): ContextualRoleEvidence | undefined {
+  const meaning = normalized(sense.gloss).trim();
+  if (sense.partOfSpeech === "adv" && /^(?:together|jointly)$/u.test(meaning)) return "joint";
+  if (sense.partOfSpeech !== "noun") return;
+  if (meaning === "middle") return "midpoint";
+  if (referenceScope(sense, "after") === "interval" ||
+    (sense.family === "AlbaNet" && /^koha (?:që kur|pas|ndërmjet) /u.test(meaning) &&
+      /(?:agim|lindjes së diellit|perëndim)/u.test(meaning))) return "interval";
+  if (sense.family === "AlbaNet" && /dy (?:vija|shufra).*presin njëra-tjetrën/u.test(meaning)) return "crossing";
+  if (/^(?:word|letter)$/u.test(meaning)) return "written-symbol";
+  if (/^(?:guilt, blame|guilt \(the state of being guilty\)|responsibility)$/u.test(meaning)) return "responsibility";
+}
+
+// Frame requirements describe semantic roles, independently of the target.
+// The conditional outcomes describe relations and leave physical change open.
+const contextualRoleFrames = [
+  {
+    operator: "midpoint", operand: "interval", role: "temporal domain",
+    operation: "locate a point within the interval",
+    outcome: (reference: string) => `If “${reference}” supplies the time interval, the middle relation locates a point with an earlier and a later portion of that interval around it. The precise time remains unresolved.`,
+  },
+  {
+    operator: "crossing", operand: "written-symbol", role: "written participant",
+    operation: "arrange written sequences across one another",
+    outcome: (participant: string) => `If “${participant}” supplies written material, sequences of letters can run in different directions and meet at a shared letter position. The layout and particular letters remain unresolved.`,
+  },
+  {
+    operator: "joint", operand: "responsibility", role: "condition that can be shared",
+    operation: "attribute the condition to multiple participants together",
+    outcome: (condition: string) => `If “${condition}” supplies the condition, more than one participant can bear responsibility for the same matter. The participants, their respective shares of responsibility and the event remain unresolved.`,
+  },
+] as const;
+
+function investigateContextualRoleComposition(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const points = [...input.word];
+  const spans = input.spans.filter(({ surface, start, end }) =>
+    start >= 0 && end > start && end <= points.length && end - start < points.length &&
+    points.slice(start, end).join("") === surface);
+  const retainedRoles = new Map<string, Map<ContextualRoleEvidence, RecursiveFunctionalSourceSenseV0_1>>();
+  for (const sense of input.sourceSenses) {
+    const form = normalized(sense.form);
+    if (sense.family === "OEWN" || !sense.senseId || !validReference(sense) ||
+      form === normalized(input.word) ||
+      normalized(sense.gloss).match(/[\p{L}\p{M}]+/gu)?.includes(normalized(input.word))) continue;
+    const role = contextualRoleEvidence(sense);
+    if (!role) continue;
+    const roles = retainedRoles.get(form) ?? new Map();
+    if (!roles.has(role)) roles.set(role, sense);
+    retainedRoles.set(form, roles);
+  }
+
+  const results = spans.filter(({ start }) => start === 0).flatMap((left) => {
+    const right = spans.find(({ start, end }) => start === left.end && end === points.length);
+    if (!right) return [];
+    const bind = (span: RecursiveFunctionalSpanV0_1) => ({ span, roles: retainedRoles.get(normalized(span.surface)) });
+    const pair = [bind(left), bind(right)] as const;
+    return [pair, [pair[1], pair[0]] as const].flatMap(([operator, operand]) => contextualRoleFrames.flatMap((frame) => {
+      const relation = operator.roles?.get(frame.operator);
+      const reference = operand.roles?.get(frame.operand);
+      if (!relation?.senseId || !reference) return [];
+      // Composer states represent the hypothesis before and after binding.
+      // No event, participant identity or change in the world is asserted.
+      const initial = { entity: "reading", state: "independently reported component meanings" };
+      const [path] = composeFunctionalRelationshipsV0_2({
+        id: frame.operator, version: "v0_2", groundingId: relation.senseId,
+        status: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", concept: frame.operator,
+        participants: [{ id: "reading", label: "exploratory functional reading" }],
+        assumption: "The independently reported meanings may occupy the adjacent contextual roles.",
+        initial,
+        relationships: [{
+          id: frame.operator, actor: "reading", action: frame.operation, requires: initial,
+          yields: { entity: "reading", state: frame.outcome(operand.span.surface) },
+        }],
+        unresolved: "Whole-word alignment remains unresolved.",
+      });
+      if (!path?.[0]) return [];
+      const component = (span: RecursiveFunctionalSpanV0_1, sense: RecursiveFunctionalSourceSenseV0_1,
+        role: string, contributionHypothesis: string): IntegratedFunctionalPartialInvestigationV0_1["components"][number] => ({
+        span, role, sourceForm: sense.form, sourceMeaning: sense.gloss, sourceReference: exactSourceReference(sense),
+        sourceStatus: "SOURCE_REPORTED", binding: "EXACT_WRITTEN_FORM", evidenceReference: sense.locator,
+        contributionHypothesis,
+      });
+      const components = [
+        component(operator.span, relation, frame.operator + " relationship", path[0].action),
+        component(operand.span, reference, frame.role, "This sense could supply the " + frame.role + "."),
+      ].sort((a, b) => a.span.start - b.span.start);
+      return [{ frame: frame.operator, operator: operator.span, operand: operand.span, components, interaction: path[0].yields.state }];
+    }));
+  });
+  return results.slice(0, 4);
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -3848,6 +3942,7 @@ function buildPartialInvestigations(
     binding: normalized(surface) === normalized(record.form) ? "EXACT_WRITTEN_FORM" : "NEARBY_LEXICAL_PROBE",
   });
   const linked = validatedLinkedActivityV0_1(linkedActivityEvidence);
+  const contextualRoles = investigateContextualRoleComposition(input);
   let reciprocalPartial: IntegratedFunctionalPartialInvestigationV0_1 | undefined;
   for (const { modifier, activity, temporal, sourceLinked } of
       investigateLocalJointActivityV0_1(input.word, partialComponentRecords, linked?.noun)) {
@@ -3877,13 +3972,23 @@ function buildPartialInvestigations(
       }
       continue;
     }
+    // An unsupported shorter activity cannot stand for a differently
+    // grounded, complete operand. Its lexical sense remains in the input.
+    if (!sourceLinked && contextualRoles.some(({ frame, operator, operand }) =>
+      frame === "joint" && modifier.start === operator.start && modifier.end === operator.end &&
+      activity.start === operand.start && activity.end < operand.end)) continue;
+    const unresolvedExpansion = activity.end < letters.length;
     add("JOINT_PARTICIPATION", [
       component(modifier, temporal ? "temporal modifier" : "joint modifier", contribution),
-      component(activity, "possible activity", `The activity may draw on “${activity.gloss}”.`),
-    ], temporal
-      ? "The activities may overlap in time while remaining independent."
-      : "Participants may coordinate their activities so that one contribution works with another.",
-    temporal ? null : "Contributions could form a shared activity.");
+      component(activity, unresolvedExpansion ? "attested smaller activity" : "possible activity", unresolvedExpansion
+        ? "This activity is attested for the smaller form. Its role in the expansion remains unresolved."
+        : `The activity may draw on “${activity.gloss}”.`),
+    ], unresolvedExpansion
+      ? "Whether this smaller activity applies to the expansion, and how it relates to the modifier, remains unresolved."
+      : temporal
+        ? "The activities may overlap in time while remaining independent."
+        : "Participants may coordinate their activities so that one contribution works with another.",
+    unresolvedExpansion || temporal ? null : "Contributions could form a shared activity.");
   }
   for (const { modifierSpan, absence, actionSpan, action, affixSpan, affix, related, linkedAction } of
       possibilityCandidates(input.word, input.spans, input.sourceSenses)) {
@@ -4243,7 +4348,8 @@ function buildPartialInvestigations(
     }
   }
   if (existingRows.length + results.length < 24) {
-    for (const { components, interaction } of investigateContextualReference(input)) {
+    const references = [...investigateContextualReference(input), ...contextualRoles];
+    for (const { components, interaction } of references) {
       if (existingRows.length + results.length === 24) break;
       add("STRUCTURED_WRITTEN_ROLE_BINDING", components, interaction, null);
     }
