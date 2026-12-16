@@ -169,7 +169,7 @@ function localJointActivityCandidates(word: string, evidence: unknown) {
       !/\b(?:not|without|alternative form|chemical element)\b/iu.test(gloss));
     const direct = eligible.filter(({ record, terms }) => record.partOfSpeech === "verb" || terms.some((term) =>
       /^(?:work|labou?r|job|activity|action|live|practice|process|exercise|movement)$/u.test(term))).slice(0, 8);
-    const nearby = direct.length ? [] : eligible.filter(({ record, covered }) => record.partOfSpeech === "noun" &&
+    const nearby = eligible.filter(({ record, covered }) => record.partOfSpeech === "noun" &&
       independentCompositionFormKeyV0_1(record.form) !== independentCompositionFormKeyV0_1([...right].slice(0, covered).join("")));
     return [{ modifiers, direct, nearby, left, right, end }];
   });
@@ -183,17 +183,20 @@ type ActivityNounIdentity = Readonly<{
   gloss: string;
 }>;
 
-export function planLocalLinkedActivityNounsV0_1(word: string, evidence: unknown): ActivityNounIdentity[] {
-  return localJointActivityCandidates(word, evidence).flatMap(({ modifiers, nearby }) =>
+export function planLocalLinkedActivityNounsV0_1(word: string, evidence: unknown) {
+  return localJointActivityCandidates(word, evidence).flatMap(({ modifiers, nearby, right, direct }) =>
     modifiers.some(({ record, senseOrdinal }) => record.senses[senseOrdinal]?.senseId)
       ? nearby.map(({ record, gloss, senseOrdinal, glossOrdinal }) => ({
         recordId: record.sourceRecordId, senseId: record.senses[senseOrdinal]!.senseId, senseOrdinal, glossOrdinal, gloss,
+        expansionForm: right, requiresExpansion: direct.length > 0,
       })) : []);
 }
 
-export function investigateLocalJointActivityV0_1(word: string, evidence: unknown, linkedNoun?: ActivityNounIdentity) {
+export function investigateLocalJointActivityV0_1(word: string, evidence: unknown, linkedNoun?: ActivityNounIdentity, linkedExpansion?: string) {
   return localJointActivityCandidates(word, evidence).flatMap(({ modifiers, direct, nearby, left, right, end }) => {
-    const fallback = linkedNoun && nearby.find(({ record, gloss, senseOrdinal, glossOrdinal }) =>
+    const hasExpansion = linkedExpansion !== undefined &&
+      independentCompositionFormKeyV0_1(linkedExpansion) === independentCompositionFormKeyV0_1(right);
+    const fallback = linkedNoun && (linkedExpansion === undefined ? !direct.length : hasExpansion) && nearby.find(({ record, gloss, senseOrdinal, glossOrdinal }) =>
       record.sourceRecordId === linkedNoun.recordId && record.senses[senseOrdinal]?.senseId === linkedNoun.senseId &&
       senseOrdinal === linkedNoun.senseOrdinal && glossOrdinal === linkedNoun.glossOrdinal && gloss === linkedNoun.gloss);
     const activities = fallback ? [fallback] : direct;

@@ -1702,6 +1702,13 @@ async function discoverIndependentComponentRecords(
       source.senseId === candidate.senseId && source.gloss === candidate.gloss);
     if (!sense) return [];
     const noun = { ...sense, relatedForms: sense.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1) };
+    const expansion = noun.relatedForms.find((relation) =>
+      relation.relation === "SOURCE_DERIVED_FORM" &&
+      relation.sourceRelationAssertion.assertionScope === "SOURCE_SENSE" &&
+      relation.sourceRelationAssertion.sourceSenseIdentityStatus === "VERIFIED" &&
+      independentCompositionFormKeyV0_1(relation.form) === independentCompositionFormKeyV0_1(candidate.expansionForm) &&
+      relatedAssertionIsWellFormed(noun, relation));
+    if (candidate.requiresExpansion && !expansion) return [];
     return noun.relatedForms.flatMap((assertion) => {
       const owner = assertion.sourceRelationAssertion;
       const form = independentCompositionFormKeyV0_1(assertion.form);
@@ -1709,18 +1716,27 @@ async function discoverIndependentComponentRecords(
         (owner.assertionScope === "SOURCE_RECORD" || owner.sourceSenseIdentityStatus === "VERIFIED") &&
         relatedAssertionIsWellFormed(noun, assertion) &&
         /^\p{L}{2,24}$/u.test(form) && form !== target && form !== independentCompositionFormKeyV0_1(noun.form)
-        ? [{ noun, assertion, form }] : [];
+        ? [{ noun, assertion, form, expansion }] : [];
     });
   });
-  const form = proposals[0]?.form;
-  if (!form) return { records };
-  const verbs = recursiveKaikkiSensesV0_1(form, (await lookup(form)).slice(0, 64 - records.length)).slice(0, 24);
-  for (const { noun, assertion } of proposals.filter((proposal) => proposal.form === form)) {
-    for (const verb of verbs) {
-      const evidence = { noun, assertion, verb: {
-        ...verb, relatedForms: verb.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1),
-      } };
-      if (validatedLinkedActivityV0_1(evidence)) return { records, linkedActivityEvidence: evidence };
+  const actionForms = [...new Set(proposals[0]?.expansion
+    ? proposals.filter(({ expansion, form }) => expansion &&
+      independentCompositionFormKeyV0_1(expansion.form) !== form).map(({ form }) => form)
+      .sort((left, right) => left.length - right.length)
+    : proposals.slice(0, 1).map(({ form }) => form))].slice(0, 8);
+  let remaining = 64 - records.length;
+  for (const form of actionForms) {
+    if (remaining <= 0) break;
+    const facts = (await lookup(form)).slice(0, remaining);
+    remaining -= Math.max(1, facts.length);
+    const verbs = recursiveKaikkiSensesV0_1(form, facts).slice(0, 24);
+    for (const { noun, assertion, expansion } of proposals.filter((proposal) => proposal.form === form)) {
+      for (const verb of verbs) {
+        const evidence = { noun, assertion, ...(expansion ? { expansion } : {}), verb: {
+          ...verb, relatedForms: verb.relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1),
+        } };
+        if (validatedLinkedActivityV0_1(evidence)) return { records, linkedActivityEvidence: evidence };
+      }
     }
   }
   return { records };
@@ -4780,7 +4796,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const partialComponentRecords = localActivityRecords(input.word, independentComponentRecords);
   const reciprocalAnchor = recursiveDiscovery && validatedLinkedActivityV0_1(linkedActivityEvidence);
   const reciprocalArchive = reciprocalAnchor &&
-    investigateLocalJointActivityV0_1(input.word, partialComponentRecords, reciprocalAnchor.noun)
+    investigateLocalJointActivityV0_1(input.word, partialComponentRecords, reciprocalAnchor.noun, reciprocalAnchor.expansion?.form)
       .some(({ temporal, sourceLinked }) => sourceLinked && !temporal)
     ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null)
     : undefined;

@@ -1555,3 +1555,25 @@ describe("native component role composition", () => {
     })]);
   });
 });
+
+
+describe("source-matched action consequences", () => {
+  const active = sourceSense("rrudh", "verb", "to cause to wrinkle, shrink, withdraw (also troops), become smaller (also territories)");
+  const affected = sourceSense("rrudhem", "verb", "to wrinkle, shrink, withdraw (also troops), become smaller (also territories)");
+  const voice = sourceSense("-em", "suffix", "Forms verbs in mediopassive voice from active voice");
+  const investigations = (senses: typeof active[]) => {
+    const request = input("RRUDHEM", senses);
+    return buildIntegratedFunctionalReasoningV0_1(request, buildRecursiveFunctionalEmbryoDiscoveryV0_1(request)!, {})
+      .partialInvestigations ?? [];
+  };
+  test("keeps the same affected entity in a conditional change and leaves the suffix unbound", () => {
+    expect(investigations([active, affected, voice])).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("the affected entity undergoes the change"),
+      changedState: expect.stringContaining("the same affected entity becomes smaller than before"),
+      unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "EM" }), meaning: null })],
+      wholeWordStatus: "UNRESOLVED",
+    })]);
+    expect(investigations([active, affected])).toEqual([]);
+    expect(investigations([active, { ...affected, gloss: "to become larger" }, voice])).toEqual([]);
+  });
+});
