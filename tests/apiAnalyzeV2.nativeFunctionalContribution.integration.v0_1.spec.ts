@@ -647,11 +647,20 @@ comparativePinnedTest("keeps incidental overlap outside structured action knowle
   expect(rows.some(({ operation }) => operation === "STRUCTURED_ACTION_KNOWLEDGE")).toBe(false);
 }, 40_000);
 
-comparativePinnedTest("preserves joint work without interpreting it as reciprocal exchange", async () => {
+comparativePinnedTest("retains the shorter work evidence without inferring joint work or reciprocal exchange", async () => {
   const payload = await analyzeNative("BASHKËPUNIM");
   const replay = integratedReplay(payload);
   expect(replay?.partialInvestigations?.map(({ operation }) => operation)).toEqual(["JOINT_PARTICIPATION", "JOINT_PARTICIPATION"]);
-  expect(replay?.partialInvestigations?.some(({ interaction }) => interaction.includes("coordinate their activities"))).toBe(true);
+  for (const row of replay?.partialInvestigations ?? []) {
+    expect(row).toMatchObject({
+      interaction: expect.stringContaining("how it relates to the modifier, remains unresolved"),
+      changedState: null,
+      components: expect.arrayContaining([expect.objectContaining({
+        role: "attested smaller activity", span: expect.objectContaining({ surface: "PUN" }), sourceForm: "punë",
+      })]),
+      unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "IM" }), meaning: null })],
+    });
+  }
 }, 40_000);
 
 pinnedTest("investigates attachment from a form pointer while keeping the joint-activity lane separate", async () => {
