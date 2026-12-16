@@ -647,20 +647,26 @@ comparativePinnedTest("keeps incidental overlap outside structured action knowle
   expect(rows.some(({ operation }) => operation === "STRUCTURED_ACTION_KNOWLEDGE")).toBe(false);
 }, 40_000);
 
-comparativePinnedTest("retains the shorter work evidence without inferring joint work or reciprocal exchange", async () => {
+comparativePinnedTest("supports joint work through the source-owned expansion and leaves IM unresolved", async () => {
   const payload = await analyzeNative("BASHKËPUNIM");
   const replay = integratedReplay(payload);
-  expect(replay?.partialInvestigations?.map(({ operation }) => operation)).toEqual(["JOINT_PARTICIPATION", "JOINT_PARTICIPATION"]);
-  for (const row of replay?.partialInvestigations ?? []) {
-    expect(row).toMatchObject({
-      interaction: expect.stringContaining("how it relates to the modifier, remains unresolved"),
-      changedState: null,
-      components: expect.arrayContaining([expect.objectContaining({
-        role: "attested smaller activity", span: expect.objectContaining({ surface: "PUN" }), sourceForm: "punë",
-      })]),
-      unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "IM" }), meaning: null })],
-    });
-  }
+  const rows = replay?.partialInvestigations ?? [];
+  expect(rows.map(({ operation }) => operation)).toEqual(["JOINT_PARTICIPATION", "JOINT_PARTICIPATION"]);
+  expect(rows).toEqual(expect.arrayContaining([expect.objectContaining({
+    interaction: expect.stringContaining("Participants may work together as part of the same activity"),
+    changedState: null,
+    linkedActivityEvidence: expect.objectContaining({
+      noun: expect.objectContaining({ form: "punë", senseId: "en-punë-sq-noun-A9IRBUBQ" }),
+      verb: expect.objectContaining({ form: "punoj" }),
+      expansion: expect.objectContaining({ form: "punim" }),
+    }),
+    unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "IM" }), meaning: null })],
+  })]));
+  const altered = JSON.parse(JSON.stringify(payload));
+  const linked = altered.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery.linkedActivityEvidence;
+  linked.expansion.sourceRelationAssertion.sourceSenseId = "unrelated-sense";
+  expect(integratedReplay(altered)?.partialInvestigations?.some(({ interaction }) =>
+    interaction.includes("work together as part of the same activity"))).toBeFalsy();
 }, 40_000);
 
 pinnedTest("investigates attachment from a form pointer while keeping the joint-activity lane separate", async () => {

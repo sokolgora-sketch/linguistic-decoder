@@ -45,10 +45,10 @@ describe("native separative reasoning with pinned AlbaNet", () => {
     delete process.env.OPEN_INSTRUMENT_PUBLIC_BETA_MODE;
   });
 
-  itWithPinnedSources("retains local division and unresolved activity evidence from the pinned sources", async () => {
+  itWithPinnedSources("retains local division and source-linked work from the pinned sources", async () => {
     const cases = [
       ["NDARJE", "SEPARATIVE_EVENT_TO_STATE", "connected whole", "DA"],
-      ["BASHKËPUNIM", "JOINT_PARTICIPATION", "how it relates to the modifier, remains unresolved", "PUN"],
+      ["BASHKËPUNIM", "JOINT_PARTICIPATION", "work together as part of the same activity", "PUN"],
       ["NDAJ", "SEPARATIVE_EVENT_TO_STATE", "connected whole", "DA"],
     ] as const;
     for (const [word, operation, activity, surface] of cases) {
