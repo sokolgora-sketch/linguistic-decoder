@@ -299,7 +299,7 @@ const expansionRoleEvidenceSchema = z.object({
 }).strict();
 
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
-  word: z.string().min(4).max(24),
+  word: z.string().min(2).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
   sourceSenses: z.array(sourceReferenceSchema).max(MAX_RECURSIVE_SOURCE_SENSES_V0_1),
   sourceLimitsReached: z.boolean(),
@@ -310,6 +310,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   passiveResultMorphology: passiveMorphologySchema.optional().catch(undefined),
   contextualConsequences: z.array(contextualConsequenceSchema).max(16).optional().catch(undefined),
   expansionRoleEvidence: expansionRoleEvidenceSchema.optional().catch(undefined),
+  linkedFamilySenses: z.array(sourceReferenceSchema).max(24).optional().catch(undefined),
   reciprocalActivityEvidence: reciprocalActivityEvidenceSchema.optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
@@ -621,7 +622,14 @@ export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
   word: string,
 ): RecursiveFunctionalEmbryoPlanV0_1 | null {
   const generalized = planGeneralizedFunctionalDiscoveryV0_1(word);
-  if (!generalized) return null;
+  if (!generalized) {
+    const points = [...word.normalize("NFC")];
+    if (points.length < 2 || points.length > 6 || !/^\p{Script=Latin}+$/u.test(word)) return null;
+    const structure = analyzeStructuralInputV0_2(word);
+    if (structure.analysisStatus !== "analyzed" || structure.inputGraphemes.length > 3) return null;
+    return { spans: [{ surface: points.join(""), start: 0, end: points.length, reductionIds: [] }],
+      lookupForms: [normalized(word)], edges: [], capped: false };
+  }
   const byPosition = new Map<string, RecursiveFunctionalSpanV0_1>();
   const componentRanges = new Map<string, Readonly<{ start: number; end: number }>>();
   const addSpan = (candidate: Readonly<{
@@ -3887,6 +3895,121 @@ const contextualRoleFrames = [
   },
 ] as const;
 
+function familyDerivation(owner: RecursiveFunctionalSourceSenseV0_1, target: string) {
+  return owner.relatedForms.find((row) => row.relation === "SOURCE_DERIVED_FORM" &&
+    normalized(row.form) === normalized(target) && relatedAssertionIsWellFormed(owner, row) &&
+    (row.sourceRelationAssertion.assertionScope === "SOURCE_RECORD" ||
+      row.sourceRelationAssertion.sourceSenseIdentityStatus === "VERIFIED"));
+}
+
+function descriptiveFamilyBases(word: string, senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  return meaningReferences(word, senses).filter((sense) => sense.family === "Kaikki" &&
+    (sense.partOfSpeech === "adj" || sense.partOfSpeech === "adv") && sense.senseId && validReference(sense));
+}
+
+function agentFamilyAnchors(word: string, spans: readonly RecursiveFunctionalSpanV0_1[],
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  const points = [...word];
+  const nouns = meaningReferences(word, senses).filter((sense) =>
+    sense.family === "Kaikki" && sense.partOfSpeech === "noun" && sense.senseId && validReference(sense));
+  if (!nouns.length) return [];
+  const ending = spans.filter(({ surface, start, end }) => start > 0 && end === points.length &&
+    points.slice(start, end).join("") === surface).flatMap((span) =>
+    meaningReferences("-" + span.surface, senses).filter((sense) =>
+      sense.family === "Kaikki" && sense.partOfSpeech === "suffix" && sense.senseId && validReference(sense) &&
+      /^(?:used to form|forms) agent nouns\b/iu.test(sense.gloss)).map((suffix) => ({ span, suffix })));
+  if (!ending.length) return [];
+  return spans.filter(({ surface, start, end }) => start === 0 && end < points.length &&
+    points.slice(0, end).join("") === surface).flatMap((span) => {
+    // A source-described ending can overlap an attested participle or follow
+    // a short unresolved remainder. Keep it as evidence, never a second span.
+    const affix = ending.find((entry) => Math.abs(entry.span.start - span.end) <= 1)?.suffix;
+    if (!affix) return [];
+    return meaningReferences(span.surface, senses).flatMap((base) => {
+      if (base.family !== "Kaikki" || base.partOfSpeech !== "verb" || !base.senseId || !validReference(base)) return [];
+      const link = familyDerivation(base, word);
+      return link ? [{ span, base, link, affix, nouns }] : [];
+    });
+  }).slice(0, 8);
+}
+
+export function planLinkedFunctionalFamilyFormsV0_1(word: string, spans: readonly RecursiveFunctionalSpanV0_1[],
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  const actions = agentFamilyAnchors(word, spans, senses).flatMap(({ base }) => base.participleOf ? [base.participleOf] : []);
+  const derivatives = descriptiveFamilyBases(word, senses).flatMap((sense) => sense.relatedForms
+    .map(({ form }) => form).filter((form) => familyDerivation(sense, form)));
+  return [...new Set([...actions, ...derivatives].filter((form) =>
+    normalized(form) !== normalized(word) && /^\p{L}{2,24}$/u.test(form)))].slice(0, 4);
+}
+
+function investigateAgentFamily(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const witnesses = input.linkedFamilySenses ?? [];
+  if (!identityIsUnique(witnesses)) return [];
+  const rows = agentFamilyAnchors(input.word, input.spans, input.sourceSenses).flatMap((anchor) => {
+    const actions = anchor.base.participleOf
+      ? meaningReferences(anchor.base.participleOf, [...input.sourceSenses, ...witnesses]) : [anchor.base];
+    return actions.flatMap((action) => {
+      if (action.family !== "Kaikki" || action.partOfSpeech !== "verb" || !action.senseId ||
+        !validReference(action) || action.participleOf || action.alternativeVerbAssertion) return [];
+      const clauses = normalized(action.gloss).split(/[,;]/u).map((part) => part.trim());
+      if (!/^to [a-z]+$/u.test(clauses[0] ?? "")) return [];
+      const predicates = clauses.map((clause) => clause.replace(/^to /u, ""))
+        .filter((clause) => /^[a-z]{3,}$/u.test(clause));
+      return anchor.nouns.flatMap((noun) => normalized(noun.gloss).split(/[,;]/u).flatMap((label) => {
+          const [, object, agent] = /^(?:([a-z]+)-)?([a-z]+)$/u.exec(label.trim()) ?? [];
+          const predicate = predicates.find((verb) => agent === verb + (verb.endsWith("e") ? "r" : "er") ||
+            agent === verb.replace(/e$/u, "") + "or");
+          return predicate ? [{ ...anchor, noun, action, predicate, object }] : [];
+        }));
+    });
+  });
+  return [...new Map(rows.map((row) => [JSON.stringify([spanKey(row.span), sourceIdentity(row.action),
+    sourceIdentity(row.noun), row.predicate, row.object]), row])).values()].slice(0, 4);
+}
+
+function simpleSenseTerms(gloss: string) {
+  return normalized(gloss).split(/[,;]/u).map((term) => term.trim()).filter((term) => /^[a-z]+$/u.test(term));
+}
+
+function investigateDescriptiveFamily(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const span = input.spans.find(({ start, end }) => start === 0 && end === [...input.word].length);
+  if (!span) return [];
+  const nominated = new Set(planLinkedFunctionalFamilyFormsV0_1(input.word, input.spans, input.sourceSenses).map(normalized));
+  const related = (input.linkedFamilySenses ?? []).filter(({ form }) => nominated.has(normalized(form)));
+  if (!identityIsUnique(related)) return [];
+  const findings = descriptiveFamilyBases(input.word, input.sourceSenses).flatMap((base) => related.flatMap((expanded) => {
+    const link = familyDerivation(base, expanded.form);
+    if (!link || expanded.family !== "Kaikki" || !expanded.senseId) return [];
+    const properties = simpleSenseTerms(base.gloss);
+    const descriptions = simpleSenseTerms(expanded.gloss.replace(/\s*\([^()]*\)$/u, ""));
+    if (base.partOfSpeech === "adv" && expanded.partOfSpeech === "adj") {
+      const property = properties.find((term) => descriptions.includes(term));
+      return property ? [{ span, base, expanded, link, interaction: `In the “${property}” reading, the whole written base can qualify how an activity is carried out. Its linked adjective can apply the same property to the activity or thing being described.` }] : [];
+    }
+    if (base.partOfSpeech !== "adj") return [];
+    // The exact derivative link nominates a comparison. The descriptor still
+    // has to survive in an independently retrieved sense of the related form.
+    const property = properties.find((term) => {
+      const stem = term.replace(/y$/u, "i");
+      if (expanded.partOfSpeech === "adv") return descriptions.includes(stem + "ly");
+      if (expanded.partOfSpeech === "noun") return [stem + "ness", term + "y", term + "ity"]
+        .some((nominal) => descriptions.includes(nominal));
+      return false;
+    });
+    if (!property) return [];
+    const interaction = expanded.partOfSpeech === "adv"
+      ? `If this family reading applies, “${property}” is retained as the manner in which an activity is carried out. The activity and participant remain unresolved.`
+      : `If this family reading applies, “${property}” describes a bearer in the base, while “${expanded.form}” names the property or condition itself. Naming that condition supplies no event that causes it.`;
+    return [{ span, base, expanded, link, interaction }];
+  }));
+  const distinct = new Map<string, typeof findings[number]>();
+  for (const finding of findings) {
+    const key = JSON.stringify([sourceIdentity(finding.base), normalized(finding.expanded.form), finding.interaction]);
+    if (!distinct.has(key)) distinct.set(key, finding);
+  }
+  return [...distinct.values()].slice(0, 4);
+}
+
 function investigateContextualRoleComposition(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const points = [...input.word];
   const spans = input.spans.filter(({ surface, start, end }) =>
@@ -4443,6 +4566,26 @@ function buildPartialInvestigations(
         ? { ...component, contributionHypothesis: grounding } : component), interaction, null);
       if (results[before]) results[before] = { ...results[before], expansionActionRole: witness };
     }
+  }
+  for (const { span, base, link, affix, noun, action, predicate, object } of investigateAgentFamily(input)) {
+    if (existingRows.length + results.length === 24) break;
+    const actedOn = object ? ` The noun’s role label supplies “${object}” as a possible object of that action.`
+      : " The object and any recipient remain unresolved.";
+    add("STRUCTURED_WRITTEN_ROLE_BINDING", [{
+      span, role: "base contributing the action", sourceForm: base.form, sourceMeaning: base.gloss,
+      sourceReference: exactSourceReference(base), sourceStatus: "SOURCE_REPORTED",
+      binding: "EXACT_WRITTEN_FORM", evidenceReference: base.locator,
+      contributionHypothesis: `The source lists the expansion at derived[${link.sourceRelationAssertion.sourceAssertionOrdinal}] (${link.entryLocator}). Action evidence: “${action.gloss}” (${action.locator} · ${action.senseId}). Agent-ending evidence: ${affix.locator} · ${affix.senseId}. Compared noun sense: “${noun.gloss}” (${noun.locator} · ${noun.senseId}).`,
+    }], `In the role reading, the expansion can identify someone by their participation as the person who can ${predicate}.${actedOn} Naming that participant does not establish that the action occurred.`, null);
+  }
+  for (const { span, base, expanded, link, interaction } of investigateDescriptiveFamily(input)) {
+    if (existingRows.length + results.length === 24) break;
+    add("STRUCTURED_WRITTEN_ROLE_BINDING", [{
+      span, role: "whole written functional base", sourceForm: base.form, sourceMeaning: base.gloss,
+      sourceReference: exactSourceReference(base), sourceStatus: "SOURCE_REPORTED",
+      binding: "EXACT_WRITTEN_FORM", evidenceReference: base.locator,
+      contributionHypothesis: `The source reports “${expanded.form}” as a derivative (derived[${link.sourceRelationAssertion.sourceAssertionOrdinal}] · ${link.entryLocator}). Its independently retrieved sense is “${expanded.gloss}” (${expanded.locator} · ${expanded.senseId}). Retention of the property is inferred.`,
+    }], interaction, null);
   }
   for (const { span, action, undergoer, affix, qualifier, result } of investigateVoiceChangeConsequence(input)) {
     if (existingRows.length + results.length === 24) break;
