@@ -10,6 +10,7 @@ import {
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
+  planComparativeToolCitationV0_1,
   planContextualReferenceFormsV0_1,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
@@ -1710,6 +1711,50 @@ describe("evidence-bound contextual composition", () => {
     expect(replay(input("PLAKEM", [
       { ...action, gloss: "to make tea" }, { ...target, gloss: "to be getting tea" }, voice,
     ]))).toEqual([]);
+  });
+
+  test("composes a cited tool purpose without inventing a standalone component sense", () => {
+    const target = sourceSense("qysqi", "noun", "iron rod used for breaking stones, drilling holes, etc.");
+    const word = "QYSQI";
+    const baseline = input(word, [target]);
+    const owner = {
+      form: target.form, languageCode: "sq", partOfSpeech: "noun",
+      sourceRecordId: target.recordId, entryLocator: target.locator,
+      etymologyLinks: [{ sourceForm: "qysq", reference: "qysq#Albanian" }],
+      etymologyTemplates: [{ name: "cog", args: { "1": "sq", "2": "qysq", "4": "dibble" } }],
+    };
+    const citation = planComparativeToolCitationV0_1(word, baseline.spans, [owner])!;
+    const comparison = {
+      family: "OEWN" as const, form: "dibble", partOfSpeech: "noun",
+      recordId: "03195142-n", locator: "oewn:2025:03195142-n#dibble%1:06:00::",
+      senseId: "dibble%1:06:00::", senseOrdinal: 0, glossOrdinal: 0,
+      gloss: "a wooden hand tool with a pointed end; used to make holes in the ground",
+    };
+    const request = { ...baseline, comparativeToolEvidence: { citation, comparison } };
+    expect(replay(request)).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("make a hole in material"),
+      changedState: null,
+      wholeWordStatus: "UNRESOLVED",
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+      components: [expect.objectContaining({
+        binding: "CITED_COMPARATIVE_FORM", sourceForm: "qysq",
+        sourceReference: expect.objectContaining({ form: "dibble", family: "OEWN" }),
+      })],
+      unresolvedComponents: [{ span: expect.objectContaining({ surface: "I" }), meaning: null }],
+    })]);
+    expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+    expect(replay(baseline)).toEqual([]);
+
+    expect(planComparativeToolCitationV0_1(word, baseline.spans, [{ ...owner, etymologyLinks: [] }])).toBeUndefined();
+    expect(planComparativeToolCitationV0_1(word, baseline.spans, [{
+      ...owner, etymologyLinks: [{ sourceForm: "qysq", reference: "qysq#Turkish" }],
+    }])).toBeUndefined();
+    expect(planComparativeToolCitationV0_1(word, baseline.spans.filter(({ surface }) => surface !== "QYSQ"), [owner])).toBeUndefined();
+    expect(replay({ ...request, comparativeToolEvidence: { citation: { ...citation, ownerRecordId: "other" }, comparison } })).toEqual([]);
+    for (const gloss of ["a tool used to fill holes", "a tool not used to make holes", "a bracket that has holes"]) {
+      expect(replay({ ...request, comparativeToolEvidence: { citation, comparison: { ...comparison, gloss } } })).toEqual([]);
+    }
+    expect(replay({ ...request, sourceSenses: [{ ...target, gloss: "rod used for breaking stones" }] })).toEqual([]);
   });
 
   test("propagates the same domain through two steps and rejects incompatible nested senses", () => {

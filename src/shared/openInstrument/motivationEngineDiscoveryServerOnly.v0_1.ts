@@ -63,6 +63,7 @@ import {
   planRecursiveContributionUnitsV0_1,
   investigateContributions,
   recursiveRelatedFormSchemaV0_1,
+  planComparativeToolCitationV0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
@@ -4343,7 +4344,8 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   ])].slice(0, 2);
   const legacyLemmas = [...new Set([...passiveProbes.lemmas, ...(pointer?.lemmas ?? []), ...productProbes, ...contextualProbes])].slice(0, 2);
   const roleProbes = planExpansionActionRoleProbesV0_1(input.word, plan.spans, boundedDirect);
-  const lemmas = [...new Set([...legacyLemmas, ...roleProbes])].slice(0, 2);
+  const comparativeToolCitation = planComparativeToolCitationV0_1(input.word, plan.spans, input.targetFacts);
+  const lemmas = [...new Set([...legacyLemmas, ...roleProbes, ...(comparativeToolCitation ? [comparativeToolCitation.lemma] : [])])].slice(0, 2);
   const causalProbes = planAcquiredCausalProbesV0_1(input.word, plan.spans, boundedDirect);
   const mappedCausalProbes = await lookupCiliPwn30VerbsV0_1(
     planMappedCausalProbesV0_1(input.word, plan.spans, boundedDirect),
@@ -4359,10 +4361,16 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   let contextualConsequences: RecursiveFunctionalEmbryoDiscoveryInputV0_1["contextualConsequences"];
   let expansionRoleEvidence: RecursiveFunctionalEmbryoDiscoveryInputV0_1["expansionRoleEvidence"];
   let relationalPointerEvidence: RelationalPointerEvidenceV0_1 | undefined;
+  let comparativeToolEvidence: RecursiveFunctionalEmbryoDiscoveryInputV0_1["comparativeToolEvidence"];
   let comparedSenses: readonly GeneralizedSourceSenseV0_1[] = [];
   if (needsComparisons && archive) {
     const comparisons = await lookupOewnDefinitionComparisonsServerOnlyV0_1(lemmas, archive, contextualProbes);
     comparedSenses = comparisons.senses.filter(({ form }) => legacyLemmas.includes(form));
+    if (comparativeToolCitation) {
+      const candidates = comparisons.senses.filter((sense) => sense.form === comparativeToolCitation.lemma &&
+        sense.partOfSpeech === "noun" && sense.senseId?.includes("%1:06:"));
+      if (candidates.length === 1) comparativeToolEvidence = { citation: comparativeToolCitation, comparison: candidates[0]! };
+    }
     if (roleProbes.some((lemma) => lemmas.includes(lemma)) && comparisons.senses.length) {
       expansionRoleEvidence = { senses: comparisons.senses, relations: comparisons.expansionRoleRelations ?? [] };
     }
@@ -4470,6 +4478,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
     ...(contextualConsequences?.length ? { contextualConsequences } : {}),
     ...(expansionRoleEvidence ? { expansionRoleEvidence } : {}),
     ...(expansionInstrumentComparisons.length ? { expansionInstrumentComparisons } : {}),
+    ...(comparativeToolEvidence ? { comparativeToolEvidence } : {}),
     ...(acquiredCausalEvidence.length ? { acquiredCausalEvidence } : {}),
     ...(mappedCausalEvidence.length ? { mappedCausalEvidence } : {}),
     ...(retainedFunctionalKnowledge.length ? { retainedFunctionalKnowledge } : {}),

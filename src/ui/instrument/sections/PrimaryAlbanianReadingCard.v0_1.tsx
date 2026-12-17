@@ -341,6 +341,7 @@ export function PrimaryAlbanianReadingCardV0_1({
                       <li key={component.span.start}>
                         Written “{component.span.surface}” [{component.span.start}, {component.span.end}) ·{" "}
                         {component.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lexical lookup" :
+                          component.binding === "CITED_COMPARATIVE_FORM" ? "Cited form with comparative evidence" :
                           component.sourceReference?.partOfSpeech === "suffix" ? "Exact written affix" : "Standalone form"}{" "}
                         “{component.sourceForm}”: {component.sourceMeaning}. {component.contributionHypothesis}{" "}
                         {component.sourceReference
