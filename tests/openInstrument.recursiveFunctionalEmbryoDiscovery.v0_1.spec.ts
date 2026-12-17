@@ -1673,6 +1673,45 @@ describe("evidence-bound contextual composition", () => {
     expect(replay(input("PËRULEM", [base, { ...target, gloss: "to become angry; to honour" }, voice]))).toEqual([]);
   });
 
+  test("compares shared property slots through reverse lexical evidence and grouped change verbs", () => {
+    const action = sourceSense("plak", "verb", "to make old, make age");
+    const expanded = sourceSense("plakem", "verb", "to age; to become/grow/get old");
+    const voice = sourceSense("-em", "suffix", "Forms verbs in mediopassive voice from active voice");
+    const target = { ...expanded, relatedForms: [relation(expanded, "plak", "SOURCE_RELATED_FORM")] };
+    const request = input("PLAKEM", [action, target, voice]);
+    expect(replay(request)).toEqual([expect.objectContaining({
+      changedState: "If the property-change reading applies, the same affected entity becomes old.",
+      wholeWordStatus: "UNRESOLVED",
+    })]);
+    expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+    expect(replay(input("PLAKEM", [action, expanded, voice]))).toEqual([]);
+    const incompatible = [
+      "to become/grow/get older",
+      "not to become/grow/get old",
+      "to become/grow/get old enough to work",
+      "to make old; to cause someone to become old",
+      "to stay old",
+      "to become/grow/get wise",
+    ];
+    for (const gloss of incompatible) {
+      expect(replay(input("PLAKEM", [action, { ...target, gloss }, voice]))).toEqual([]);
+    }
+  });
+
+  test("retains progressive aspect, degree notation and timing from the compared sense", () => {
+    const action = sourceSense("plak", "verb", "to make cold(er), warm(er)");
+    const expanded = sourceSense("plakem", "verb", "to be getting cold(er) (before hardening)");
+    const voice = sourceSense("-em", "suffix", "Forms verbs in mediopassive voice from active voice");
+    const target = { ...expanded, relatedForms: [relation(expanded, "plak", "SOURCE_RELATED_FORM")] };
+    expect(replay(input("PLAKEM", [action, target, voice]))).toEqual([expect.objectContaining({
+      changedState: "If the property-change reading applies, the same affected entity is becoming cold(er) (before hardening).",
+    })]);
+    expect(replay(input("PLAKEM", [action, { ...target, gloss: "to be getting colder" }, voice]))).toEqual([]);
+    expect(replay(input("PLAKEM", [
+      { ...action, gloss: "to make tea" }, { ...target, gloss: "to be getting tea" }, voice,
+    ]))).toEqual([]);
+  });
+
   test("propagates the same domain through two steps and rejects incompatible nested senses", () => {
     const modifier = sourceSense("mbarë", "adv", "entirely, completely, wholly");
     const outer = sourceSense("kombëtar", "adj", "national");
