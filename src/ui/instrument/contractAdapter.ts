@@ -36,6 +36,7 @@ import {
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1,
   recursiveRelatedFormSchemaV0_1,
+  planComparativeToolCitationV0_1,
   relatedAssertionIsWellFormed,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 import type { AlbanianSourceLinkedComponentReadingV0_1 } from "@/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
@@ -3806,7 +3807,10 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         return JSON.stringify(source.synonyms) === JSON.stringify(synonyms) &&
           JSON.stringify(source.relatedForms) === JSON.stringify(relatedForms.slice(0, MAX_RECURSIVE_RELATED_FORMS_V0_1));
       });
-      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound) {
+      const citation = parsed.success ? parsed.data.comparativeToolEvidence?.citation : undefined;
+      const comparisonCitationBound = !citation || (parsed.success && Array.isArray(exactFacts) &&
+        JSON.stringify(citation) === JSON.stringify(planComparativeToolCitationV0_1(parsed.data.word, parsed.data.spans, exactFacts)));
+      if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound && comparisonCitationBound) {
         try {
           const localResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
           const matchesReplay = (expected: unknown, supplied: unknown) =>

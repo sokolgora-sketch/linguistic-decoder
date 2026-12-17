@@ -298,6 +298,18 @@ const expansionRoleEvidenceSchema = z.object({
   relations: z.array(expansionRoleRelationSchema).max(16),
 }).strict();
 
+const comparativeToolCitationSchema = z.object({
+  ownerRecordId: z.string().min(1).max(240),
+  ownerLocator: z.string().min(1).max(640),
+  templateOrdinal: z.number().int().min(0).max(63),
+  form: z.string().regex(/^\p{L}{2,24}$/u),
+  lemma: z.string().regex(/^[a-z]+(?:[ -][a-z]+){0,2}$/u),
+}).strict();
+const comparativeToolEvidenceSchema = z.object({
+  citation: comparativeToolCitationSchema,
+  comparison: generalizedSourceSenseSchemaV0_1,
+}).strict();
+
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   word: z.string().min(2).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
@@ -313,6 +325,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   linkedFamilySenses: z.array(sourceReferenceSchema).max(24).optional().catch(undefined),
   reciprocalActivityEvidence: reciprocalActivityEvidenceSchema.optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
+  comparativeToolEvidence: comparativeToolEvidenceSchema.optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
   mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
   retainedFunctionalKnowledge: z.array(retainedKnowledgeSchema).max(4).optional().catch(undefined),
@@ -555,7 +568,7 @@ export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   }>;
   components: readonly (IntegratedComponentDraftV0_1 & Readonly<{
     sourceStatus: "reviewed_accepted" | "SOURCE_REPORTED";
-    binding: "EXACT_WRITTEN_FORM" | "NEARBY_LEXICAL_PROBE";
+    binding: "EXACT_WRITTEN_FORM" | "NEARBY_LEXICAL_PROBE" | "CITED_COMPARATIVE_FORM";
   }>)[];
   writtenVoices: readonly Readonly<{ voice: SevenVoiceKey; position: number }>[];
   unresolvedComponents: RecursiveFunctionalEmbryoAlternativeV0_1["unresolvedComponents"];
@@ -4130,6 +4143,78 @@ function investigateDescriptiveFamily(input: RecursiveFunctionalEmbryoDiscoveryI
   return [...distinct.values()].slice(0, 4);
 }
 
+const comparativeToolOwnerSchema = z.object({
+  form: z.string(),
+  partOfSpeech: z.literal("noun"),
+  languageCode: z.literal("sq"),
+  sourceRecordId: z.string(),
+  entryLocator: z.string(),
+  etymologyLinks: z.array(z.object({ sourceForm: z.string(), reference: z.string() })),
+  etymologyTemplates: z.array(z.object({ name: z.string(), args: z.record(z.string(), z.string()) })),
+});
+
+// An explicit same-language comparison can nominate an exact written
+// component even when the cited form has no standalone lexical entry.
+export function planComparativeToolCitationV0_1(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], facts: readonly unknown[],
+) {
+  if (word !== word.normalize("NFC")) return;
+  const candidates = facts.flatMap((fact) => {
+    const parsed = comparativeToolOwnerSchema.safeParse(fact);
+    if (!parsed.success || normalized(parsed.data.form) !== normalized(word)) return [];
+    const owner = parsed.data;
+    return owner.etymologyTemplates.slice(0, 64).flatMap(({ name, args }, templateOrdinal) => {
+      const form = args["2"];
+      const lemma = args["4"];
+      if (name !== "cog" || args["1"] !== "sq" || !form || !lemma ||
+        !owner.etymologyLinks.some((link) => link.sourceForm === form && link.reference === form + "#Albanian") ||
+        !spans.some(({ start, end, surface }) => start === 0 && end < [...word].length &&
+          surface === [...word].slice(0, end).join("") && normalized(surface) === normalized(form))) return [];
+      const citation = comparativeToolCitationSchema.safeParse({
+        ownerRecordId: owner.sourceRecordId, ownerLocator: owner.entryLocator, templateOrdinal, form, lemma: normalized(lemma),
+      });
+      return citation.success ? [citation.data] : [];
+    });
+  });
+  return candidates.length === 1 ? candidates[0] : undefined;
+}
+
+function describesHoleMakingPurpose(gloss: string) {
+  if (/\b(?:no|not|never|cannot|without|unable)\b/iu.test(gloss)) return false;
+  const purpose = /\bused (?:to|for) ([^;.)]+)/iu.exec(gloss)?.[1];
+  return purpose?.split(/,\s*/u).some((clause) =>
+    /^(?:make|making|create|creating|drill|drilling|bore|boring|dig|digging) (?:a )?holes?(?:$| (?:in|into|through) [a-z ]+$)/iu.test(clause));
+}
+
+function investigateComparativeToolPurpose(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const evidence = input.comparativeToolEvidence;
+  if (!evidence) return;
+  const { citation, comparison } = evidence;
+  if (comparison.family !== "OEWN" || comparison.form !== citation.lemma || comparison.partOfSpeech !== "noun" ||
+    !comparison.senseId?.includes("%1:06:") || !validReference(comparison) ||
+    !describesHoleMakingPurpose(comparison.gloss)) return;
+  const span = input.spans.find(({ start, end, surface }) => start === 0 && end < [...input.word].length &&
+    surface === [...input.word].slice(0, end).join("") && normalized(surface) === normalized(citation.form));
+  if (!span) return;
+  const target = meaningReferences(input.word, input.sourceSenses).find((noun) =>
+    noun.family === "Kaikki" && noun.partOfSpeech === "noun" && noun.senseId && validReference(noun) &&
+    noun.recordId === citation.ownerRecordId && noun.locator === citation.ownerLocator &&
+    describesHoleMakingPurpose(noun.gloss));
+  if (!target) return;
+  const initial = { entity: "material", state: "before hole-making" };
+  const [path] = composeFunctionalRelationshipsV0_2({
+    id: "comparative-tool-purpose", version: "v0_2", groundingId: comparison.senseId,
+    status: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", concept: "shared tool purpose",
+    participants: [{ id: "tool", label: citation.lemma }, { id: initial.entity, label: "material" }],
+    assumption: "The cited tool comparison may apply to the written component.",
+    initial,
+    relationships: [{ id: "make-opening", actor: "tool", action: "make a hole in material",
+      requires: initial, yields: { entity: initial.entity, state: "has an opening" } }],
+    unresolved: "The component's standalone meaning and the precise tool and material remain unresolved.",
+  });
+  return path?.[0] ? { span, citation, comparison, target, purpose: path[0].action } : undefined;
+}
+
 function investigateContextualRoleComposition(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const points = [...input.word];
   const spans = input.spans.filter(({ surface, start, end }) =>
@@ -4737,6 +4822,16 @@ function buildPartialInvestigations(
       if (existingRows.length + results.length === 24) break;
       add("STRUCTURED_WRITTEN_ROLE_BINDING", components, interaction, null);
     }
+  }
+  const comparativeTool = existingRows.length + results.length < 24 ? investigateComparativeToolPurpose(input) : undefined;
+  if (comparativeTool) {
+    const { span, citation, comparison, target, purpose } = comparativeTool;
+    add("STRUCTURED_WRITTEN_ROLE_BINDING", [{
+      span, role: "candidate tool function", sourceForm: citation.form, sourceMeaning: citation.lemma,
+      sourceReference: comparison, sourceStatus: "SOURCE_REPORTED",
+      binding: "CITED_COMPARATIVE_FORM", evidenceReference: comparison.locator,
+      contributionHypothesis: `Kaikki cites the component in “${target.form}” (record-level etymology_templates[${citation.templateOrdinal}] · ${citation.ownerLocator}). OEWN independently describes the compared tool’s purpose.`,
+    }], `If the cited “${citation.lemma}” comparison applies to “${span.surface}”, it could contribute a tool used to ${purpose}. The expanded word also reports this purpose. Actual use, the tool’s exact form and the component’s standalone meaning remain unresolved.`, null);
   }
   return [...existingRows, ...results].slice(0, 24);
 }
