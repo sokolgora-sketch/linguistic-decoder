@@ -1630,3 +1630,67 @@ describe("source-owned functional family coverage", () => {
     expect(replay({ ...request, sourceSenses: [owningBase, noun] })).toEqual([]);
   });
 });
+
+describe("evidence-bound contextual composition", () => {
+  const relation = (owner: RecursiveFunctionalSourceSenseV0_1, form: string,
+    kind: "SOURCE_DERIVED_FORM" | "SOURCE_RELATED_FORM" = "SOURCE_DERIVED_FORM"): RecursiveFunctionalSourceSenseV0_1["relatedForms"][number] => ({
+    form, relation: kind, entryLocator: "jsonl://word/" + encodeURIComponent(form),
+    sourceRelationAssertion: { assertionScope: "SOURCE_SENSE", sourceSenseId: owner.senseId,
+      sourceSenseOrdinal: owner.senseOrdinal, sourceSenseIdentityStatus: "VERIFIED", sourceAssertionOrdinal: 0, reasonCodes: [] },
+  });
+  const replay = (request: RecursiveFunctionalEmbryoDiscoveryInputV0_1) =>
+    buildIntegratedFunctionalReasoningV0_1(request, buildRecursiveFunctionalEmbryoDiscoveryV0_1(request)!, {})
+      .partialInvestigations ?? [];
+
+  test("composes a linked absence with an alternative without needing a target gloss", () => {
+    const pa = sourceSense("pa", "prep", "without, minus");
+    const other = sourceSense("tjetër", "adj", "other, another");
+    const request = input("PATJETËR", [
+      { ...pa, relatedForms: [relation(pa, "patjetër")] },
+      { ...other, relatedForms: [relation(other, "patjetër")] },
+    ]);
+    expect(replay(request)).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("no relevant alternative remains"),
+      changedState: null, wholeWordStatus: "UNRESOLVED",
+    })]);
+    expect(replay(input("PATJETËR", [request.sourceSenses[0]!, other]))).toEqual([]);
+    expect(replay(input("PATJETËR", [request.sourceSenses[0]!, { ...request.sourceSenses[1]!, gloss: "next, following" }]))).toEqual([]);
+    expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+  });
+
+  test("requires matched property, voice and source relation for the qualitative consequence", () => {
+    const shorter = sourceSense("përul", "verb", "to make humble");
+    const base = { ...shorter, relatedForms: [relation(shorter, "përulem", "SOURCE_RELATED_FORM")] };
+    const target = sourceSense("përulem", "verb", "to become humble; to honour, show reverence, respect");
+    const voice = sourceSense("-em", "suffix", "Forms verbs in mediopassive voice from active voice");
+    const request = input("PËRULEM", [base, target, voice]);
+    expect(replay(request)).toEqual([expect.objectContaining({
+      changedState: "If the property-change reading applies, the same affected entity becomes humble.",
+      unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "EM" }), meaning: null })],
+    })]);
+    expect(replay(input("PËRULEM", [shorter, target, voice]))).toEqual([]);
+    expect(replay(input("PËRULEM", [base, target]))).toEqual([]);
+    expect(replay(input("PËRULEM", [base, { ...target, gloss: "to become angry; to honour" }, voice]))).toEqual([]);
+  });
+
+  test("propagates the same domain through two steps and rejects incompatible nested senses", () => {
+    const modifier = sourceSense("mbarë", "adv", "entirely, completely, wholly");
+    const outer = sourceSense("kombëtar", "adj", "national");
+    const adjective = { ...outer, relatedForms: [relation(outer, "komb", "SOURCE_RELATED_FORM"),
+      { ...relation(outer, "mbarëkombëtar"), sourceRelationAssertion: {
+        ...relation(outer, "mbarëkombëtar").sourceRelationAssertion, sourceAssertionOrdinal: 1,
+      } }] };
+    const noun = sourceSense("komb", "noun", "nation, people, community, folk");
+    const request = { ...input("MBARËKOMBËTAR", [modifier, adjective]),
+      linkedFamilySenses: [{ ...noun, relatedForms: [relation(noun, "kombëtar")] }] };
+    expect(replay(request)).toEqual([expect.objectContaining({
+      interaction: expect.stringContaining("across the whole nation"),
+      changedState: null,
+      components: [expect.objectContaining({ sourceForm: "mbarë" }), expect.objectContaining({ sourceForm: "kombëtar" })],
+    })]);
+    expect(replay({ ...request, linkedFamilySenses: [] })).toEqual([]);
+    expect(replay({ ...request, linkedFamilySenses: [{ ...request.linkedFamilySenses[0]!, gloss: "stone" }] })).toEqual([]);
+    expect(replay({ ...request, sourceSenses: [{ ...modifier, gloss: "favourably" }, adjective] })).toEqual([]);
+    expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+  });
+});

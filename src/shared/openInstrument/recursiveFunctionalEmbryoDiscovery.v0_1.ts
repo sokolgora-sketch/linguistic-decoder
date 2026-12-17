@@ -3665,12 +3665,21 @@ function investigateVoiceChangeConsequence(input: RecursiveFunctionalEmbryoDisco
     return meaningReferences(span.surface, input.sourceSenses).flatMap((action) => {
       if (action.family !== "Kaikki" || action.partOfSpeech !== "verb" || !action.senseId || !validReference(action)) return [];
       const causal = /^to cause to (.+)$/u.exec(normalized(action.gloss))?.[1];
-      if (!causal) return [];
+      const property = /^to make ([a-z]{3,})$/u.exec(normalized(action.gloss))?.[1];
+      const linkedProperty = property && action.relatedForms.find((row) =>
+        normalized(row.form) === normalized(input.word) && relatedAssertionIsWellFormed(action, row) &&
+        (row.sourceRelationAssertion.assertionScope === "SOURCE_RECORD" ||
+          row.sourceRelationAssertion.sourceSenseIdentityStatus === "VERIFIED"));
+      if (!causal && !linkedProperty) return [];
       return complete.flatMap((undergoer) => {
-        // Keep the whole predicate and its qualifiers in scope. A matching
-        // substring does not establish continuity through the voice change.
-        if (normalized(undergoer.gloss) !== "to " + causal) return [];
-        const [, condition, qualifier] = /(?:^|, )become ([a-z]+er|(?:more|less) [a-z]+)(?: \(also ([a-z ]+)\))?$/u.exec(causal) ?? [];
+        // Compare entire predicates. Separate semicolon-delimited senses do
+        // not inherit a property read from a neighboring clause.
+        const qualitative = Boolean(linkedProperty && normalized(undergoer.gloss).split(/;/u)
+          .some((clause) => clause.trim() === "to become " + property));
+        const [, relative, qualifier] = causal && normalized(undergoer.gloss) === "to " + causal
+          ? /(?:^|, )become ([a-z]+er|(?:more|less) [a-z]+)(?: \(also ([a-z ]+)\))?$/u.exec(causal) ?? []
+          : [];
+        const condition = qualitative ? property : relative;
         if (!condition) return [];
         const initial = { entity: "affected", state: "condition before the described change" };
         const paths = composeFunctionalRelationshipsV0_2({
@@ -3680,11 +3689,11 @@ function investigateVoiceChangeConsequence(input: RecursiveFunctionalEmbryoDisco
           assumption: "The matched change predicate is retained through the source-described voice contrast.",
           initial,
           relationships: [{ id: "undergo-change", actor: "affected", action: "undergo the change",
-            requires: initial, yields: { entity: "affected", state: condition + " than before" } }],
+            requires: initial, yields: { entity: "affected", state: qualitative ? condition : condition + " than before" } }],
           unresolved: "The affected entity’s identity and any external cause remain unresolved.",
         });
         const step = paths[0]?.[0];
-        return step ? [{ span, action, undergoer, affix, qualifier, result: step.yields.state }] : [];
+        return step ? [{ span, action, undergoer, affix, qualifier, qualitative, result: step.yields.state }] : [];
       });
     });
   }).slice(0, 2);
@@ -3860,11 +3869,13 @@ function investigateContextualReference(input: RecursiveFunctionalEmbryoDiscover
   }).slice(0, 4);
 }
 
-type ContextualRoleEvidence = "midpoint" | "interval" | "crossing" | "written-symbol" | "joint" | "responsibility";
+type ContextualRoleEvidence = "midpoint" | "interval" | "crossing" | "written-symbol" | "joint" | "responsibility" | "absence" | "alternative";
 
 function contextualRoleEvidence(sense: RecursiveFunctionalSourceSenseV0_1): ContextualRoleEvidence | undefined {
   const meaning = normalized(sense.gloss).trim();
   if (sense.partOfSpeech === "adv" && /^(?:together|jointly)$/u.test(meaning)) return "joint";
+  if (sense.partOfSpeech === "prep" && /^(?:without|without, minus)$/u.test(meaning)) return "absence";
+  if (sense.partOfSpeech === "adj" && /^(?:other|different), another$/u.test(meaning)) return "alternative";
   if (sense.partOfSpeech !== "noun") return;
   if (meaning === "middle") return "midpoint";
   if (referenceScope(sense, "after") === "interval" ||
@@ -3892,6 +3903,11 @@ const contextualRoleFrames = [
     operator: "joint", operand: "responsibility", role: "condition that can be shared",
     operation: "attribute the condition to multiple participants together",
     outcome: (condition: string) => `If “${condition}” supplies the condition, more than one participant can bear responsibility for the same matter. The participants, their respective shares of responsibility and the event remain unresolved.`,
+  },
+  {
+    operator: "absence", operand: "alternative", role: "alternative under consideration",
+    operation: "exclude a competing option from consideration",
+    outcome: (alternative: string) => `If “${alternative}” supplies another option, the absence relation excludes that option from consideration. In a choice context, the remaining course can be treated as settled when no relevant alternative remains. Which course is at issue remains unresolved.`,
   },
 ] as const;
 
@@ -3933,12 +3949,88 @@ function agentFamilyAnchors(word: string, spans: readonly RecursiveFunctionalSpa
   }).slice(0, 8);
 }
 
+function scopedDomainAnchors(word: string, spans: readonly RecursiveFunctionalSpanV0_1[],
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
+  const points = [...word];
+  const exact = spans.filter(({ surface, start, end }) =>
+    start >= 0 && end > start && end <= points.length && points.slice(start, end).join("") === surface);
+  return exact.filter(({ start, end }) => start === 0 && end < points.length).flatMap((scope) => {
+    const modifier = meaningReferences(scope.surface, senses).find((sense) => sense.family === "Kaikki" &&
+      sense.partOfSpeech === "adv" && sense.senseId && validReference(sense) &&
+      /^(?:entirely|wholly|completely)(?:,|;|$)/u.test(normalized(sense.gloss)));
+    const outer = exact.find(({ start, end }) => start === scope.end && end === points.length);
+    if (!modifier || !outer) return [];
+    return meaningReferences(outer.surface, senses).flatMap((sense) => {
+      const transition = familyDerivation(sense, word);
+      if (sense.family !== "Kaikki" || sense.partOfSpeech !== "adj" || !sense.senseId || !validReference(sense) ||
+        transition?.sourceRelationAssertion.assertionScope !== "SOURCE_SENSE") return [];
+      return exact.filter((inner) => inner.start === outer.start && inner.end < outer.end)
+        .flatMap((inner) => {
+          const relation = sense.relatedForms.find((row) => row.relation === "SOURCE_RELATED_FORM" &&
+            normalized(row.form) === normalized(inner.surface) && relatedAssertionIsWellFormed(sense, row) &&
+            row.sourceRelationAssertion.sourceSenseIdentityStatus === "VERIFIED");
+          return relation ? [{ scope, modifier, outer, sense, inner }] : [];
+        });
+    });
+  }).slice(0, 4);
+}
+
+function investigateScopedDomainComposition(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const witnesses = input.linkedFamilySenses ?? [];
+  if (!identityIsUnique(witnesses)) return [];
+  return scopedDomainAnchors(input.word, input.spans, input.sourceSenses).flatMap((anchor) => {
+    const { modifier, sense, inner } = anchor;
+    const lexical = [...new Map(meaningReferences(inner.surface, [...input.sourceSenses, ...witnesses])
+      .map((sense) => [sourceIdentity(sense), sense])).values()];
+    return lexical.flatMap((noun) => {
+      if (noun.family !== "Kaikki" || noun.partOfSpeech !== "noun" || !noun.senseId ||
+        !validReference(noun) || !familyDerivation(noun, sense.form)) return [];
+      // The compared senses must supply the same lexical domain. An
+      // adjective's formal overlap with a noun is insufficient on its own.
+      const domain = simpleSenseTerms(noun.gloss).find((label) =>
+        simpleSenseTerms(sense.gloss).some((adjective) => adjective === label + "al" || adjective === label + "ic"));
+      if (!domain) return [];
+      const initial = { entity: "domain", state: domain };
+      const related = { entity: initial.entity, state: `applicability relative to the ${domain}` };
+      const scoped = { entity: initial.entity, state: `applicability across the whole ${domain}` };
+      const [chain] = composeFunctionalRelationshipsV0_2({
+        id: "scoped-lexical-domain", version: "v0_2", groundingId: noun.senseId,
+        status: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", concept: "domain and extent",
+        participants: [{ id: initial.entity, label: domain }],
+        assumption: "Reciprocally supported source forms may retain this lexical domain.",
+        initial,
+        relationships: [
+          { id: "relate-to-domain", actor: initial.entity, action: "relate the adjective to the selected domain",
+            requires: initial, yields: related },
+          { id: "extend-domain", actor: initial.entity, action: "extend scope to the full domain",
+            requires: related, yields: scoped },
+        ],
+        unresolved: "What has that scope and the domain’s exact boundaries remain unresolved.",
+      });
+      if (chain?.length !== 2) return [];
+      const components = [{
+        span: anchor.scope, role: "whole extent", sourceForm: modifier.form, sourceMeaning: modifier.gloss,
+        sourceReference: exactSourceReference(modifier), sourceStatus: "SOURCE_REPORTED" as const,
+        binding: "EXACT_WRITTEN_FORM" as const, evidenceReference: modifier.locator,
+        contributionHypothesis: "May extend the scope of the adjacent adjective to its full domain.",
+      }, {
+        span: anchor.outer, role: "domain relation", sourceForm: sense.form, sourceMeaning: sense.gloss,
+        sourceReference: exactSourceReference(sense), sourceStatus: "SOURCE_REPORTED" as const,
+        binding: "EXACT_WRITTEN_FORM" as const, evidenceReference: sense.locator,
+        contributionHypothesis: `The nested written form “${inner.surface}” [${inner.start}, ${inner.end}) supplies “${noun.gloss}” (${noun.locator} · ${noun.senseId}). The independently retrieved noun and adjective carry reciprocal lexical links. Retention of this domain is inferred.`,
+      }];
+      return [{ components, interaction: `If “${inner.surface}” supplies the ${domain} domain, “${anchor.outer.surface}” relates the reading to that domain. “${anchor.scope.surface}” can then give it ${chain[1]!.yields.state}. What has that scope and its exact boundaries remain unresolved.` }];
+    });
+  }).slice(0, 2);
+}
+
 export function planLinkedFunctionalFamilyFormsV0_1(word: string, spans: readonly RecursiveFunctionalSpanV0_1[],
   senses: readonly RecursiveFunctionalSourceSenseV0_1[]) {
   const actions = agentFamilyAnchors(word, spans, senses).flatMap(({ base }) => base.participleOf ? [base.participleOf] : []);
   const derivatives = descriptiveFamilyBases(word, senses).flatMap((sense) => sense.relatedForms
     .map(({ form }) => form).filter((form) => familyDerivation(sense, form)));
-  return [...new Set([...actions, ...derivatives].filter((form) =>
+  const domains = scopedDomainAnchors(word, spans, senses).map(({ inner }) => inner.surface);
+  return [...new Set([...actions, ...derivatives, ...domains].map(normalized).filter((form) =>
     normalized(form) !== normalized(word) && /^\p{L}{2,24}$/u.test(form)))].slice(0, 4);
 }
 
@@ -4037,6 +4129,8 @@ function investigateContextualRoleComposition(input: RecursiveFunctionalEmbryoDi
       const relation = operator.roles?.get(frame.operator);
       const reference = operand.roles?.get(frame.operand);
       if (!relation?.senseId || !reference) return [];
+      if (frame.operator === "absence" && (!familyDerivation(relation, input.word) ||
+        !familyDerivation(reference, input.word))) return [];
       // Composer states represent the hypothesis before and after binding.
       // No event, participant identity or change in the world is asserted.
       const initial = { entity: "reading", state: "independently reported component meanings" };
@@ -4587,7 +4681,7 @@ function buildPartialInvestigations(
       contributionHypothesis: `The source reports “${expanded.form}” as a derivative (derived[${link.sourceRelationAssertion.sourceAssertionOrdinal}] · ${link.entryLocator}). Its independently retrieved sense is “${expanded.gloss}” (${expanded.locator} · ${expanded.senseId}). Retention of the property is inferred.`,
     }], interaction, null);
   }
-  for (const { span, action, undergoer, affix, qualifier, result } of investigateVoiceChangeConsequence(input)) {
+  for (const { span, action, undergoer, affix, qualifier, qualitative, result } of investigateVoiceChangeConsequence(input)) {
     if (existingRows.length + results.length === 24) break;
     add("STRUCTURED_WRITTEN_ROLE_BINDING", [{
       span, role: "retained change predicate", sourceForm: action.form, sourceMeaning: action.gloss,
@@ -4595,7 +4689,7 @@ function buildPartialInvestigations(
       binding: "EXACT_WRITTEN_FORM", evidenceReference: action.locator,
       contributionHypothesis: `The expanded sense is “${undergoer.gloss}” (${undergoer.locator} · ${undergoer.senseId}). The voice evidence is “${affix.gloss}” (${affix.locator} · ${affix.senseId}).`,
     }], `The smaller action supplies a caused change. In the matched expanded reading, the affected entity undergoes the change. Its identity and any external cause remain unresolved.`,
-    `If the size or degree reading applies${qualifier ? ` (the source also mentions ${qualifier})` : ""}, the same affected entity becomes ${result}.`);
+    `If the ${qualitative ? "property-change" : "size or degree"} reading applies${qualifier ? ` (the source also mentions ${qualifier})` : ""}, the same affected entity becomes ${result}.`);
   }
   for (const { span, domain, action, link, comparison, interaction } of investigateDerivedActionParticipants(input)) {
     if (existingRows.length + results.length === 24) break;
@@ -4607,7 +4701,7 @@ function buildPartialInvestigations(
     }], interaction, null);
   }
   if (existingRows.length + results.length < 24) {
-    const references = [...investigateContextualReference(input), ...contextualRoles];
+    const references = [...investigateContextualReference(input), ...contextualRoles, ...investigateScopedDomainComposition(input)];
     for (const { components, interaction } of references) {
       if (existingRows.length + results.length === 24) break;
       add("STRUCTURED_WRITTEN_ROLE_BINDING", components, interaction, null);
