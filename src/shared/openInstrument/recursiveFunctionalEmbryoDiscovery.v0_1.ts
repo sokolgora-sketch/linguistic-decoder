@@ -3651,6 +3651,34 @@ function investigateExpansionActionRoles(input: RecursiveFunctionalEmbryoDiscove
   return findings;
 }
 
+function matchVoicePropertyChange(action: RecursiveFunctionalSourceSenseV0_1, undergoer: RecursiveFunctionalSourceSenseV0_1) {
+  const matchesLink = (owner: RecursiveFunctionalSourceSenseV0_1, other: string) => owner.relatedForms.find((row) =>
+    (row.relation === "SOURCE_RELATED_FORM" || row.relation === "SOURCE_DERIVED_FORM") &&
+    normalized(row.form) === normalized(other) && relatedAssertionIsWellFormed(owner, row) &&
+    (row.sourceRelationAssertion.assertionScope === "SOURCE_RECORD" ||
+      row.sourceRelationAssertion.sourceSenseIdentityStatus === "VERIFIED"));
+  const forward = matchesLink(action, undergoer.form);
+  const link = forward ?? matchesLink(undergoer, action.form);
+  if (!link) return;
+  // A lexical link nominates the pair. Parse each sense's complete predicate
+  // clauses independently and require an explicitly shared property slot.
+  const caused = normalized(action.gloss).split(/;/u).flatMap((clause) => {
+    const match = /^to make ([a-z]+(?:\(er\))?(?:, (?:make )?[a-z]+(?:\(er\))?)*)$/u.exec(clause.trim());
+    return match?.[1]?.split(", ").map((term) => term.replace(/^make /u, "")) ?? [];
+  });
+  if (!caused.length) return;
+  for (const clause of normalized(undergoer.gloss).split(/;/u)) {
+    const change = /^to (become(?:\/(?:grow|get))*|be getting) ([a-z]+(?:\(er\))?(?:, [a-z]+(?:\(er\))?)*)(?: \((before [a-z ]+)\))?$/u.exec(clause.trim());
+    if (!change) continue;
+    const progressive = change[1] === "be getting";
+    const properties = [...new Set(change[2]!.split(", ").filter((term) =>
+      caused.includes(term) && (!progressive || term.endsWith("(er)"))))];
+    if (properties.length) return {
+      condition: properties.join(" or "), progressive, qualifier: change[3], link, owner: forward ? action : undergoer,
+    };
+  }
+}
+
 function investigateVoiceChangeConsequence(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
   const points = [...input.word];
   const complete = meaningReferences(input.word, input.sourceSenses).filter((sense) =>
@@ -3670,7 +3698,6 @@ function investigateVoiceChangeConsequence(input: RecursiveFunctionalEmbryoDisco
         normalized(row.form) === normalized(input.word) && relatedAssertionIsWellFormed(action, row) &&
         (row.sourceRelationAssertion.assertionScope === "SOURCE_RECORD" ||
           row.sourceRelationAssertion.sourceSenseIdentityStatus === "VERIFIED"));
-      if (!causal && !linkedProperty) return [];
       return complete.flatMap((undergoer) => {
         // Compare entire predicates. Separate semicolon-delimited senses do
         // not inherit a property read from a neighboring clause.
@@ -3679,7 +3706,8 @@ function investigateVoiceChangeConsequence(input: RecursiveFunctionalEmbryoDisco
         const [, relative, qualifier] = causal && normalized(undergoer.gloss) === "to " + causal
           ? /(?:^|, )become ([a-z]+er|(?:more|less) [a-z]+)(?: \(also ([a-z ]+)\))?$/u.exec(causal) ?? []
           : [];
-        const condition = qualitative ? property : relative;
+        const matched = !qualitative && !relative ? matchVoicePropertyChange(action, undergoer) : undefined;
+        const condition = qualitative ? property : relative ?? matched?.condition;
         if (!condition) return [];
         const initial = { entity: "affected", state: "condition before the described change" };
         const paths = composeFunctionalRelationshipsV0_2({
@@ -3689,11 +3717,11 @@ function investigateVoiceChangeConsequence(input: RecursiveFunctionalEmbryoDisco
           assumption: "The matched change predicate is retained through the source-described voice contrast.",
           initial,
           relationships: [{ id: "undergo-change", actor: "affected", action: "undergo the change",
-            requires: initial, yields: { entity: "affected", state: qualitative ? condition : condition + " than before" } }],
+            requires: initial, yields: { entity: "affected", state: qualitative || matched ? condition : condition + " than before" } }],
           unresolved: "The affected entity’s identity and any external cause remain unresolved.",
         });
         const step = paths[0]?.[0];
-        return step ? [{ span, action, undergoer, affix, qualifier, qualitative, result: step.yields.state }] : [];
+        return step ? [{ span, action, undergoer, affix, qualifier, qualitative, matched, result: step.yields.state }] : [];
       });
     });
   }).slice(0, 2);
@@ -4681,15 +4709,18 @@ function buildPartialInvestigations(
       contributionHypothesis: `The source reports “${expanded.form}” as a derivative (derived[${link.sourceRelationAssertion.sourceAssertionOrdinal}] · ${link.entryLocator}). Its independently retrieved sense is “${expanded.gloss}” (${expanded.locator} · ${expanded.senseId}). Retention of the property is inferred.`,
     }], interaction, null);
   }
-  for (const { span, action, undergoer, affix, qualifier, qualitative, result } of investigateVoiceChangeConsequence(input)) {
+  for (const { span, action, undergoer, affix, qualifier, qualitative, matched, result } of investigateVoiceChangeConsequence(input)) {
     if (existingRows.length + results.length === 24) break;
     add("STRUCTURED_WRITTEN_ROLE_BINDING", [{
       span, role: "retained change predicate", sourceForm: action.form, sourceMeaning: action.gloss,
       sourceReference: exactSourceReference(action), sourceStatus: "SOURCE_REPORTED",
       binding: "EXACT_WRITTEN_FORM", evidenceReference: action.locator,
-      contributionHypothesis: `The expanded sense is “${undergoer.gloss}” (${undergoer.locator} · ${undergoer.senseId}). The voice evidence is “${affix.gloss}” (${affix.locator} · ${affix.senseId}).`,
+      contributionHypothesis: `The expanded sense is “${undergoer.gloss}” (${undergoer.locator} · ${undergoer.senseId}). The voice evidence is “${affix.gloss}” (${affix.locator} · ${affix.senseId}).` +
+        (matched ? ` The ${matched.link.sourceRelationAssertion.assertionScope === "SOURCE_RECORD" ? "record-level" : "sense-owned"} lexical link nominates the pair (${matched.owner.locator} · ${matched.link.entryLocator} · assertion ${matched.link.sourceRelationAssertion.sourceAssertionOrdinal}). The shared property is inferred from the two predicates.` : ""),
     }], `The smaller action supplies a caused change. In the matched expanded reading, the affected entity undergoes the change. Its identity and any external cause remain unresolved.`,
-    `If the ${qualitative ? "property-change" : "size or degree"} reading applies${qualifier ? ` (the source also mentions ${qualifier})` : ""}, the same affected entity becomes ${result}.`);
+    matched
+      ? `If the property-change reading applies, the same affected entity ${matched.progressive ? "is becoming" : "becomes"} ${result}${matched.qualifier ? ` (${matched.qualifier})` : ""}.`
+      : `If the ${qualitative ? "property-change" : "size or degree"} reading applies${qualifier ? ` (the source also mentions ${qualifier})` : ""}, the same affected entity becomes ${result}.`);
   }
   for (const { span, domain, action, link, comparison, interaction } of investigateDerivedActionParticipants(input)) {
     if (existingRows.length + results.length === 24) break;
