@@ -16,7 +16,7 @@ import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { MotivationDiscoveryCardV0_1 } from "@/ui/instrument/sections/MotivationDiscoveryCard.v0_1";
 import { buildHeartInstrumentV1 } from "@/v1/heartInstrument.v1";
 import { createElement } from "react";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 
 afterEach(cleanup);
 
@@ -357,7 +357,19 @@ describe("source-authored suffix direct-target AGENT synthetic controls", () => 
     expect(primary).not.toHaveTextContent("occupational category supports this exploratory classification");
     expect(primary).toHaveTextContent("Independent component meaning or function: not established");
     expect(primary).toHaveTextContent("Historical derivation: not established by these source facts.");
-    expect(primary).not.toHaveTextContent("Compare administroj.");
+    const dictionary = within(primary).getByRole("region", { name: "Whole-word meaning" });
+    const comparison = within(primary).getByText("Compare administroj.");
+    const wordHistory = comparison.closest("details")!;
+    expect(dictionary).toContainElement(wordHistory);
+    expect(wordHistory).not.toHaveAttribute("open");
+    expect(comparison).not.toBeVisible();
+    expect(within(wordHistory).getByText("Source-reported etymology")).toBeInTheDocument();
+    fireEvent.click(within(wordHistory).getByText("Forms and word history"));
+    expect(wordHistory).toHaveAttribute("open");
+    expect(comparison).toBeVisible();
+    expect(within(primary).getByTestId("primary-albanian-functional-reading")).not.toHaveTextContent(
+      "Compare administroj.",
+    );
     expect(primary).toHaveTextContent("an additional source sense");
     expect(screen.getByTestId("motivation-discovery-card")).toHaveTextContent(
       "Source-authored etymology (attributed): Compare administroj.",
