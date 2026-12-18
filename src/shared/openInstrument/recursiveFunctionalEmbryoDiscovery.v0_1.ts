@@ -1,3 +1,4 @@
+import type { AlbanianWholeWordContextV0_1 } from "./albanianWholeWordContext.v0_1";
 import { extractAlbanianInstrumentPurposeV0_1 } from "./albanianAgentiveDefinitionAnalyzer.v0_1";
 import { expansionInstrumentComparisonSchemaV0_1, matchExpansionInstrumentV0_1, type ExpansionInstrumentComparisonV0_1 } from "./expansionInstrumentEvidence.v0_1";
 import { acquiredCausalEvidenceSchemaV0_1, bindAcquiredCausalRoleV0_1 } from "./acquiredFunctionalRelationship.v0_1";
@@ -3375,12 +3376,19 @@ export function planMappedCausalProbesV0_1(
 
 function albanianInstrumentPurposeAnchors(
   word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+  context?: AlbanianWholeWordContextV0_1,
 ) {
   const points = [...word];
   if (word !== word.normalize("NFC")) return [];
   const nouns = meaningReferences(word, senses).flatMap((noun) => {
     if (noun.family !== "AlbaNet" || noun.partOfSpeech !== "noun" || !validReference(noun)) return [];
-    const purpose = extractAlbanianInstrumentPurposeV0_1(noun.gloss);
+    // Only the server planner has shared context. Replay still recomputes from the exact gloss.
+    const bound = context?.inputForm === word ? context.senses.find(({ evidence }) =>
+      evidence.family === noun.family && evidence.recordId === noun.recordId && evidence.locator === noun.locator &&
+      evidence.form === noun.form && evidence.partOfSpeech === noun.partOfSpeech && evidence.senseId === noun.senseId &&
+      evidence.senseOrdinal === noun.senseOrdinal && evidence.definitions[noun.glossOrdinal] === noun.gloss)
+      ?.definitionReadings[noun.glossOrdinal] : undefined;
+    const purpose = bound ? bound.understanding.instrumentPurpose : extractAlbanianInstrumentPurposeV0_1(noun.gloss);
     return purpose ? [{ noun, purpose }] : [];
   }).slice(0, 4);
   if (!nouns.length) return [];
@@ -3400,8 +3408,9 @@ function albanianInstrumentPurposeAnchors(
 
 export function planAlbanianInstrumentPurposeFormsV0_1(
   word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+  context?: AlbanianWholeWordContextV0_1,
 ) {
-  return [...new Set(albanianInstrumentPurposeAnchors(word, spans, senses)
+  return [...new Set(albanianInstrumentPurposeAnchors(word, spans, senses, context)
     .flatMap(({ purpose }) => purpose.purposes.map(({ predicate }) => normalized(predicate))))].slice(0, 4);
 }
 

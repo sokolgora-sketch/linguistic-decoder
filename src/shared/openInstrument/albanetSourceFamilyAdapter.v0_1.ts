@@ -54,6 +54,7 @@ export type AlbaNetSourceRecordV0_1 = Readonly<{
   sourceRecordId: string;
   synsetId: string;
   lemma: string;
+  synsetLemmas?: readonly string[];
   definitions: readonly string[];
   examples: readonly string[];
   relationTypes: readonly string[];
@@ -109,11 +110,13 @@ function toSourceRecordsV0_1(
 ): readonly AlbaNetSourceRecordV0_1[] {
   const records: AlbaNetSourceRecordV0_1[] = [];
   for (const [synsetId, synset] of synsets.entries()) {
-    for (const lemma of [...new Set(synset.lemmas)].sort(compareTextV0_1)) {
+    const synsetLemmas = Object.freeze([...new Set(synset.lemmas)].sort(compareTextV0_1));
+    for (const lemma of synsetLemmas) {
       records.push({
         sourceRecordId: sourceRecordIdV0_1(synsetId, lemma),
         synsetId,
         lemma,
+        ...(synsetLemmas.length > 1 ? { synsetLemmas } : {}),
         definitions: [...synset.definitions.entries()]
           .sort(([left], [right]) => left - right)
           .map(([, value]) => value),

@@ -10,6 +10,26 @@ import type {
 import { isInterpretationDecisionPolicyV0_1 } from "@/shared/openInstrument/interpretationDecisionPolicy.v0_1";
 import { humanReadableStatusLabelV0_1, humanReadableStatusTextV0_1 } from "@/ui/instrument/sections/humanReadableStatusLabel.v0_1";
 
+const wholeWordKindLabels: Readonly<Record<string, string>> = {
+  HUMAN_AGENT_ROLE: "Person in a role",
+  ACTIVITY_OR_PROCESS: "Activity or process",
+  INSTRUMENT_OR_TOOL: "Instrument or tool",
+  ANIMAL_OR_BIOLOGICAL: "Animal or biological entity",
+  DEMONYM_OR_NATIONALITY: "Nationality or demonym",
+  ADJECTIVE_OR_PROPERTY: "Property or relation",
+  VERBAL_PREDICATE: "Verb sense",
+  NOMINAL_SENSE: "Noun sense",
+};
+
+function dictionaryAntonymText({ form, qualifier, tags }: {
+  form: string;
+  qualifier: string | null;
+  tags: readonly string[];
+}) {
+  const notes = [qualifier, ...tags].filter(Boolean);
+  return notes.length ? form + " (" + notes.join(", ") + ")" : form;
+}
+
 const KAIKKI_ALBANIAN_URL =
   "https://kaikki.org/dictionary/Albanian/kaikki.org-dictionary-Albanian.jsonl";
 
@@ -206,14 +226,159 @@ export function PrimaryAlbanianReadingCardV0_1({
     <section
       aria-label="Albanian word reading"
       data-testid="primary-albanian-reading"
-      className="rounded-xl border border-[#355a7a] bg-[#111a24] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.16)]"
+      className="min-w-0 rounded-xl border border-[#355a7a] bg-[#111a24] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.16)]"
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <h2 className="text-base font-semibold text-[#f5f7fb]">Albanian source reading</h2>
         <span className="rounded-full border border-[#355a7a] px-2.5 py-1 text-[11px] font-semibold text-[#cfe6ff]">
-          {exactSourceStatusLabel(exactSourceStatus)}
+          {reading?.wholeWordContext ? "Kaikki · " : ""}{exactSourceStatusLabel(exactSourceStatus)}
         </span>
       </div>
+
+      {reading?.wholeWordContext ? (
+        <section aria-label="Whole-word meaning" data-testid="primary-albanian-whole-word"
+          className="mt-3 min-w-0 rounded-lg border border-[#355a7a] p-3 text-sm leading-5 text-[#dbe7f2] [overflow-wrap:anywhere]">
+          <h3 className="text-base font-semibold text-[#f5f7fb]">Whole-word meaning</h3>
+          <p className="mt-1 font-semibold">{reading.wholeWordContext.inputForm} · Albanian</p>
+          {reading.wholeWordContext.entries.length ? (
+            <ul className="mt-2 space-y-2" aria-label="Dictionary headwords">
+              {reading.wholeWordContext.entries.map((entry) => (
+                <li key={entry.recordId} className="min-w-0">
+                  <p>
+                    {entry.headword} · {entry.partOfSpeech ?? "Grammatical category unresolved"}
+                    {" · "}
+                    {entry.pronunciation.length ? (
+                      <span aria-label="Source-reported IPA">
+                        {entry.pronunciation.map(({ soundIndex, ipa, tags }, index) => (
+                          <span key={soundIndex}>{index > 0 ? " · " : ""}{ipa}{tags.length ? " (" + tags.join(", ") + ")" : ""}</span>
+                        ))}
+                      </span>
+                    ) : "Pronunciation unresolved"}
+                  </p>
+                  <details className="text-xs">
+                    <summary className="cursor-pointer">Forms and word history</summary>
+                    {entry.inflections.length ? (
+                      <ul aria-label="Source-reported grammatical forms">
+                        {entry.inflections.map(({ form, tags, rawTags, headNumber, sourceOrdinal }) => (
+                          <li key={sourceOrdinal}>
+                            {[form, ...tags, ...rawTags, headNumber === null ? null : "Headword " + headNumber]
+                              .filter(Boolean).join(" · ")}
+                          </li>
+                        ))}
+                      </ul>
+                    ) : <p>No grammatical forms reported for this entry.</p>}
+                    {entry.formLinks.map(({ form, relation, sourceOrdinal, note }) => (
+                      <p key={relation + ":" + sourceOrdinal}>{relation === "INFLECTED_FORM_OF"
+                        ? "Entry inflected form of" : "Entry alternative form of"} · {form}{note ? " · " + note : ""}</p>
+                    ))}
+                    {entry.antonyms.length ? <p>Entry antonyms · {entry.antonyms.map(dictionaryAntonymText).join(", ")}</p> : null}
+                    {entry.etymology ? (
+                      <div className="mt-2">
+                        <p className="font-semibold">Source-reported etymology</p>
+                        {entry.etymology.text ? <p className="whitespace-pre-line">{entry.etymology.text}</p> : null}
+                        {entry.etymology.links.length ? (
+                          <p>Cited forms · {entry.etymology.links.map(({ sourceForm, reference }) =>
+                            sourceForm + " (" + reference + ")").join(", ")}</p>
+                        ) : null}
+                        {entry.etymology.templates.filter(({ expansion }) => expansion).map(({ name, expansion }, index) => (
+                          <p key={index}>{name} · {expansion}</p>
+                        ))}
+                      </div>
+                    ) : <p>Etymology unresolved.</p>}
+                    <p>{entry.locator}</p>
+                    <a className="underline" href={entry.provenance.sourceUrl}>Kaikki · English Wiktionary source</a>
+                  </details>
+                </li>
+              ))}
+            </ul>
+          ) : <p className="text-xs">Pronunciation and grammatical forms unresolved in the available entries.</p>}
+          {!reading.wholeWordContext.senses.length ? <p>Meaning unresolved.</p> : null}
+          <ol className="mt-2 space-y-3">
+            {reading.wholeWordContext.senses.map(({ evidence, definitionReadings, provenance, hypotheses }, index) => (
+              <li key={JSON.stringify([evidence.family, evidence.recordId, evidence.senseOrdinal])}
+                className="min-w-0 rounded border border-[#2e465c] p-2">
+                <p className="font-semibold">Sense {index + 1} · {evidence.form} · {evidence.family}{evidence.partOfSpeech ? ` · ${evidence.partOfSpeech}` : ""}</p>
+                {evidence.formLinks.map(({ form, relation, sourceOrdinal, note }) => (
+                  <p key={relation + ":" + sourceOrdinal}>{relation === "INFLECTED_FORM_OF"
+                    ? "Inflected form of" : "Alternative form of"} · {form}{note ? " · " + note : ""}</p>
+                ))}
+                {evidence.usage.tags.length ? <p className="text-xs">Usage · {evidence.usage.tags.join(", ")}</p> : null}
+                {definitionReadings.map(({ glossOrdinal, understanding }) => (
+                  <div key={glossOrdinal} className="mt-1">
+                    <p>{evidence.definitions[glossOrdinal]}</p>
+                    {understanding.kind && understanding.kind !== "NOMINAL_SENSE" ? (
+                      <p className="text-[#c0ddf3]">
+                        {wholeWordKindLabels[understanding.kind]} · {understanding.basis === "DEFINITION_ANALYSIS"
+                          ? "Inferred from the definition" : "From the grammatical category"}
+                      </p>
+                    ) : null}
+                    {understanding.activity ? <p>Activity described · {understanding.activity}</p> : null}
+                    {understanding.role ? <p>Role described · {understanding.role}</p> : null}
+                    {understanding.relation ? <p>Relationship described · {understanding.description} → {understanding.relation}</p> : null}
+                    {understanding.instrumentPurpose ? (
+                      <p>Inferred purpose · {understanding.instrumentPurpose.purposes.map(({ predicate, object }) =>
+                        object ? `${predicate} ${object}` : predicate).join(" / ")}</p>
+                    ) : null}
+                    {understanding.condition ? <p>Context · {understanding.condition}</p> : null}
+                    {understanding.resultDescription ? <p>Result described · {understanding.resultDescription}</p> : null}
+                  </div>
+                ))}
+                {!definitionReadings.length ? <p>Meaning unresolved.</p> : null}
+                {hypotheses.map(({ comparisonAction, patient, possibleResult }, i) => (
+                  <p key={i} className="mt-1 text-[#c0ddf3]">
+                    Functional hypothesis · The action “{comparisonAction.text}” could affect {patient.description.text} and leave {possibleResult.text}.
+                  </p>
+                ))}
+                <details className="mt-1 text-xs">
+                  <summary className="cursor-pointer">Sense evidence</summary>
+                  {!hypotheses.length && definitionReadings.every(({ understanding }) =>
+                    !understanding.activity && !understanding.relation && !understanding.instrumentPurpose &&
+                    !understanding.resultDescription && understanding.kind === "NOMINAL_SENSE") ? (
+                    <p>Specific function unresolved.</p>
+                  ) : null}
+                  <p>{evidence.locator} · {evidence.senseId ?? "Source sense ID unresolved"}</p>
+                  <p><a className="underline" href={provenance.sourceUrl}>{provenance.family}</a> · SHA-256 {provenance.sha256}
+                    {"license" in provenance ? " · " + provenance.license : ""}
+                  </p>
+                  {hypotheses.map(({ possibleResult }, i) => <p key={i}>Hypothesis evidence · {possibleResult.evidenceRefs.join(" · ")}</p>)}
+                  {evidence.usage.exampleOrdinals.length ? (
+                    <p>Source example indices · {evidence.usage.exampleOrdinals.join(", ")}</p>
+                  ) : null}
+                  {evidence.sourceExamples.length ? (
+                    <ul aria-label="Source examples">
+                      {evidence.sourceExamples.map((example, i) => <li key={i}>{example}</li>)}
+                    </ul>
+                  ) : null}
+                  {evidence.qualifiedGlosses.filter((gloss) => !evidence.definitions.includes(gloss)).map((gloss, i) => (
+                    <p key={i}>Source wording with qualifiers · {gloss}</p>
+                  ))}
+                  {evidence.antonyms.length ? <p>Sense antonyms · {evidence.antonyms.map(dictionaryAntonymText).join(", ")}</p> : null}
+                  {evidence.synsetLemmas.length ? <p>Same AlbaNet synset · {evidence.synsetLemmas.join(", ")}</p> : null}
+                  {evidence.synonyms.length ? <p>Source synonyms · {evidence.synonyms.join(", ")}</p> : null}
+                  {evidence.grammaticalRelations.participleOf ? (
+                    <p>Participle of · {evidence.grammaticalRelations.participleOf}</p>
+                  ) : null}
+                  {evidence.grammaticalRelations.alternativeVerbForm ? (
+                    <p>Alternative verb form · {evidence.grammaticalRelations.alternativeVerbForm.form}</p>
+                  ) : null}
+                  {evidence.relatedForms.map((relation, i) => (
+                    <p key={i}>{relation.relation === "SOURCE_DERIVED_FORM" ? "Derived" : "Related"} · {relation.form} · {relation.sourceRelationAssertion.assertionScope === "SOURCE_SENSE"
+                      ? "Source sense" : "Source entry"}</p>
+                  ))}
+                  {definitionReadings.map(({ glossOrdinal, understanding }) => (
+                    <div key={glossOrdinal}>
+                      {understanding.instrumentPurpose?.unresolvedContinuation ? <p>Unresolved purpose · {understanding.instrumentPurpose?.unresolvedContinuation}</p> : null}
+                      {understanding.evidenceSpan && understanding.evidenceSpan.text !== evidence.definitions[glossOrdinal] ? (
+                        <p>Definition evidence · {understanding.evidenceSpan.text}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </details>
+              </li>
+            ))}
+          </ol>
+        </section>
+      ) : null}
 
       {generalized ? (
         <section

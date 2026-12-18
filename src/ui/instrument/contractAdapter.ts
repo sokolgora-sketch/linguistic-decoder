@@ -1,5 +1,6 @@
 "use client";
 
+import { replayAlbanianWholeWordContextV0_1 } from "@/shared/openInstrument/albanianWholeWordContext.v0_1";
 import { automaticFunctionalExplorationResultSchemaV0_1 } from "@/shared/orchestrator/automaticFunctionalExploration.contract.v0_1";
 import {
   buildGeneralizedFunctionalDiscoveryV0_1,
@@ -3723,12 +3724,19 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
     const discovery = raw[field];
     if (!isRecord(discovery) || !isRecord(discovery.albanianLexicalReading)) continue;
     const {
+      wholeWordContext: suppliedWholeWord,
       generalizedFunctionalDiscovery: generalizedOptional,
       recursiveFunctionalEmbryoDiscovery: suppliedRecursive,
       ...reading
     } = discovery.albanianLexicalReading;
     const recursiveOptional = isRecord(suppliedRecursive) ? { ...suppliedRecursive } : suppliedRecursive;
-    if (generalizedOptional === undefined && recursiveOptional === undefined) continue;
+    if (generalizedOptional === undefined && recursiveOptional === undefined && suppliedWholeWord === undefined) continue;
+    const wholeWordContext = suppliedWholeWord !== undefined && typeof discovery.inputWord === "string" &&
+      (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")
+      ? replayAlbanianWholeWordContextV0_1(discovery.inputWord, suppliedWholeWord,
+          Array.isArray(discovery.exactLexicalSourceFacts) ? discovery.exactLexicalSourceFacts : [],
+          nativeSeparativeEventToStateReadingSchemaV0_1.safeParse(reading.nativeSeparativeEventToState).data)
+      : undefined;
     let safeGeneralized: unknown;
     let safeRecursive: unknown;
     if (isRecord(generalizedOptional) &&
@@ -3939,6 +3947,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
       ...discovery,
       albanianLexicalReading: {
         ...reading,
+        ...(wholeWordContext ? { wholeWordContext } : {}),
         ...(safeGeneralized === undefined ? {} : { generalizedFunctionalDiscovery: safeGeneralized }),
         ...(safeRecursive === undefined ? {} : { recursiveFunctionalEmbryoDiscovery: safeRecursive }),
       },
