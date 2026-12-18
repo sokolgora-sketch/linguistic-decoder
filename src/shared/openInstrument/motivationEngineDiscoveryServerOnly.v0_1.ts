@@ -1,3 +1,8 @@
+import {
+  buildAlbanianWholeWordContextV0_1,
+  wholeWordComparisonSensesV0_1,
+  type AlbanianWholeWordContextV0_1,
+} from "./albanianWholeWordContext.v0_1";
 import { lookupExpansionInstrumentProjectionV0_1 } from "./expansionInstrumentProjectionServerOnly.v0_1";
 import { projectExpansionInstrumentComparisonsV0_1 } from "./expansionInstrumentEvidence.v0_1";
 import { lookupCiliPwn30VerbsV0_1 } from "./ciliPwn30ServerOnly.v0_1";
@@ -95,6 +100,7 @@ import {
 import type { EnglishKaikkiSourceRecordV0_1 } from "@/shared/openInstrument/englishKaikkiSourceFamilyAdapter.v0_1";
 import {
   getAlbanianKaikkiSenseUsageServerOnlyV0_1,
+  getAlbanianKaikkiWholeWordUsageServerOnlyV0_1,
   getAlbanianKaikkiNounRoleTagsServerOnlyV0_1,
   getAlbanianKaikkiDerivativeDescriptorServerOnlyV0_1,
   type AlbanianKaikkiExactLexicalSourceCategoryV0_1,
@@ -327,6 +333,7 @@ export type AlbanianFiveWindowsComparisonV0_1 = Readonly<{
 
 export type AlbanianLexicalReadingV0_1 = Readonly<{
   status: "SUPPORTED" | "NULL";
+  wholeWordContext?: AlbanianWholeWordContextV0_1;
   primarySourceFact: Readonly<{
     sourceRecordId: string;
     entryLocator: string;
@@ -4225,6 +4232,7 @@ async function continueRecursiveFamilyComparisons(
 }
 
 async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
+  wholeWordContext?: AlbanianWholeWordContextV0_1;
   word: string;
   targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
   provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
@@ -4312,7 +4320,7 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const optionalForms = [...new Set([
     ...planRelatedPossibilityAffixesV0_1(input.word, plan.spans, boundedDirect),
     ...planRelatedPossibilityActionsV0_1(input.word, plan.spans, boundedDirect),
-    ...planAlbanianInstrumentPurposeFormsV0_1(input.word, plan.spans, boundedDirect),
+    ...planAlbanianInstrumentPurposeFormsV0_1(input.word, plan.spans, boundedDirect, input.wholeWordContext),
     ...planContextualReferenceFormsV0_1(input.word, plan.spans, boundedDirect),
   ])].filter((form) => !directByForm.has(form));
   if (optionalForms.length > 4) sourceLimitsReached = true;
@@ -4523,6 +4531,7 @@ const MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 = 64 * 1024;
 
 async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
   word: string;
+  wholeWordContext?: AlbanianWholeWordContextV0_1;
   kaikkiAvailable: boolean;
   targetFacts: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[];
   provider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1;
@@ -4657,10 +4666,12 @@ async function discoverGeneralizedAlbanianReadingV0_1(input: Readonly<{
   const proposals = proposeGeneralizedFunctionalDiscoveryV0_1(proposalInput);
   if (!proposals) return undefined;
 
-  const targets = capSenses([
-    ...generalizedKaikkiSensesV0_1(input.word, input.targetFacts),
-    ...(!input.explicitTargetSelection ? albaNetSenses(input.word) : []),
-  ]);
+  const targets = capSenses(input.wholeWordContext
+    ? wholeWordComparisonSensesV0_1(input.wholeWordContext, input.explicitTargetSelection, input.targetFacts[0]?.sourceRecordId)
+    : [
+        ...generalizedKaikkiSensesV0_1(input.word, input.targetFacts),
+        ...(!input.explicitTargetSelection ? albaNetSenses(input.word) : []),
+      ]);
   const provisional = { ...proposalInput, targets, comparisons: [], sourceLimitsReached };
   const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(provisional);
   if (!parsed.success) return undefined;
@@ -4778,6 +4789,21 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     : undefined;
 
   const discoveryAllowed = !(sourceRecordSelectionReason && hasExplicitSourceRecordSelection);
+  const factsById = new Map(input.facts.map((fact) => [fact.sourceRecordId, fact]));
+  const wholeWordContext = discoveryAllowed && input.sourceStatus.status !== "NOT_QUERIED"
+    ? buildAlbanianWholeWordContextV0_1({
+        inputForm: input.word,
+        facts: input.facts,
+        albaNetTargets: albaNetTargetRecords,
+        nativeSeparativeEventToState,
+        useBySense: (recordId, ordinal) => {
+          const sense = factsById.get(recordId)?.senses[ordinal];
+          const usage = sense && getAlbanianKaikkiWholeWordUsageServerOnlyV0_1(sense);
+          return usage ? { tags: [...usage.tags], exampleOrdinals: [...usage.exampleOrdinals] } : undefined;
+        },
+      })
+    : undefined;
+  const wholeWordFields = wholeWordContext ? { wholeWordContext } : {};
   const sourceLookupCache = new Map<string, ReturnType<typeof input.provider.queryWithMetrics>>();
   const sharedDiscoveryProvider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1 = {
     ...input.provider,
@@ -4798,6 +4824,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
           ? Promise.resolve(undefined)
           : discoverGeneralizedAlbanianReadingV0_1({
               word: input.word,
+              wholeWordContext,
               kaikkiAvailable: input.sourceStatus.status !== "UNAVAILABLE",
               targetFacts: evaluatedFacts,
               provider: sharedDiscoveryProvider,
@@ -4805,6 +4832,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
               explicitTargetSelection: hasExplicitSourceRecordSelection,
             }).catch(() => undefined),
         discoverRecursiveFunctionalEmbryoV0_1({
+          wholeWordContext,
           word: input.word,
           targetFacts: evaluatedFacts,
           provider: sharedDiscoveryProvider,
@@ -4872,6 +4900,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     }
     return Object.freeze({
       status: "NULL",
+      ...wholeWordFields,
       ...generalizedFields,
       ...recursiveFields,
       primarySourceFact: null,
@@ -5228,6 +5257,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
 
   return Object.freeze({
     status: "SUPPORTED",
+    ...wholeWordFields,
     ...generalizedFields,
     ...recursiveFields,
     primarySourceFact: Object.freeze({

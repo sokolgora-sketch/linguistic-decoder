@@ -1,0 +1,333 @@
+import type { NativeSeparativeEventToStateReadingV0_1 } from "./nativeSeparativeEventToState.v0_1";
+import { z } from "zod";
+import {
+  analyzeAlbanianAgentiveDefinitionV0_1,
+  extractAlbanianInstrumentPurposeV0_1,
+} from "./albanianAgentiveDefinitionAnalyzer.v0_1";
+import {
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1,
+} from "./albanianKaikkiExactLexicalSourceIdentity.v0_1";
+import {
+  ALBANET_SOURCE_FAMILY_ID_V0_1,
+  ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1,
+  ALBANET_SOURCE_FILE_SHA256_V0_1,
+  ALBANET_SOURCE_LICENSE_V0_1,
+  ALBANET_SOURCE_REPOSITORY_V0_1,
+  ALBANET_SOURCE_REVISION_V0_1,
+} from "./albanetSourceIdentity.v0_1";
+import { generalizedFormKeyV0_1, type GeneralizedSourceSenseV0_1 } from "./generalizedFunctionalDiscovery.v0_1";
+
+const schemaVersion = "open-instrument.albanian-whole-word-context.v0_1";
+const pins = {
+  Kaikki: {
+    family: ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+    sha256: ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+    sourceUrl: ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1,
+  },
+  AlbaNet: {
+    family: ALBANET_SOURCE_FAMILY_ID_V0_1,
+    sha256: ALBANET_SOURCE_FILE_SHA256_V0_1,
+    sourceUrl: ALBANET_SOURCE_REPOSITORY_V0_1 + "/tree/" + ALBANET_SOURCE_REVISION_V0_1 + "/wns/als",
+    license: ALBANET_SOURCE_LICENSE_V0_1,
+  },
+} as const;
+const strings = z.array(z.string());
+// Reject lone surrogates before constructing encoded source locators.
+const sourceForm = z.string().min(1).regex(/^[^\uD800-\uDFFF]+$/u);
+const ordinal = z.number().int().nonnegative();
+const related = z.object({
+  form: z.string(),
+  entryLocator: z.string(),
+  relation: z.enum(["SOURCE_RELATED_FORM", "SOURCE_DERIVED_FORM"]),
+  sourceRelationAssertion: z.object({
+    assertionScope: z.enum(["SOURCE_RECORD", "SOURCE_SENSE", "UNKNOWN_OR_NULL"]),
+    sourceSenseId: z.string().nullable(),
+    sourceSenseOrdinal: ordinal.nullable(),
+    sourceSenseIdentityStatus: z.enum(["VERIFIED", "UNKNOWN_OR_NULL", "NOT_APPLICABLE"]),
+    sourceAssertionOrdinal: ordinal.nullable(),
+    reasonCodes: strings,
+  }),
+});
+const grammaticalRelations = z.object({
+  participleOf: z.string().nullable(),
+  alternativeVerbForm: z.object({ form: z.string(), sourceAssertionOrdinal: ordinal }).nullable(),
+}).strict();
+const category = z.object({
+  name: z.string(), kind: z.string().nullable(), parents: strings, source: z.string().nullable(),
+  orig: z.string().nullable(), langcode: z.string().nullable(), _dis: z.string().nullable(),
+});
+const ipaObservation = z.object({ soundIndex: ordinal, ipa: z.string().nullable(), tags: strings });
+const inflection = z.object({
+  form: sourceForm, tags: strings, rawTags: strings, headNumber: ordinal.nullable(), sourceOrdinal: ordinal,
+});
+const antonym = z.object({ form: sourceForm, qualifier: z.string().nullable(), tags: strings, sourceOrdinal: ordinal });
+const formLink = z.object({
+  form: sourceForm,
+  relation: z.enum(["INFLECTED_FORM_OF", "ALTERNATIVE_FORM_OF"]),
+  note: z.string().nullable(),
+  sourceOrdinal: ordinal,
+});
+const etymologyLink = z.object({ sourceForm: z.string(), reference: z.string() });
+const etymologyTemplate = z.object({ name: z.string(), args: z.record(z.string()), expansion: z.string() });
+const factSchema = z.object({
+  language: z.literal("Albanian"),
+  languageCode: z.literal("sq"),
+  sourceRecordId: z.string(),
+  entryLocator: z.string(),
+  form: sourceForm,
+  partOfSpeech: z.string().nullable(),
+  sourceSnapshot: z.object({
+    sourceFamilyId: z.literal(ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1),
+    sha256: z.literal(ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1),
+  }),
+  ipaObservations: z.array(ipaObservation).optional(),
+  inflections: z.array(inflection).optional(),
+  antonyms: z.array(antonym).optional(),
+  formLinks: z.array(formLink).optional(),
+  etymologyText: z.string().nullable().optional(),
+  etymologyLinks: z.array(etymologyLink).optional(),
+  etymologyTemplates: z.array(etymologyTemplate).optional(),
+  senses: z.array(z.object({ senseId: z.string().nullable(), glosses: strings, categories: z.array(category).optional(), synonyms: strings.optional(),
+    qualifiedGlosses: strings.optional(), antonyms: z.array(antonym).optional(), formLinks: z.array(formLink).optional(),
+    participleOf: z.string().optional(), alternativeVerbForm: grammaticalRelations.shape.alternativeVerbForm.optional() })),
+  relatedForms: z.array(related).optional(),
+});
+const usageSchema = z.object({ tags: strings, exampleOrdinals: z.array(ordinal) }).strict();
+type Usage = z.infer<typeof usageSchema>;
+const evidenceSchema = z.object({
+  family: z.enum(["Kaikki", "AlbaNet"]),
+  recordId: z.string(),
+  locator: z.string(),
+  form: sourceForm,
+  partOfSpeech: z.string().nullable(),
+  senseId: z.string().nullable(),
+  senseOrdinal: ordinal,
+  definitions: strings,
+  qualifiedGlosses: strings,
+  antonyms: z.array(antonym),
+  formLinks: z.array(formLink),
+  synsetLemmas: strings,
+  categories: z.array(category),
+  synonyms: strings,
+  relatedForms: z.array(related),
+  grammaticalRelations,
+  usage: usageSchema,
+  sourceExamples: strings,
+}).strict();
+type SenseEvidence = z.infer<typeof evidenceSchema>;
+const contextEvidenceSchema = z.object({
+  schemaVersion: z.literal(schemaVersion),
+  inputForm: z.string(),
+  languageCode: z.literal("sq"),
+  senses: z.array(z.object({ evidence: evidenceSchema })),
+});
+const senseKey = (row: { recordId: string; senseOrdinal: number }) => JSON.stringify([row.recordId, row.senseOrdinal]);
+const emptyUsage: Usage = { tags: [], exampleOrdinals: [] };
+
+type UsageLookup = (recordId: string, ordinal: number) => Usage | undefined;
+function projectKaikki(inputForm: string, facts: readonly unknown[], usage?: UsageLookup) {
+  const parsed = facts.flatMap((fact) => {
+    const result = factSchema.safeParse(fact);
+    return result.success ? [result.data] : [];
+  });
+  const records = parsed.filter((fact) => {
+    const id = `kaikki-albanian-jsonl:word=${encodeURIComponent(fact.form)}:ordinal=`;
+    const recordOrdinal = fact.sourceRecordId.slice(id.length);
+    return generalizedFormKeyV0_1(fact.form) === generalizedFormKeyV0_1(inputForm) &&
+      fact.sourceRecordId.startsWith(id) && /^\d+$/u.test(recordOrdinal) &&
+      fact.entryLocator === `jsonl://word/${encodeURIComponent(fact.form)}/match/${recordOrdinal}` &&
+      parsed.filter(({ sourceRecordId }) => sourceRecordId === fact.sourceRecordId).length === 1;
+  });
+  const entries = records.map((fact) => ({
+    recordId: fact.sourceRecordId, locator: fact.entryLocator, headword: fact.form, partOfSpeech: fact.partOfSpeech,
+    pronunciation: fact.ipaObservations?.filter(({ ipa }) => ipa !== null) ?? [],
+    inflections: fact.inflections ?? [],
+    formLinks: fact.formLinks ?? [],
+    antonyms: fact.antonyms ?? [],
+    etymology: fact.etymologyText || fact.etymologyLinks?.length || fact.etymologyTemplates?.length
+      ? { text: fact.etymologyText ?? null, links: fact.etymologyLinks ?? [], templates: fact.etymologyTemplates ?? [] }
+      : null,
+    provenance: pins.Kaikki,
+  }));
+  const senses = records.flatMap<SenseEvidence>((fact) =>
+    fact.senses.map((sense, senseOrdinal) => ({
+      family: "Kaikki" as const,
+      recordId: fact.sourceRecordId, locator: fact.entryLocator, form: fact.form, partOfSpeech: fact.partOfSpeech,
+      senseId: sense.senseId, senseOrdinal, definitions: sense.glosses,
+      qualifiedGlosses: sense.qualifiedGlosses ?? [], antonyms: sense.antonyms ?? [],
+      formLinks: sense.formLinks ?? [], synsetLemmas: [],
+      categories: sense.categories ?? [], synonyms: sense.synonyms ?? [],
+      relatedForms: (fact.relatedForms ?? []).filter(({ sourceRelationAssertion: a }) =>
+        a.sourceAssertionOrdinal !== null && (
+          (a.assertionScope === "SOURCE_RECORD" && a.sourceSenseIdentityStatus === "NOT_APPLICABLE" &&
+            a.sourceSenseId === null && a.sourceSenseOrdinal === null) ||
+          (a.assertionScope === "SOURCE_SENSE" && a.sourceSenseIdentityStatus === "VERIFIED" &&
+            sense.senseId !== null && a.sourceSenseOrdinal === senseOrdinal && a.sourceSenseId === sense.senseId))),
+      grammaticalRelations: { participleOf: sense.participleOf ?? null, alternativeVerbForm: sense.alternativeVerbForm ?? null },
+      usage: usage?.(fact.sourceRecordId, senseOrdinal) ?? emptyUsage,
+      // Kaikki examples stay in the server-only provider. Only their sense-scoped locators cross this boundary.
+      sourceExamples: [],
+    })),
+  );
+  return { entries, senses };
+}
+
+function albaNetPos(synsetId: string): string | null {
+  if (synsetId.endsWith("-n")) return "noun";
+  if (synsetId.endsWith("-v")) return "verb";
+  if (/-[as]$/u.test(synsetId)) return "adjective";
+  if (synsetId.endsWith("-r")) return "adverb";
+  return null;
+}
+
+type AlbaNetTarget = Readonly<{
+  sourceRecordId: string;
+  entryLocator: string;
+  synsetId: string;
+  lemma: string;
+  synsetLemmas?: readonly string[];
+  definitions: readonly string[];
+  examples: readonly string[];
+}>;
+
+function projectAlbaNet(inputForm: string, records: readonly AlbaNetTarget[]): SenseEvidence[] {
+  return records.flatMap((record) => {
+    const lemma = encodeURIComponent(record.lemma);
+    if (generalizedFormKeyV0_1(record.lemma) !== generalizedFormKeyV0_1(inputForm) || !/^\d{8}-[nvars]$/u.test(record.synsetId) ||
+      record.sourceRecordId !== `${ALBANET_SOURCE_FAMILY_ID_V0_1}:${record.synsetId}:lemma=${lemma}` ||
+      record.entryLocator !== `${ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1}#synset=${record.synsetId};lemma=${lemma}` ||
+      records.filter((candidate) => candidate.sourceRecordId === record.sourceRecordId).length !== 1) return [];
+    return [{
+      family: "AlbaNet", recordId: record.sourceRecordId, locator: record.entryLocator, form: record.lemma,
+      partOfSpeech: albaNetPos(record.synsetId), senseId: record.synsetId, senseOrdinal: 0,
+      definitions: [...record.definitions], qualifiedGlosses: [], antonyms: [], formLinks: [],
+      synsetLemmas: (record.synsetLemmas ?? []).filter((lemma) => lemma !== record.lemma),
+      categories: [], synonyms: [], relatedForms: [], usage: emptyUsage,
+      grammaticalRelations: { participleOf: null, alternativeVerbForm: null },
+      sourceExamples: [...record.examples],
+    }];
+  });
+}
+
+function organizeSense(evidence: SenseEvidence, native?: NativeSeparativeEventToStateReadingV0_1) {
+  // Keep compatible frames at sense scope. They cannot establish a participant
+  // identity or license a consequence for another sense of this word.
+  const hypotheses = (native?.alternatives ?? []).flatMap(({ target, claimStatus, action, patient, changedState }) =>
+    claimStatus === "EXPLORATORY_HYPOTHESIS" && evidence.family === "AlbaNet" &&
+    target.sourceRecordId === evidence.recordId && target.entryLocator === evidence.locator &&
+    target.synsetId === evidence.senseId && target.lemma === evidence.form &&
+    JSON.stringify(target.definitions) === JSON.stringify(evidence.definitions)
+      ? [{ claimStatus, comparisonAction: action, patient, possibleResult: changedState }] : []);
+
+  const definitionReadings = evidence.definitions.map((definition, glossOrdinal) => {
+    const analysis = evidence.family === "AlbaNet" ? analyzeAlbanianAgentiveDefinitionV0_1({
+      headword: evidence.form, definitionText: definition, posTag: evidence.partOfSpeech, sourceRowOrdinal: glossOrdinal,
+    }) : null;
+    const purpose = evidence.family === "AlbaNet" && evidence.partOfSpeech === "noun"
+      ? extractAlbanianInstrumentPurposeV0_1(definition)
+      : null;
+    const lexicalKind = evidence.partOfSpeech === "adj" || evidence.partOfSpeech === "adjective" ? "ADJECTIVE_OR_PROPERTY"
+      : evidence.partOfSpeech === "verb" ? "VERBAL_PREDICATE"
+      : evidence.partOfSpeech === "noun" || evidence.partOfSpeech === "name" ? "NOMINAL_SENSE" : null;
+    const definitionKind = analysis && analysis.classification !== "UNKNOWN_OR_NULL" ? analysis.classification : null;
+    // Keep the wording of dependent clauses. Never resolve a pronoun or
+    // transfer an object between coordinated predicates.
+    const description = purpose ? definition.slice(0, purpose.span.start).replace(/,\s*$/u, "") : null;
+    const relation = evidence.family === "Kaikki" && lexicalKind === "NOMINAL_SENSE"
+      ? /^([^()]+?)\s+\(((?:which|that|who)\s+[^()]+)\)$/iu.exec(definition) : null;
+    const process = definitionKind === "ACTIVITY_OR_PROCESS"
+      ? analysis?.evidenceSpan?.text.replace(/^\S+\s+\S+\s+/u, "") : null;
+    const clauses = evidence.family === "AlbaNet" ? definition.split(";").map((part) => part.trim()) : [];
+    const resultClause = clauses.find((part) => /^[\p{L}\p{M}]+\s+si rezultat (?:i|e|të|së)\s+/iu.test(part));
+    const condition = evidence.family === "AlbaNet"
+      ? /(?:^|\s)(kur\s+[^;,.!?]+)/iu.exec(definition)?.[1] : null;
+    return {
+      glossOrdinal,
+      qualifiers: definition.match(/\([^()]+\)/gu) ?? [],
+      understanding: {
+        kind: purpose ? "INSTRUMENT_OR_TOOL" : definitionKind ?? lexicalKind,
+        basis: purpose || definitionKind || relation || resultClause ? "DEFINITION_ANALYSIS" : lexicalKind ? "GRAMMATICAL_CATEGORY" : null,
+        evidenceSpan: analysis?.evidenceSpan ?? null,
+        description: description ?? relation?.[1] ?? null,
+        property: lexicalKind === "ADJECTIVE_OR_PROPERTY" ? definition : null,
+        relation: relation?.[2] ?? null,
+        activity: process ?? null,
+        role: definitionKind === "HUMAN_AGENT_ROLE" ? analysis?.evidenceSpan?.text ?? null : null,
+        instrumentPurpose: purpose,
+        condition: condition ?? null,
+        resultDescription: resultClause ?? null,
+      },
+    };
+  });
+  return {
+    evidence, provenance: pins[evidence.family], sourceStatus: "SOURCE_REPORTED_UNREVIEWED_RESEARCH_CANDIDATE" as const,
+    definitionReadings, hypotheses,
+  };
+}
+
+function assemble(
+  inputForm: string,
+  entries: ReturnType<typeof projectKaikki>["entries"],
+  evidence: readonly SenseEvidence[],
+  native?: NativeSeparativeEventToStateReadingV0_1,
+) {
+  return {
+    schemaVersion, inputForm, languageCode: "sq" as const, userDecisionPosture: "user_decides" as const,
+    selection: "no_single_winner" as const,
+    entries,
+    senses: evidence.map((row) => organizeSense(row, native?.inputForm === inputForm ? native : undefined)),
+  };
+}
+
+export type AlbanianWholeWordContextV0_1 = ReturnType<typeof assemble>;
+
+export function buildAlbanianWholeWordContextV0_1(input: Readonly<{
+  inputForm: string;
+  facts: readonly unknown[];
+  albaNetTargets: readonly AlbaNetTarget[];
+  nativeSeparativeEventToState?: NativeSeparativeEventToStateReadingV0_1;
+  useBySense?: UsageLookup;
+}>): AlbanianWholeWordContextV0_1 | undefined {
+  const { entries, senses } = projectKaikki(input.inputForm, input.facts, input.useBySense);
+  const evidence = [...senses, ...projectAlbaNet(input.inputForm, input.albaNetTargets)];
+  return evidence.length || entries.length
+    ? assemble(input.inputForm, entries, evidence, input.nativeSeparativeEventToState)
+    : undefined;
+}
+
+/** Keep the existing comparison scope and exact per-gloss identity. */
+export function wholeWordComparisonSensesV0_1(
+  context: AlbanianWholeWordContextV0_1,
+  explicitTargetSelection: boolean,
+  selectedRecordId?: string,
+): GeneralizedSourceSenseV0_1[] {
+  return context.senses.flatMap(({ evidence }) => {
+    if (evidence.partOfSpeech === "name" || (explicitTargetSelection && evidence.recordId !== selectedRecordId)) return [];
+    const partOfSpeech = evidence.family === "AlbaNet" && !["noun", "verb"].includes(evidence.partOfSpeech ?? "")
+      ? null : evidence.partOfSpeech;
+    return evidence.definitions.flatMap((gloss, glossOrdinal) => (evidence.family === "Kaikki" || gloss.length > 0) && gloss.length <= 1200 ? [{
+      family: evidence.family, form: evidence.form, partOfSpeech, recordId: evidence.recordId, locator: evidence.locator,
+      senseId: evidence.senseId, senseOrdinal: evidence.senseOrdinal, glossOrdinal, gloss,
+    }] : []);
+  });
+}
+
+/** Replay only checks payload consistency. It cannot authenticate a server's AlbaNet source bytes. */
+export function replayAlbanianWholeWordContextV0_1(
+  inputForm: string, supplied: unknown, exactFacts: readonly unknown[],
+  native?: NativeSeparativeEventToStateReadingV0_1,
+): AlbanianWholeWordContextV0_1 | undefined {
+  const parsed = contextEvidenceSchema.safeParse(supplied);
+  if (!parsed.success || parsed.data.inputForm !== inputForm) return undefined;
+  const source = parsed.data.senses.map(({ evidence }) => evidence);
+  const usage = new Map(source.filter((row) => row.family === "Kaikki").map((row) => [senseKey(row), row.usage]));
+  const ka = projectKaikki(inputForm, exactFacts, (recordId, senseOrdinal) => usage.get(senseKey({ recordId, senseOrdinal })));
+  const alba = projectAlbaNet(inputForm, source.filter((row) => row.family === "AlbaNet").map((row) => ({
+    sourceRecordId: row.recordId, entryLocator: row.locator, synsetId: row.senseId ?? "",
+    lemma: row.form, synsetLemmas: row.synsetLemmas, definitions: row.definitions, examples: row.sourceExamples,
+  })));
+  const expected = assemble(inputForm, ka.entries, [...ka.senses, ...alba], native);
+  return (expected.senses.length || expected.entries.length) && JSON.stringify(expected) === JSON.stringify(supplied) ? expected : undefined;
+}

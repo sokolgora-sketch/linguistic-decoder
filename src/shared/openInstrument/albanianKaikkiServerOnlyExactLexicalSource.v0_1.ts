@@ -155,9 +155,34 @@ export function createAlbanianKaikkiSourceDiagnosticContextV0_1():
   });
 }
 
+type SourceInflection = Readonly<{
+  form: string;
+  tags: readonly string[];
+  rawTags: readonly string[];
+  headNumber: number | null;
+  sourceOrdinal: number;
+}>;
+
+type SourceAntonym = Readonly<{
+  form: string;
+  qualifier: string | null;
+  tags: readonly string[];
+  sourceOrdinal: number;
+}>;
+
+type SourceFormLink = Readonly<{
+  form: string;
+  relation: "INFLECTED_FORM_OF" | "ALTERNATIVE_FORM_OF";
+  note: string | null;
+  sourceOrdinal: number;
+}>;
+
 export type AlbanianKaikkiExactLexicalSourceSenseV0_1 = Readonly<{
   senseId: string | null;
   glosses: readonly string[];
+  qualifiedGlosses?: readonly string[];
+  antonyms?: readonly SourceAntonym[];
+  formLinks?: readonly SourceFormLink[];
   participleOf?: string;
   alternativeVerbForm?: Readonly<{ form: string; sourceAssertionOrdinal: 0 }>;
   /** Source-authored synonym forms, retained under this exact source sense. */
@@ -226,6 +251,9 @@ export type AlbanianKaikkiExactLexicalSourceFactV0_1 = Readonly<{
   partOfSpeech: string | null;
   senses: readonly AlbanianKaikkiExactLexicalSourceSenseV0_1[];
   ipaObservations: readonly AlbanianKaikkiExactLexicalSourceIpaObservationV0_1[];
+  inflections?: readonly SourceInflection[];
+  formLinks?: readonly SourceFormLink[];
+  antonyms?: readonly SourceAntonym[];
   /** Source-authored etymology text; descriptive evidence, not a derived claim. */
   etymologyText?: string | null;
   /** Source-authored structured references; descriptive evidence, not a derived claim. */
@@ -471,6 +499,16 @@ const usageBySense = new WeakMap<AlbanianKaikkiExactLexicalSourceSenseV0_1, Read
   examples: readonly Readonly<{ ordinal: number; text: string; tags: readonly string[] }>[];
 }>>();
 
+// The whole-word view retains sense-owned qualifiers and usage locators without exposing example text.
+const wholeWordUsageBySense = new WeakMap<AlbanianKaikkiExactLexicalSourceSenseV0_1, Readonly<{
+  tags: readonly string[];
+  exampleOrdinals: readonly number[];
+}>>();
+
+export function getAlbanianKaikkiWholeWordUsageServerOnlyV0_1(sense: AlbanianKaikkiExactLexicalSourceSenseV0_1) {
+  return wholeWordUsageBySense.get(sense);
+}
+
 type NounRoleTag = "countable" | "uncountable" | "plural-only" | "form-of" | "alt-of";
 const nounRoleTagsBySense = new WeakMap<AlbanianKaikkiExactLexicalSourceSenseV0_1, readonly NounRoleTag[]>();
 
@@ -482,9 +520,52 @@ export function getAlbanianKaikkiSenseUsageServerOnlyV0_1(sense: AlbanianKaikkiE
   return usageBySense.get(sense);
 }
 
+function projectAntonyms(value: unknown): SourceAntonym[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row, sourceOrdinal) => {
+    const record = isRecordV0_1(row) ? row : null;
+    const form = textV0_1(record ? record.word : row);
+    return form ? [{
+      form, sourceOrdinal, qualifier: textV0_1(record?.sense), tags: stringArrayV0_1(record?.tags),
+    }] : [];
+  });
+}
+
+function sourceFormLinks(value: unknown, relation: SourceFormLink["relation"]): SourceFormLink[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row, sourceOrdinal) => {
+    if (!isRecordV0_1(row)) return [];
+    const form = textV0_1(row.word);
+    return form ? [{ form, relation, note: textV0_1(row.extra), sourceOrdinal }] : [];
+  });
+}
+
+function projectInflections(value: unknown): SourceInflection[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((row, sourceOrdinal) => {
+    if (!isRecordV0_1(row)) return [];
+    const form = textV0_1(row.form);
+    const tags = stringArrayV0_1(row.tags);
+    // Wiktextract embeds table metadata and absent cells alongside form rows.
+    if (!form || /^[-—–]+$/u.test(form) || tags.includes("table-tags") || tags.includes("inflection-template")) return [];
+    const headNumber = typeof row.head_nr === "number" && Number.isInteger(row.head_nr) && row.head_nr >= 0
+      ? row.head_nr : null;
+    return [{ form, tags, rawTags: stringArrayV0_1(row.raw_tags), headNumber, sourceOrdinal }];
+  });
+}
+
 function projectSenseV0_1(value: unknown): AlbanianKaikkiExactLexicalSourceSenseV0_1 {
   const sense = isRecordV0_1(value) ? value : {};
+  const qualifiedGlosses = stringArrayV0_1(sense.raw_glosses);
+  const antonyms = projectAntonyms(sense.antonyms);
+  const formLinks = [
+    ...sourceFormLinks(sense.form_of, "INFLECTED_FORM_OF"),
+    ...sourceFormLinks(sense.alt_of, "ALTERNATIVE_FORM_OF"),
+  ];
   return Object.freeze({
+    ...(qualifiedGlosses.length ? { qualifiedGlosses } : {}),
+    ...(antonyms.length ? { antonyms } : {}),
+    ...(formLinks.length ? { formLinks: Object.freeze(formLinks) } : {}),
     senseId: textV0_1(sense.id),
     glosses: stringArrayV0_1(sense.glosses),
     synonyms: synonymArrayV0_1(sense.synonyms),
@@ -563,9 +644,26 @@ function sourceFactV0_1(
     });
   }));
 
+  // Bind by record and ordinal after any participle or alternative-form upgrade.
+  // A missing sense ID does not erase qualifiers attached to that exact row.
+  senses.forEach((sense, ordinal) => {
+    const value = rawSenses[ordinal];
+    if (!isRecordV0_1(value)) return;
+    const tags = stringArrayV0_1(value.tags);
+    const exampleOrdinals = Array.isArray(value.examples) ? value.examples.flatMap((example, index) =>
+      isRecordV0_1(example) && typeof example.text === "string" && example.text.trim() ? [index] : []) : [];
+    if (tags.length || exampleOrdinals.length) wholeWordUsageBySense.set(sense, { tags, exampleOrdinals });
+  });
+
   const ipaObservations = Array.isArray(record.sounds)
     ? Object.freeze(record.sounds.map(projectSoundV0_1))
     : Object.freeze([]);
+  const inflections = projectInflections(record.forms);
+  const formLinks = [
+    ...sourceFormLinks(record.form_of, "INFLECTED_FORM_OF"),
+    ...sourceFormLinks(record.alt_of, "ALTERNATIVE_FORM_OF"),
+  ];
+  const antonyms = projectAntonyms(record.antonyms);
   const etymologyText = textV0_1(record.etymology_text);
   const etymologyLinks = Array.isArray(record.etymology_links)
     ? Object.freeze(record.etymology_links.flatMap((value) => {
@@ -665,6 +763,9 @@ function sourceFactV0_1(
     partOfSpeech: textV0_1(record.pos),
     senses,
     ipaObservations,
+    ...(inflections.length ? { inflections: Object.freeze(inflections) } : {}),
+    ...(formLinks.length ? { formLinks: Object.freeze(formLinks) } : {}),
+    ...(antonyms.length ? { antonyms } : {}),
     etymologyText,
     ...(etymologyLinks ? { etymologyLinks } : {}),
     ...(etymologyTemplates ? { etymologyTemplates } : {}),
