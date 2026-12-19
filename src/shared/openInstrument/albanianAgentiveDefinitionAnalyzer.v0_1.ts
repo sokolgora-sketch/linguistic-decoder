@@ -688,3 +688,81 @@ export function extractAlbanianInstrumentPurposeV0_1(definition: string) {
     }),
   };
 }
+
+/**
+ * Extract one explicitly attached Albanian definition clause. Spans carry the
+ * original wording. The labels describe the extraction's interpretation.
+ */
+export function extractAlbanianDefinitionRelationshipV0_1(definition: string) {
+  if (definition.length > 1200 || /[\r\n]/u.test(definition)) return null;
+
+  const qualifierText = /^\s*(\([^()]+\))(?=\s)/u.exec(definition)?.[1];
+  const qualifierStart = qualifierText ? definition.indexOf(qualifierText) : 0;
+  const bodyStart = qualifierText ? qualifierStart + qualifierText.length : 0;
+  const body = definition.slice(bodyStart);
+  const marker = /\s+(i cili|e cila|të cilët|të cilat|që)\s+/iu.exec(body);
+  if (!marker) return null;
+
+  const subjectText = body.slice(0, marker.index).trim();
+  // Punctuation, coordination and an earlier relative marker can leave more
+  // than one possible antecedent. Retain the dictionary gloss in those cases.
+  if (!/^[\p{L}\p{M}]+(?:[ \t]+[\p{L}\p{M}]+){0,7}$/u.test(subjectText) ||
+    /(?:^|\s)(?:dhe|ose|apo|a|që|cili|cila|cilët|cilat)(?:\s|$)/iu.test(subjectText)) return null;
+
+  const span = (start: number, text: string): AlbanianAgentiveDefinitionEvidenceSpanV0_1 =>
+    ({ start, end: start + text.length, text });
+  const predicateStart = bodyStart + marker.index + marker[0].length;
+  const clause = definition.slice(predicateStart).trimEnd();
+  const match = /^(?:(nuk|mos)\s+|(s['’]))?([\p{L}\p{M}]+)\s+([^;,.!?()]+?)[.!?]?$/iu.exec(clause);
+  if (!match) return null;
+
+  const [, separatedNegation, attachedNegation, predicateText, rawComplement] = match;
+  const negationText = separatedNegation ?? attachedNegation;
+  const complementText = rawComplement.trim();
+  const complementStart = predicateStart + clause.lastIndexOf(rawComplement) + rawComplement.indexOf(complementText);
+  const predicateOffset = clause.indexOf(predicateText, negationText?.length ?? 0);
+
+  const finiteCue = /^\p{L}{2,}(?:on|ojnë|en|in|et|hen|het)$/iu.test(predicateText);
+  // The affirmative slice recognizes an overt passive construction or an
+  // explicit result predicate. A word ending alone is not enough to treat a
+  // token as a verb. These cues never depend on the queried headword.
+  const passiveComplement = /^(?:nga|me|në|prej|te|tek)\s+\p{L}/iu.test(complementText);
+  const passiveConstruction = /^\p{L}{2,}(?:het|hen)$/iu.test(predicateText) && passiveComplement;
+  const resultConstruction = /^(?:prodho|krijo|shkakto|gjenero)(?:n|jnë)$/iu.test(predicateText) &&
+    /^një\s+\p{L}/iu.test(complementText);
+  // A negative marker does not establish a predicate. Reuse the existing
+  // explicit negative role construction alongside the general clause cues.
+  const negativeRoleConstruction = Boolean(negationText &&
+    EXPLICIT_HUMAN_ROLE_PATTERN_V0_1.exec(createNormalizedViewV0_1(body).text.trim())?.groups?.negation);
+  if (!finiteCue || !(negativeRoleConstruction || passiveConstruction || resultConstruction) ||
+    !/\p{L}/u.test(complementText) ||
+    // Avoid treating adjacent coordinated clauses as a single relationship.
+    /(?:^|\s)(?:dhe|ose|apo|por)(?:\s|$)/iu.test(complementText)) return null;
+
+  const nestedMarker = /\s+(?:i cili|e cila|të cilët|të cilat|që)\s+/iu.exec(complementText);
+  // Keep only clearly embedded wording in an overt prepositional complement.
+  // No independent subject or referent is assigned to its relative clause.
+  if (nestedMarker && !passiveComplement) return null;
+  const nestedOffset = nestedMarker
+    ? nestedMarker.index + nestedMarker[0].search(/\S/u)
+    : null;
+  const complement = span(complementStart, complementText);
+  const describesResult = !negationText && !nestedMarker && resultConstruction;
+  return {
+    claimStatus: "INFERRED_FROM_DEFINITION" as const,
+    interpretation: describesResult ? "DESCRIBED_RESULT" as const : "DESCRIPTIVE_RELATIONSHIP" as const,
+    qualifier: qualifierText ? span(qualifierStart, qualifierText) : null,
+    subject: span(bodyStart + body.indexOf(subjectText), subjectText),
+    attachment: span(bodyStart + marker.index + marker[0].search(/\S/u), marker[1]),
+    predicate: span(predicateStart + predicateOffset, predicateText),
+    complement,
+    negation: negationText ? span(predicateStart, negationText) : null,
+    nestedWording: nestedOffset === null ? null : span(complementStart + nestedOffset, complementText.slice(nestedOffset)),
+    nestedReferent: null,
+    describedResult: describesResult ? complement : null,
+    actor: null,
+    purpose: null,
+    initialState: null,
+    changedState: null,
+  };
+}

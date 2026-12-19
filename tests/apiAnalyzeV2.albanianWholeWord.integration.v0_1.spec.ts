@@ -88,11 +88,28 @@ describe("Albanian whole-word context", () => {
       expect(event.html).toContain("Activity or process");
       expect(event.html).toContain("Result described · ndarje si rezultat");
       expect(event.html).toContain("connected whole");
+      expect(event.reading.recursiveFunctionalEmbryoDiscovery.result.status).toBe("NULL");
+      const land = event.context.senses.find(({ evidence }) => evidence.senseId === "05083328-n")!;
+      expect(land.definitionReadings[0].functionalRelationship).toMatchObject({
+        source: { recordId: "albanet-omw-sq-v0.1:05083328-n:lemma=ndarje", senseId: "05083328-n", senseOrdinal: 0, glossOrdinal: 0 },
+        interpretation: "DESCRIPTIVE_RELATIONSHIP",
+        subject: { text: "pjesë toke", start: 0, end: 10 },
+        predicate: { text: "posedohet", start: 18, end: 27 },
+        complement: { text: "nga rreshta me gjëra të ndryshme të cilat kanë hapësirë ndërmjet tyre", start: 28, end: 97 },
+        nestedReferent: null, describedResult: null, actor: null, purpose: null, initialState: null, changedState: null,
+      });
+      expect(event.context.senses.filter(({ definitionReadings }) =>
+        definitionReadings.some(({ functionalRelationship }) => functionalRelationship))
+        .map(({ evidence }) => evidence.senseId)).toEqual(["05083328-n"]);
+      expect(event.html).toContain("pjesë toke · posedohet nga rreshta me gjëra të ndryshme të cilat kanë hapësirë ndërmjet tyre");
+
       const instrument = await analyze("KREHËR");
       expect(instrument.context.senses.flatMap(({ definitionReadings }) =>
         definitionReadings.flatMap(({ understanding }) => understanding.instrumentPurpose?.purposes ?? []))).toContainEqual({ predicate: "ndrequr", object: "flokët" });
       expect(instrument.html).toContain("Instrument or tool");
       expect(instrument.html).toContain("Inferred purpose · krehur / ndrequr flokët");
+      expect(instrument.html).toContain("Unresolved purpose ·");
+
       expect(instrument.html).toContain("Relationship described · fitting of a weapon");
       expect(instrument.reading.recursiveFunctionalEmbryoDiscovery.input.sourceSenses)
         .toContainEqual(expect.objectContaining({ form: "krehur" }));
@@ -116,6 +133,9 @@ describe("Albanian whole-word context", () => {
       expect(forgedHtml).toContain('data-testid="primary-albanian-generalized-discovery"');
       const property = await analyze("SHESH");
       expect(property.html).toContain("Property or relation");
+      expect(property.context.senses.find(({ evidence }) => evidence.partOfSpeech === "adj")?.definitionReadings[0])
+        .not.toHaveProperty("functionalRelationship");
+
       expect(property.context.senses.find(({ evidence }) => evidence.partOfSpeech === "adj")?.evidence.definitions).toContain("flat, level");
       const multiple = await analyze("ATDHE");
       expect(multiple.context.senses).toEqual(expect.arrayContaining([
@@ -125,6 +145,8 @@ describe("Albanian whole-word context", () => {
       const unresolved = await analyze("FILXHAN");
       expect(unresolved.reading.recursiveFunctionalEmbryoDiscovery.result.status).toBe("NULL");
       expect(unresolved.context.senses[0].hypotheses).toEqual([]);
+      expect(unresolved.context.entries[0].pronunciation.map(({ ipa }) => ipa)).toContain("/fildʒan/");
+      expect(unresolved.context.senses[0].definitionReadings[0]).not.toHaveProperty("functionalRelationship");
       expect(unresolved.html).toContain(">cup<");
       expect(unresolved.html).toContain("Specific function unresolved.");
       expect(unresolved.context.senses[0].evidence.definitions).toEqual(["cup"]);
@@ -146,6 +168,72 @@ describe("Albanian whole-word context", () => {
         form === "dritë" && relation === "INFLECTED_FORM_OF"))).toBe(true);
       expect(inflected.context.senses.find(({ evidence }) => evidence.partOfSpeech === "name")?.evidence.formLinks).toEqual([]);
       expect(inflected.html).toContain("Inflected form of");
+      const physicsIndex = inflected.context.senses.findIndex(({ evidence }) => evidence.senseId === "11473954-n");
+      const physics = inflected.context.senses[physicsIndex];
+      expect(physics.definitionReadings[0].functionalRelationship).toMatchObject({
+        source: { recordId: "albanet-omw-sq-v0.1:11473954-n:lemma=drita", senseId: "11473954-n", glossOrdinal: 0, senseOrdinal: 0 },
+        claimStatus: "INFERRED_FROM_DEFINITION",
+        interpretation: "DESCRIBED_RESULT",
+        qualifier: { text: "(physics)", start: 0, end: 9 },
+        subject: { text: "rrezatim magnetik", start: 10, end: 27 },
+        predicate: { text: "prodhon", start: 35, end: 42 },
+        describedResult: { text: "një ndjesi vizive", start: 43, end: 60 },
+      });
+      expect(inflected.context.senses.filter(({ definitionReadings }) =>
+        definitionReadings.some(({ functionalRelationship }) => functionalRelationship))
+        .map(({ evidence }) => evidence.senseId)).toEqual(["11473954-n"]);
+      expect(inflected.html).toContain("Described result · një ndjesi vizive");
+      expect((await analyze("DRITA")).context).toEqual(inflected.context);
+
+      const renderAfterTampering = (
+        change: (context: AlbanianWholeWordContextV0_1) => void,
+      ) => {
+        const forged = JSON.parse(JSON.stringify(inflected.payload));
+        change(forged.motivationDiscoveryV0_2.albanianLexicalReading.wholeWordContext);
+        const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(forged) }));
+        expect(html).toContain('data-testid="primary-albanian-whole-word"');
+        expect(html).toContain("a female given name");
+        expect(html).toContain("(physics) rrezatim magnetik i cili prodhon një ndjesi vizive");
+        expect(html).not.toContain('data-testid="whole-word-definition-relationship"');
+      };
+      renderAfterTampering((context) => {
+        delete context.senses[physicsIndex].definitionReadings[0].functionalRelationship;
+      });
+      renderAfterTampering((context) => {
+        const row = context.senses[physicsIndex].definitionReadings[0];
+        row.functionalRelationship!.source.senseId = "00000000-n";
+      });
+      renderAfterTampering((context) => {
+        const row = context.senses[physicsIndex].definitionReadings[0];
+        row.functionalRelationship!.predicate = { start: 11, end: 18, text: "prodhon" };
+      });
+      renderAfterTampering((context) => {
+        const row = context.senses[physicsIndex].definitionReadings[0];
+        row.functionalRelationship!.predicate = { ...row.functionalRelationship!.predicate, text: "unsupported" };
+      });
+      renderAfterTampering((context) => {
+        const row = context.senses[physicsIndex].definitionReadings[0];
+        context.senses[0].definitionReadings[0].functionalRelationship = row.functionalRelationship;
+        delete row.functionalRelationship;
+      });
+      const malformedEvent = JSON.parse(JSON.stringify(event.payload));
+      const malformedLand = malformedEvent.motivationDiscoveryV0_2.albanianLexicalReading.wholeWordContext.senses
+        .find((row: { evidence: { senseId: string } }) => row.evidence.senseId === "05083328-n");
+      malformedLand.definitionReadings[0].functionalRelationship = ["invalid"];
+      const malformedEventHtml = renderToStaticMarkup(createElement(InstrumentPanel, {
+        vm: adaptAnalysisToTelemetryVM(malformedEvent),
+      }));
+      expect(malformedEventHtml).not.toContain('data-testid="whole-word-definition-relationship"');
+      expect(malformedEventHtml).toContain('data-testid="primary-albanian-whole-word"');
+      expect(malformedEventHtml).toContain("connected whole");
+
+      const conditional = await analyze("RRUDHEM");
+      expect(conditional.reading.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning.partialInvestigations)
+        .toEqual(expect.arrayContaining([expect.objectContaining({
+          changedState: expect.stringContaining("the same affected entity becomes smaller than before"),
+          unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "EM" }), meaning: null })],
+        })]));
+
       const base = await analyze("DRITË");
       expect(base.context.entries.find(({ headword }) => headword === "dritë")?.inflections)
         .toEqual(expect.arrayContaining([expect.objectContaining({ form: "drita", tags: ["definite"] })]));
