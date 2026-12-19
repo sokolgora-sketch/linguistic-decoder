@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   analyzeAlbanianAgentiveDefinitionV0_1,
   extractAlbanianInstrumentPurposeV0_1,
+  extractAlbanianDefinitionRelationshipV0_1,
 } from "./albanianAgentiveDefinitionAnalyzer.v0_1";
 import {
   ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
@@ -211,16 +212,18 @@ function projectAlbaNet(inputForm: string, records: readonly AlbaNetTarget[]): S
   });
 }
 
-function organizeSense(evidence: SenseEvidence, native?: NativeSeparativeEventToStateReadingV0_1) {
+function hypothesesForSense(evidence: SenseEvidence, native?: NativeSeparativeEventToStateReadingV0_1) {
   // Keep compatible frames at sense scope. They cannot establish a participant
   // identity or license a consequence for another sense of this word.
-  const hypotheses = (native?.alternatives ?? []).flatMap(({ target, claimStatus, action, patient, changedState }) =>
+  return (native?.alternatives ?? []).flatMap(({ target, claimStatus, action, patient, changedState }) =>
     claimStatus === "EXPLORATORY_HYPOTHESIS" && evidence.family === "AlbaNet" &&
     target.sourceRecordId === evidence.recordId && target.entryLocator === evidence.locator &&
     target.synsetId === evidence.senseId && target.lemma === evidence.form &&
     JSON.stringify(target.definitions) === JSON.stringify(evidence.definitions)
       ? [{ claimStatus, comparisonAction: action, patient, possibleResult: changedState }] : []);
+}
 
+function organizeSense(evidence: SenseEvidence) {
   const definitionReadings = evidence.definitions.map((definition, glossOrdinal) => {
     const analysis = evidence.family === "AlbaNet" ? analyzeAlbanianAgentiveDefinitionV0_1({
       headword: evidence.form, definitionText: definition, posTag: evidence.partOfSpeech, sourceRowOrdinal: glossOrdinal,
@@ -243,8 +246,20 @@ function organizeSense(evidence: SenseEvidence, native?: NativeSeparativeEventTo
     const resultClause = clauses.find((part) => /^[\p{L}\p{M}]+\s+si rezultat (?:i|e|të|së)\s+/iu.test(part));
     const condition = evidence.family === "AlbaNet"
       ? /(?:^|\s)(kur\s+[^;,.!?]+)/iu.exec(definition)?.[1] : null;
+    // AlbaNet definitions are Albanian text. Keep this optional reading
+    // anchored to the exact sense and gloss already owned by M1.
+    const relationship = evidence.family === "AlbaNet" && evidence.partOfSpeech === "noun"
+      ? extractAlbanianDefinitionRelationshipV0_1(definition)
+      : null;
     return {
       glossOrdinal,
+      ...(relationship ? { functionalRelationship: {
+        source: {
+          recordId: evidence.recordId, locator: evidence.locator, senseId: evidence.senseId,
+          senseOrdinal: evidence.senseOrdinal, glossOrdinal,
+        },
+        ...relationship,
+      } } : {}),
       qualifiers: definition.match(/\([^()]+\)/gu) ?? [],
       understanding: {
         kind: purpose ? "INSTRUMENT_OR_TOOL" : definitionKind ?? lexicalKind,
@@ -263,7 +278,7 @@ function organizeSense(evidence: SenseEvidence, native?: NativeSeparativeEventTo
   });
   return {
     evidence, provenance: pins[evidence.family], sourceStatus: "SOURCE_REPORTED_UNREVIEWED_RESEARCH_CANDIDATE" as const,
-    definitionReadings, hypotheses,
+    definitionReadings, hypotheses: hypothesesForSense(evidence),
   };
 }
 
@@ -271,29 +286,39 @@ function assemble(
   inputForm: string,
   entries: ReturnType<typeof projectKaikki>["entries"],
   evidence: readonly SenseEvidence[],
-  native?: NativeSeparativeEventToStateReadingV0_1,
 ) {
   return {
     schemaVersion, inputForm, languageCode: "sq" as const, userDecisionPosture: "user_decides" as const,
     selection: "no_single_winner" as const,
     entries,
-    senses: evidence.map((row) => organizeSense(row, native?.inputForm === inputForm ? native : undefined)),
+    senses: evidence.map(organizeSense),
   };
 }
 
 export type AlbanianWholeWordContextV0_1 = ReturnType<typeof assemble>;
 
+/** Attach component hypotheses after source-only organization. */
+export function attachWholeWordSeparativeHypothesesV0_1(
+  context: AlbanianWholeWordContextV0_1 | undefined,
+  native?: NativeSeparativeEventToStateReadingV0_1,
+): AlbanianWholeWordContextV0_1 | undefined {
+  if (!context || native?.inputForm !== context.inputForm) return context;
+  return {
+    ...context,
+    senses: context.senses.map((sense) => ({ ...sense, hypotheses: hypothesesForSense(sense.evidence, native) })),
+  };
+}
+
 export function buildAlbanianWholeWordContextV0_1(input: Readonly<{
   inputForm: string;
   facts: readonly unknown[];
   albaNetTargets: readonly AlbaNetTarget[];
-  nativeSeparativeEventToState?: NativeSeparativeEventToStateReadingV0_1;
   useBySense?: UsageLookup;
 }>): AlbanianWholeWordContextV0_1 | undefined {
   const { entries, senses } = projectKaikki(input.inputForm, input.facts, input.useBySense);
   const evidence = [...senses, ...projectAlbaNet(input.inputForm, input.albaNetTargets)];
   return evidence.length || entries.length
-    ? assemble(input.inputForm, entries, evidence, input.nativeSeparativeEventToState)
+    ? assemble(input.inputForm, entries, evidence)
     : undefined;
 }
 
@@ -314,6 +339,29 @@ export function wholeWordComparisonSensesV0_1(
   });
 }
 
+function isReplayRecord(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function withoutDefinitionRelationships(context: unknown): unknown {
+  if (!isReplayRecord(context) || !Array.isArray(context.senses)) return context;
+  return {
+    ...context,
+    senses: context.senses.map((sense: unknown) => {
+      if (!isReplayRecord(sense) || !Array.isArray(sense.definitionReadings)) return sense;
+      return {
+        ...sense,
+        definitionReadings: sense.definitionReadings.map((reading: unknown) => {
+          if (!isReplayRecord(reading)) return reading;
+          const base = { ...reading };
+          delete base.functionalRelationship;
+          return base;
+        }),
+      };
+    }),
+  };
+}
+
 /** Replay only checks payload consistency. It cannot authenticate a server's AlbaNet source bytes. */
 export function replayAlbanianWholeWordContextV0_1(
   inputForm: string, supplied: unknown, exactFacts: readonly unknown[],
@@ -328,6 +376,25 @@ export function replayAlbanianWholeWordContextV0_1(
     sourceRecordId: row.recordId, entryLocator: row.locator, synsetId: row.senseId ?? "",
     lemma: row.form, synsetLemmas: row.synsetLemmas, definitions: row.definitions, examples: row.sourceExamples,
   })));
-  const expected = assemble(inputForm, ka.entries, [...ka.senses, ...alba], native);
-  return (expected.senses.length || expected.entries.length) && JSON.stringify(expected) === JSON.stringify(supplied) ? expected : undefined;
+  const expected = attachWholeWordSeparativeHypothesesV0_1(assemble(inputForm, ka.entries, [...ka.senses, ...alba]), native);
+  if (!expected || !(expected.senses.length || expected.entries.length) ||
+    JSON.stringify(withoutDefinitionRelationships(expected)) !== JSON.stringify(withoutDefinitionRelationships(supplied))) return undefined;
+
+  // The legacy fields (including every source sense and definition) have
+  // matched. Accept each optional reading only when it matches recomputation
+  // in that exact slot. Old payloads and invalid additions retain the base.
+  const submitted = supplied as AlbanianWholeWordContextV0_1;
+  return {
+    ...expected,
+    senses: expected.senses.map((sense, i) => ({
+      ...sense,
+      definitionReadings: sense.definitionReadings.map((reading, j) => {
+        if (reading.functionalRelationship && JSON.stringify(reading.functionalRelationship) ===
+          JSON.stringify(submitted.senses[i].definitionReadings[j].functionalRelationship)) return reading;
+        const base = { ...reading };
+        delete base.functionalRelationship;
+        return base;
+      }),
+    })),
+  };
 }

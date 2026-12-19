@@ -303,7 +303,7 @@ export function PrimaryAlbanianReadingCardV0_1({
                     ? "Inflected form of" : "Alternative form of"} · {form}{note ? " · " + note : ""}</p>
                 ))}
                 {evidence.usage.tags.length ? <p className="text-xs">Usage · {evidence.usage.tags.join(", ")}</p> : null}
-                {definitionReadings.map(({ glossOrdinal, understanding }) => (
+                {definitionReadings.map(({ glossOrdinal, understanding, functionalRelationship }) => (
                   <div key={glossOrdinal} className="mt-1">
                     <p>{evidence.definitions[glossOrdinal]}</p>
                     {understanding.kind && understanding.kind !== "NOMINAL_SENSE" ? (
@@ -311,6 +311,22 @@ export function PrimaryAlbanianReadingCardV0_1({
                         {wholeWordKindLabels[understanding.kind]} · {understanding.basis === "DEFINITION_ANALYSIS"
                           ? "Inferred from the definition" : "From the grammatical category"}
                       </p>
+                    ) : null}
+                    {functionalRelationship ? (
+                      <div className="mt-1 text-[#c0ddf3]" data-testid="whole-word-definition-relationship">
+                        <p className="font-semibold">Relationship inferred from the definition</p>
+                        {functionalRelationship.describedResult ? (
+                          <>
+                            <p>Entity · {functionalRelationship.subject.text}</p>
+                            <p>What it does · {functionalRelationship.predicate.text}</p>
+                            <p>Described result · {functionalRelationship.describedResult.text}</p>
+                          </>
+                        ) : (
+                          <p>{functionalRelationship.subject.text} · {functionalRelationship.negation?.text}
+                            {functionalRelationship.negation && !/['’]$/u.test(functionalRelationship.negation.text) ? " " : ""}
+                            {functionalRelationship.predicate.text} {functionalRelationship.complement.text}</p>
+                        )}
+                      </div>
                     ) : null}
                     {understanding.activity ? <p>Activity described · {understanding.activity}</p> : null}
                     {understanding.role ? <p>Role described · {understanding.role}</p> : null}
@@ -331,8 +347,8 @@ export function PrimaryAlbanianReadingCardV0_1({
                 ))}
                 <details className="mt-1 text-xs">
                   <summary className="cursor-pointer">Sense evidence</summary>
-                  {!hypotheses.length && definitionReadings.every(({ understanding }) =>
-                    !understanding.activity && !understanding.relation && !understanding.instrumentPurpose &&
+                  {!hypotheses.length && definitionReadings.every(({ understanding, functionalRelationship }) =>
+                    !functionalRelationship && !understanding.activity && !understanding.relation && !understanding.instrumentPurpose &&
                     !understanding.resultDescription && understanding.kind === "NOMINAL_SENSE") ? (
                     <p>Specific function unresolved.</p>
                   ) : null}

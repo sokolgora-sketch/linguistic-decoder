@@ -1,6 +1,7 @@
 import {
   ALBANIAN_AGENTIVE_DEFINITION_ANALYSIS_AUTHORITY_V0_1,
   analyzeAlbanianAgentiveDefinitionV0_1,
+  extractAlbanianDefinitionRelationshipV0_1,
   type AlbanianAgentiveDefinitionAnalyzerInputV0_1,
 } from "@/shared/openInstrument/albanianAgentiveDefinitionAnalyzer.v0_1";
 
@@ -303,5 +304,72 @@ describe("Albanian agentive definition analyzer v0.1", () => {
     expect(second).toEqual(first);
     expect(Object.isFrozen(first)).toBe(true);
     expect(Object.isFrozen(first.reasonCodes)).toBe(true);
+  });
+});
+
+describe("Albanian whole-definition relationship extraction", () => {
+  const physics = "(physics) rrezatim magnetik i cili prodhon një ndjesi vizive";
+  const land = "pjesë toke e cila posedohet nga rreshta me gjëra të ndryshme të cilat kanë hapësirë ndërmjet tyre";
+
+  it("binds a stated result to original source spans", () => {
+    const reading = extractAlbanianDefinitionRelationshipV0_1(physics);
+    expect(reading).toMatchObject({
+      claimStatus: "INFERRED_FROM_DEFINITION",
+      interpretation: "DESCRIBED_RESULT",
+      qualifier: { start: 0, end: 9, text: "(physics)" },
+      subject: { start: 10, end: 27, text: "rrezatim magnetik" },
+      attachment: { start: 28, end: 34, text: "i cili" },
+      predicate: { start: 35, end: 42, text: "prodhon" },
+      complement: { start: 43, end: 60, text: "një ndjesi vizive" },
+      describedResult: { start: 43, end: 60, text: "një ndjesi vizive" },
+      actor: null, purpose: null, initialState: null, changedState: null,
+    });
+    expect(extractAlbanianDefinitionRelationshipV0_1(physics)).toEqual(reading);
+  });
+
+  it("keeps a passive predicate and its full complement without resolving the nested wording", () => {
+    const reading = extractAlbanianDefinitionRelationshipV0_1(land);
+    expect(reading).toMatchObject({
+      interpretation: "DESCRIPTIVE_RELATIONSHIP",
+      subject: { start: 0, end: 10, text: "pjesë toke" },
+      attachment: { start: 11, end: 17, text: "e cila" },
+      predicate: { start: 18, end: 27, text: "posedohet" },
+      complement: { start: 28, end: 97, text: land.slice(28) },
+      nestedWording: { start: 61, end: 97, text: "të cilat kanë hapësirë ndërmjet tyre" },
+      nestedReferent: null, describedResult: null, actor: null, purpose: null, initialState: null, changedState: null,
+    });
+    for (const span of [reading?.subject, reading?.attachment, reading?.predicate, reading?.complement, reading?.nestedWording]) {
+      expect(span && land.slice(span.start, span.end)).toBe(span?.text);
+    }
+  });
+
+  it.each([
+    ["Ai që nuk shet lule", "nuk", "shet", "lule"],
+    ["Ajo që s’punon me bletë", "s’", "punon", "me bletë"],
+  ])("keeps the negative statement %s", (definition, negation, predicate, complement) => {
+    const reading = extractAlbanianDefinitionRelationshipV0_1(definition);
+    expect(reading).toMatchObject({
+      interpretation: "DESCRIPTIVE_RELATIONSHIP",
+      negation: { text: negation },
+      predicate: { text: predicate },
+      complement: { text: complement },
+      describedResult: null,
+      actor: null,
+    });
+    expect(analyze(definition).classification).toBe("UNKNOWN_OR_NULL");
+  });
+
+  it.each([
+    "Një gjë që lëviz",
+    "Që lidhet me kombin",
+    "Një mjet dhe një objekt i cili prodhon një dritë",
+    "Një objekt, një mjet i cili prodhon një dritë",
+    "Një objekt i cili një dritë",
+    "Një objekt i cili telefon një dritë",
+    "Një objekt i cili nuk telefon një dritë",
+    "Një objekt i cili prodhon",
+    "Një objekt i cili prodhon një dritë që ndriçon një vend",
+  ])("leaves the unsupported construction unresolved: %s", (definition) => {
+    expect(extractAlbanianDefinitionRelationshipV0_1(definition)).toBeNull();
   });
 });

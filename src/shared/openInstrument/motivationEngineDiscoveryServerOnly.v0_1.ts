@@ -1,4 +1,5 @@
 import {
+  attachWholeWordSeparativeHypothesesV0_1,
   buildAlbanianWholeWordContextV0_1,
   wholeWordComparisonSensesV0_1,
   type AlbanianWholeWordContextV0_1,
@@ -4750,6 +4751,21 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const evaluatedFacts = hasExplicitSourceRecordSelection
     ? primary ? Object.freeze([primary]) : Object.freeze([])
     : input.facts;
+  const albaNetTargetRecords = input.albanetSourceAdapter?.getLemmaRecords(input.word) ?? [];
+  const discoveryAllowed = !(sourceRecordSelectionReason && hasExplicitSourceRecordSelection);
+  const factsById = new Map(input.facts.map((fact) => [fact.sourceRecordId, fact]));
+  const sourceOnlyWholeWordContext = discoveryAllowed && input.sourceStatus.status !== "NOT_QUERIED"
+    ? buildAlbanianWholeWordContextV0_1({
+        inputForm: input.word,
+        facts: input.facts,
+        albaNetTargets: albaNetTargetRecords,
+        useBySense: (recordId, ordinal) => {
+          const sense = factsById.get(recordId)?.senses[ordinal];
+          const usage = sense && getAlbanianKaikkiWholeWordUsageServerOnlyV0_1(sense);
+          return usage ? { tags: [...usage.tags], exampleOrdinals: [...usage.exampleOrdinals] } : undefined;
+        },
+      })
+    : undefined;
   const fiveWindowsComparison = hasExplicitSourceRecordSelection && !primary
     ? null
     : await buildFiveWindowsComparisonV0_1({
@@ -4764,7 +4780,6 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     sourceStatus: input.sourceStatus,
     albanetSourceAdapter: input.albanetSourceAdapter,
   });
-  const albaNetTargetRecords = input.albanetSourceAdapter?.getLemmaRecords(input.word) ?? [];
   const nativeSeparativeEventToStateInput: NativeSeparativeEventToStateInputV0_1 | undefined =
     albaNetTargetRecords.length > 0 ? {
       inputForm: input.word,
@@ -4788,21 +4803,9 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
     ? buildNativeSeparativeEventToStateV0_1(nativeSeparativeEventToStateInput) ?? undefined
     : undefined;
 
-  const discoveryAllowed = !(sourceRecordSelectionReason && hasExplicitSourceRecordSelection);
-  const factsById = new Map(input.facts.map((fact) => [fact.sourceRecordId, fact]));
-  const wholeWordContext = discoveryAllowed && input.sourceStatus.status !== "NOT_QUERIED"
-    ? buildAlbanianWholeWordContextV0_1({
-        inputForm: input.word,
-        facts: input.facts,
-        albaNetTargets: albaNetTargetRecords,
-        nativeSeparativeEventToState,
-        useBySense: (recordId, ordinal) => {
-          const sense = factsById.get(recordId)?.senses[ordinal];
-          const usage = sense && getAlbanianKaikkiWholeWordUsageServerOnlyV0_1(sense);
-          return usage ? { tags: [...usage.tags], exampleOrdinals: [...usage.exampleOrdinals] } : undefined;
-        },
-      })
-    : undefined;
+  const wholeWordContext = attachWholeWordSeparativeHypothesesV0_1(
+    sourceOnlyWholeWordContext, nativeSeparativeEventToState,
+  );
   const wholeWordFields = wholeWordContext ? { wholeWordContext } : {};
   const sourceLookupCache = new Map<string, ReturnType<typeof input.provider.queryWithMetrics>>();
   const sharedDiscoveryProvider: AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1 = {
