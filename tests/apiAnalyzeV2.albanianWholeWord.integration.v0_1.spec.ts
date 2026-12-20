@@ -71,7 +71,7 @@ describe("Albanian whole-word context", () => {
       expect(html).toContain('data-testid="primary-albanian-whole-word"');
       expect(html.indexOf('data-testid="primary-albanian-whole-word"'))
         .toBeLessThan(html.indexOf('data-testid="instrument-tab-details-overview"'));
-      return { payload, reading, context, html };
+      return { payload, reading, context, html, vm };
     }
     try {
       const event = await analyze("NDARJE");
@@ -86,9 +86,45 @@ describe("Albanian whole-word context", () => {
       expect(event.context.senses.find(({ evidence }) => evidence.senseId === "00053097-n")?.hypotheses).toEqual([]);
       expect(event.html).toContain("Kaikki · No exact source record returned");
       expect(event.html).toContain("Activity or process");
-      expect(event.html).toContain("Result described · ndarje si rezultat");
       expect(event.html).toContain("connected whole");
       expect(event.reading.recursiveFunctionalEmbryoDiscovery.result.status).toBe("NULL");
+      const resultIndex = event.context.senses.findIndex(({ evidence }) => evidence.senseId === "00397953-n");
+      const resultSense = event.context.senses[resultIndex];
+      const resultGloss = "veprimi i ndarjes në particione; ndarje si rezultat i krijimit të kufijve ndarës";
+      const resultOf = resultSense.definitionReadings[0].functionalRelationship;
+      expect(resultSense.evidence.definitions).toEqual([resultGloss]);
+      expect(resultSense.definitionReadings[0].understanding).toMatchObject({
+        kind: "NOMINAL_SENSE", activity: null, resultDescription: "ndarje si rezultat i krijimit të kufijve ndarës",
+      });
+      expect(resultOf).toEqual({
+        source: {
+          family: "AlbaNet", recordId: "albanet-omw-sq-v0.1:00397953-n:lemma=ndarje",
+          locator: "wns/als/wn-data-als.tab#synset=00397953-n;lemma=ndarje",
+          senseId: "00397953-n", senseOrdinal: 0, glossOrdinal: 0,
+        },
+        claimStatus: "INFERRED_FROM_DEFINITION",
+        interpretation: "RESULT_OF",
+        direction: "ORIGINATING_FACTOR_TO_DESCRIBED_OUTCOME",
+        originatingFactor: { text: "krijimit të kufijve ndarës", start: 54, end: 80 },
+        originatingFactorClassification: null,
+        directionMarker: { text: "si rezultat i", start: 40, end: 53 },
+        describedOutcome: { text: "ndarje", start: 33, end: 39 },
+        actor: null, affectedEntity: null, initialState: null, changedState: null,
+      });
+      expect(event.html).toContain(resultGloss);
+      expect(event.html).toContain("Originating factor · krijimit të kufijve ndarës");
+      expect(event.html).toContain("→ Described outcome · ndarje");
+      expect(event.html).not.toContain("Result described · ndarje si rezultat");
+      const replay = (payload: unknown) =>
+        adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading?.wholeWordContext;
+      expect(event.vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.wholeWordContext).toEqual(event.context);
+      expect(replay(event.payload)).toEqual(event.context);
+      const inheritance = event.context.senses.find(({ evidence }) => evidence.senseId === "05867413-n")!;
+      expect(inheritance.definitionReadings[0]).toMatchObject({
+        understanding: { condition: "kur ndahet një trashëgim a diçka tjetër" },
+      });
+      expect(inheritance.definitionReadings[0]).not.toHaveProperty("functionalRelationship");
+      expect(inheritance.hypotheses[0].patient.identity.text).toBeNull();
       const land = event.context.senses.find(({ evidence }) => evidence.senseId === "05083328-n")!;
       expect(land.definitionReadings[0].functionalRelationship).toMatchObject({
         source: { recordId: "albanet-omw-sq-v0.1:05083328-n:lemma=ndarje", senseId: "05083328-n", senseOrdinal: 0, glossOrdinal: 0 },
@@ -100,8 +136,49 @@ describe("Albanian whole-word context", () => {
       });
       expect(event.context.senses.filter(({ definitionReadings }) =>
         definitionReadings.some(({ functionalRelationship }) => functionalRelationship))
-        .map(({ evidence }) => evidence.senseId)).toEqual(["05083328-n"]);
+        .map(({ evidence }) => evidence.senseId)).toEqual(["00397953-n", "05083328-n"]);
       expect(event.html).toContain("pjesë toke · posedohet nga rreshta me gjëra të ndryshme të cilat kanë hapësirë ndërmjet tyre");
+      if (!resultOf || resultOf.interpretation !== "RESULT_OF") throw new Error("Expected the result-of relationship");
+      const withoutResult = JSON.parse(JSON.stringify(event.context)) as AlbanianWholeWordContextV0_1;
+      delete withoutResult.senses[resultIndex].definitionReadings[0].functionalRelationship;
+      const { originatingFactor, originatingFactorClassification, ...sharedResult } = resultOf;
+      expect(originatingFactorClassification).toBeNull();
+      const corruptions = {
+        absent: undefined,
+        malformed: ["invalid"],
+        factor: { ...resultOf, originatingFactor: { ...originatingFactor, text: "unsupported" } },
+        marker: { ...resultOf, directionMarker: { ...resultOf.directionMarker, text: "unsupported" } },
+        classification: { ...resultOf, originatingFactorClassification: "EVENT" },
+        oldDirection: { ...resultOf, direction: "ORIGINATING_EVENT_TO_DESCRIBED_OUTCOME" },
+        oldRepresentation: {
+          ...sharedResult, direction: "ORIGINATING_EVENT_TO_DESCRIBED_OUTCOME", originatingEvent: originatingFactor,
+        },
+        outcome: { ...resultOf, describedOutcome: { ...resultOf.describedOutcome, text: "unsupported" } },
+        reversed: { ...resultOf, direction: "DESCRIBED_OUTCOME_TO_ORIGINATING_FACTOR" },
+        span: { ...resultOf, originatingFactor: { ...resultOf.originatingFactor, start: 53 } },
+        record: { ...resultOf, source: { ...resultOf.source, recordId: "other-record" } },
+        family: { ...resultOf, source: { ...resultOf.source, family: "Kaikki" } },
+        sense: { ...resultOf, source: { ...resultOf.source, senseId: "05083328-n" } },
+        gloss: { ...resultOf, source: { ...resultOf.source, glossOrdinal: 1 } },
+        relocated: undefined,
+      };
+      for (const [scenario, replacement] of Object.entries(corruptions)) {
+        const forged = JSON.parse(JSON.stringify(event.payload));
+        const forgedContext = forged.motivationDiscoveryV0_2.albanianLexicalReading.wholeWordContext;
+        const forgedRow = forgedContext.senses[resultIndex].definitionReadings[0];
+        if (replacement === undefined) delete forgedRow.functionalRelationship;
+        else forgedRow.functionalRelationship = replacement;
+        if (scenario === "relocated") {
+          forgedContext.senses[0].definitionReadings[0].functionalRelationship = resultOf;
+        }
+        expect({ scenario, replay: replay(forged) }).toEqual({ scenario, replay: withoutResult });
+        const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(forged) }));
+        expect(html).toContain(resultGloss);
+        expect(html).toContain("Result described · ndarje si rezultat");
+        expect(html).toContain("pjesë toke · posedohet nga rreshta");
+        expect(html).toContain("connected whole");
+        expect(html).not.toContain("Originating factor ·");
+      }
 
       const instrument = await analyze("KREHËR");
       expect(instrument.context.senses.flatMap(({ definitionReadings }) =>
@@ -205,11 +282,15 @@ describe("Albanian whole-word context", () => {
       });
       renderAfterTampering((context) => {
         const row = context.senses[physicsIndex].definitionReadings[0];
-        row.functionalRelationship!.predicate = { start: 11, end: 18, text: "prodhon" };
+        const relationship = row.functionalRelationship;
+        if (!relationship || relationship.interpretation === "RESULT_OF") throw new Error("Expected the physics relationship");
+        relationship.predicate = { start: 11, end: 18, text: "prodhon" };
       });
       renderAfterTampering((context) => {
         const row = context.senses[physicsIndex].definitionReadings[0];
-        row.functionalRelationship!.predicate = { ...row.functionalRelationship!.predicate, text: "unsupported" };
+        const relationship = row.functionalRelationship;
+        if (!relationship || relationship.interpretation === "RESULT_OF") throw new Error("Expected the physics relationship");
+        relationship.predicate = { ...relationship.predicate, text: "unsupported" };
       });
       renderAfterTampering((context) => {
         const row = context.senses[physicsIndex].definitionReadings[0];
@@ -223,7 +304,8 @@ describe("Albanian whole-word context", () => {
       const malformedEventHtml = renderToStaticMarkup(createElement(InstrumentPanel, {
         vm: adaptAnalysisToTelemetryVM(malformedEvent),
       }));
-      expect(malformedEventHtml).not.toContain('data-testid="whole-word-definition-relationship"');
+      expect(malformedEventHtml).not.toContain("pjesë toke · posedohet nga rreshta");
+      expect(malformedEventHtml).toContain("Originating factor · krijimit të kufijve ndarës");
       expect(malformedEventHtml).toContain('data-testid="primary-albanian-whole-word"');
       expect(malformedEventHtml).toContain("connected whole");
 

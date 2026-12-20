@@ -338,7 +338,8 @@ describe("Albanian whole-definition relationship extraction", () => {
       nestedWording: { start: 61, end: 97, text: "të cilat kanë hapësirë ndërmjet tyre" },
       nestedReferent: null, describedResult: null, actor: null, purpose: null, initialState: null, changedState: null,
     });
-    for (const span of [reading?.subject, reading?.attachment, reading?.predicate, reading?.complement, reading?.nestedWording]) {
+    if (!reading || reading.interpretation === "RESULT_OF") throw new Error("Expected the passive relationship");
+    for (const span of [reading.subject, reading.attachment, reading.predicate, reading.complement, reading.nestedWording]) {
       expect(span && land.slice(span.start, span.end)).toBe(span?.text);
     }
   });
@@ -370,6 +371,69 @@ describe("Albanian whole-definition relationship extraction", () => {
     "Një objekt i cili prodhon",
     "Një objekt i cili prodhon një dritë që ndriçon një vend",
   ])("leaves the unsupported construction unresolved: %s", (definition) => {
+    expect(extractAlbanianDefinitionRelationshipV0_1(definition)).toBeNull();
+  });
+});
+
+describe("Albanian result-of relationship extraction", () => {
+  it("binds the pinned NDARJE definition without reclassifying its other clause", () => {
+    const definition = "veprimi i ndarjes në particione; ndarje si rezultat i krijimit të kufijve ndarës";
+    expect(analyze(definition)).toMatchObject({
+      classification: "UNKNOWN_OR_NULL",
+      matchedPattern: "MULTI_CLAUSE_DEFINITION",
+    });
+    expect(extractAlbanianDefinitionRelationshipV0_1(definition)).toEqual({
+      claimStatus: "INFERRED_FROM_DEFINITION",
+      interpretation: "RESULT_OF",
+      direction: "ORIGINATING_FACTOR_TO_DESCRIBED_OUTCOME",
+      describedOutcome: { text: "ndarje", start: 33, end: 39 },
+      directionMarker: { text: "si rezultat i", start: 40, end: 53 },
+      originatingFactor: { text: "krijimit të kufijve ndarës", start: 54, end: 80 },
+      originatingFactorClassification: null,
+      actor: null, affectedEntity: null, initialState: null, changedState: null,
+    });
+  });
+
+  it.each([
+    ["(te\u0308knikë) Plasaritje SI REZULTAT I tharjes së baltës.", "Plasaritje", "SI REZULTAT I", "tharjes së baltës"],
+    ["Proces fizik; Tkurrje si rezultat i ftohjes së metalit", "Tkurrje", "si rezultat i", "ftohjes së metalit"],
+    ["Vendim si rezultat i familjes", "Vendim", "si rezultat i", "familjes"],
+    ["Zgjedhje si rezultat i shijes", "Zgjedhje", "si rezultat i", "shijes"],
+    ["Plasaritje si rezultat i baltës", "Plasaritje", "si rezultat i", "baltës"],
+  ])("preserves each original role span in the synthetic fixture %s", (definition, outcome, marker, factor) => {
+    const span = (wording: string) => {
+      const start = definition.indexOf(wording);
+      return { text: wording, start, end: start + wording.length };
+    };
+    const reading = extractAlbanianDefinitionRelationshipV0_1(definition);
+    expect(reading).toMatchObject({
+      interpretation: "RESULT_OF",
+      direction: "ORIGINATING_FACTOR_TO_DESCRIBED_OUTCOME",
+      describedOutcome: span(outcome),
+      directionMarker: span(marker),
+      originatingFactor: span(factor),
+      originatingFactorClassification: null,
+    });
+    expect(reading).not.toHaveProperty("originatingEvent");
+    expect(extractAlbanianDefinitionRelationshipV0_1(definition)).toEqual(reading);
+  });
+
+  it.each([
+    ["missing event", "Plasaritje si rezultat i"],
+    ["missing outcome", "Si rezultat i tharjes së baltës"],
+    ["ambiguous attachment", "Plasaritje, çarje si rezultat i tharjes së baltës"],
+    ["two eligible clauses", "Plasaritje si rezultat i tharjes; Tkurrje si rezultat i ftohjes"],
+    ["negated outcome", "Jo plasaritje si rezultat i tharjes së baltës"],
+    ["negated event", "Plasaritje si rezultat i mos tharjes së baltës"],
+    ["coordinated events", "Plasaritje si rezultat i tharjes së baltës ose i ftohjes"],
+    ["event in another clause", "Plasaritje si rezultat i; tharjes së baltës"],
+    ["outcome in another clause", "Plasaritje; si rezultat i tharjes së baltës"],
+    ["means", "Shpërndarje nëpërmjet ndarjes"],
+    ["condition", "Plasaritje kur thahet balta"],
+    ["unrelated result terminology", "Një rezultat i mirë i punës"],
+    ["incomplete factor", "Plasaritje si rezultat i të"],
+    ["incomplete complement", "Plasaritje si rezultat i tharjes së"],
+  ])("abstains on %s in the synthetic control", (_reason, definition) => {
     expect(extractAlbanianDefinitionRelationshipV0_1(definition)).toBeNull();
   });
 });
