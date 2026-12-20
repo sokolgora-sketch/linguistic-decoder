@@ -689,6 +689,52 @@ export function extractAlbanianInstrumentPurposeV0_1(definition: string) {
   };
 }
 
+function extractResultOfRelationshipV0_1(definition: string, bodyStart: number) {
+  const body = definition.slice(bodyStart);
+  if (!/\bsi[ \t]+rezultat\b/iu.test(body) || /[()]/u.test(body)) return null;
+
+  const view = createNormalizedViewV0_1(definition);
+  const bodyOffset = view.originalSpansByNormalizedCodeUnit.findIndex(({ start }) => start === bodyStart);
+  if (bodyOffset < 0) return null;
+  const normalizedBody = view.text.slice(bodyOffset);
+  const clauses = splitClausesV0_1(normalizedBody);
+  const [clause, duplicate] = clauses.filter(({ start, end }) =>
+    /\bsi[ \t]+rezultat\b/u.test(normalizedBody.slice(start, end)));
+  if (!clause || duplicate) return null;
+
+  const text = normalizedBody.slice(clause.start, clause.end);
+  // Recognize the explicit attribution. The construction does not classify
+  // the factor semantically, so keep the phrase and leave its type unresolved.
+  if (/(?:^|[ \t])(?:nuk|mos|jo|pa|as|dhe|ose|apo|a|por|kur|që|cili|cila|cilët|cilat)(?=[ \t]|$)/u.test(text)) return null;
+  const match = /^([\p{L}\p{M}]+)[ \t]+(si[ \t]+rezultat[ \t]+i)[ \t]+([\p{L}\p{M}]+(?:[ \t]+[\p{L}\p{M}]+){0,7})$/u.exec(text);
+  if (!match) return null;
+
+  const [, outcomeText, markerText, factorText] = match;
+  if (/^(?:i|e|të|së|një)$/u.test(outcomeText) ||
+    /\bsi[ \t]+rezultat\b|(?:^|[ \t])(?:i|e|të|së|një|me|në|nga|për|prej)$/u.test(factorText)) return null;
+  const clauseStart = bodyOffset + clause.start;
+  const clauseEnd = bodyOffset + clause.end;
+  const markerStart = clauseStart + text.indexOf(markerText, outcomeText.length);
+  const directionMarker = originalSpanV0_1(view, markerStart, markerStart + markerText.length);
+  const originatingFactor = originalSpanV0_1(view, clauseEnd - factorText.length, clauseEnd);
+  const describedOutcome = originalSpanV0_1(view, clauseStart, clauseStart + outcomeText.length);
+  if (!directionMarker || !originatingFactor || !describedOutcome) return null;
+
+  return {
+    claimStatus: "INFERRED_FROM_DEFINITION" as const,
+    interpretation: "RESULT_OF" as const,
+    direction: "ORIGINATING_FACTOR_TO_DESCRIBED_OUTCOME" as const,
+    directionMarker,
+    originatingFactor,
+    originatingFactorClassification: null,
+    describedOutcome,
+    actor: null,
+    affectedEntity: null,
+    initialState: null,
+    changedState: null,
+  };
+}
+
 /**
  * Extract one explicitly attached Albanian definition clause. Spans carry the
  * original wording. The labels describe the extraction's interpretation.
@@ -699,6 +745,9 @@ export function extractAlbanianDefinitionRelationshipV0_1(definition: string) {
   const qualifierText = /^\s*(\([^()]+\))(?=\s)/u.exec(definition)?.[1];
   const qualifierStart = qualifierText ? definition.indexOf(qualifierText) : 0;
   const bodyStart = qualifierText ? qualifierStart + qualifierText.length : 0;
+  const resultOf = extractResultOfRelationshipV0_1(definition, bodyStart);
+  if (resultOf) return resultOf;
+
   const body = definition.slice(bodyStart);
   const marker = /\s+(i cili|e cila|të cilët|të cilat|që)\s+/iu.exec(body);
   if (!marker) return null;

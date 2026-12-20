@@ -255,6 +255,8 @@ function organizeSense(evidence: SenseEvidence) {
       glossOrdinal,
       ...(relationship ? { functionalRelationship: {
         source: {
+          // Keep older optional relationship payloads byte-compatible in replay.
+          ...(relationship.interpretation === "RESULT_OF" ? { family: evidence.family } : {}),
           recordId: evidence.recordId, locator: evidence.locator, senseId: evidence.senseId,
           senseOrdinal: evidence.senseOrdinal, glossOrdinal,
         },
@@ -381,8 +383,9 @@ export function replayAlbanianWholeWordContextV0_1(
     JSON.stringify(withoutDefinitionRelationships(expected)) !== JSON.stringify(withoutDefinitionRelationships(supplied))) return undefined;
 
   // The legacy fields (including every source sense and definition) have
-  // matched. Accept each optional reading only when it matches recomputation
-  // in that exact slot. Old payloads and invalid additions retain the base.
+  // matched. Accept each optional relationship, including its direction and
+  // original role spans, only when it matches recomputation in that slot.
+  // Old payloads and invalid additions retain the base.
   const submitted = supplied as AlbanianWholeWordContextV0_1;
   return {
     ...expected,

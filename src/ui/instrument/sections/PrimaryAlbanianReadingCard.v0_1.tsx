@@ -315,7 +315,12 @@ export function PrimaryAlbanianReadingCardV0_1({
                     {functionalRelationship ? (
                       <div className="mt-1 text-[#c0ddf3]" data-testid="whole-word-definition-relationship">
                         <p className="font-semibold">Relationship inferred from the definition</p>
-                        {functionalRelationship.describedResult ? (
+                        {functionalRelationship.interpretation === "RESULT_OF" ? (
+                          <>
+                            <p>Originating factor · {functionalRelationship.originatingFactor.text}</p>
+                            <p>→ Described outcome · {functionalRelationship.describedOutcome.text}</p>
+                          </>
+                        ) : functionalRelationship.describedResult ? (
                           <>
                             <p>Entity · {functionalRelationship.subject.text}</p>
                             <p>What it does · {functionalRelationship.predicate.text}</p>
@@ -336,7 +341,9 @@ export function PrimaryAlbanianReadingCardV0_1({
                         object ? `${predicate} ${object}` : predicate).join(" / ")}</p>
                     ) : null}
                     {understanding.condition ? <p>Context · {understanding.condition}</p> : null}
-                    {understanding.resultDescription ? <p>Result described · {understanding.resultDescription}</p> : null}
+                    {understanding.resultDescription && functionalRelationship?.interpretation !== "RESULT_OF" ? (
+                      <p>Result described · {understanding.resultDescription}</p>
+                    ) : null}
                   </div>
                 ))}
                 {!definitionReadings.length ? <p>Meaning unresolved.</p> : null}
