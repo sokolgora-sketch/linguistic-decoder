@@ -1,3 +1,8 @@
+import { lookupInstrumentPurposeObjectEvidenceV0_1 } from "../src/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
+import {
+  ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+  type AlbanianKaikkiExactLexicalSourceFactV0_1,
+} from "../src/shared/openInstrument/albanianKaikkiServerOnlyExactLexicalSource.v0_1";
 import {
   ALBANET_SOURCE_FAMILY_ID_V0_1, ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1,
 } from "../src/shared/openInstrument/albanetSourceIdentity.v0_1";
@@ -12,6 +17,7 @@ import {
   planRecursiveContributionUnitsV0_1,
   planComparativeToolCitationV0_1,
   planContextualReferenceFormsV0_1,
+  planAlbanianInstrumentPurposeObjectV0_1,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
   planComparativePassiveResultProbesV0_1, planPassiveResultVerbLookupV0_1, projectComparativePassiveResultSensesV0_1,
@@ -1776,5 +1782,76 @@ describe("evidence-bound contextual composition", () => {
     expect(replay({ ...request, linkedFamilySenses: [{ ...request.linkedFamilySenses[0]!, gloss: "stone" }] })).toEqual([]);
     expect(replay({ ...request, sourceSenses: [{ ...modifier, gloss: "favourably" }, adjective] })).toEqual([]);
     expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+  });
+});
+
+
+describe("explicit instrument-purpose participants with synthetic evidence", () => {
+  const form = "larëse";
+  const senseId = "12345678-n";
+  const gloss = "Mjet i thjeshtë, që përdoret për të larë a për të fshirë enët ose për t'i tharë ato.";
+  const noun = {
+    ...sourceSense(form, "noun", gloss),
+    family: "AlbaNet" as const,
+    recordId: `${ALBANET_SOURCE_FAMILY_ID_V0_1}:${senseId}:lemma=${encodeURIComponent(form)}`,
+    locator: `${ALBANET_SOURCE_FILE_RELATIVE_PATH_V0_1}#synset=${senseId};lemma=${encodeURIComponent(form)}`,
+    senseId,
+  };
+  const request = input("LARËSE", [noun]);
+  const nomination = planAlbanianInstrumentPurposeObjectV0_1(request.word, request.sourceSenses)!;
+  const nounFact = (value: string, definition: string, lemma?: string): AlbanianKaikkiExactLexicalSourceFactV0_1 => {
+    const reference = sourceSense(value, "noun", definition);
+    return {
+      sourceRecordId: reference.recordId, entryLocator: reference.locator, physicalRecordOrdinal: 0,
+      form: value, partOfSpeech: "noun", language: "Albanian", languageCode: "sq", ipaObservations: [],
+      senses: [{
+        senseId: reference.senseId, glosses: [definition],
+        ...(lemma ? { formLinks: [{ form: lemma, relation: "INFLECTED_FORM_OF", note: null, sourceOrdinal: 0 }] } : {}),
+      }],
+      sourceStatus: "observed_external_snapshot", attestationTruth: "fact",
+      pronunciationAuthority: ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+      sourceSnapshot: { sourceFamilyId: "synthetic fixture", sourceUrl: "", sha256: "", bytes: 0 },
+    };
+  };
+  const inflected = nounFact("enët", "definite plural of enë", "enë");
+  const lemma = nounFact("enë", "dishes");
+  const lookup = (objects: AlbanianKaikkiExactLexicalSourceFactV0_1[], lemmas: AlbanianKaikkiExactLexicalSourceFactV0_1[]) =>
+    jest.fn(async (value: string, _budget: { records: number; bytes: number }, _maxBytes: number) => ({
+      status: "MATCHES_FOUND" as const, reasonCode: null, queryForm: value, facts: value === "enët" ? objects : lemmas,
+    }));
+  const findings = (data: RecursiveFunctionalEmbryoDiscoveryInputV0_1) =>
+    buildIntegratedFunctionalReasoningV0_1(data, buildRecursiveFunctionalEmbryoDiscoveryV0_1(data)!, {}).partialInvestigations ?? [];
+
+  test("follows two indexed lookups and binds only the explicit affected entity, without an action or written-component match", async () => {
+    expect(nomination).toMatchObject({ noun: { senseId, senseOrdinal: 0, glossOrdinal: 0 }, predicate: "fshirë" });
+    const start = gloss.indexOf("enët");
+    expect(nomination.objectSpan).toEqual({ text: "enët", start, end: start + 4 });
+    const queryWithinExpansionBudget = lookup([inflected], [lemma]);
+    const instrumentPurposeObjectEvidence = await lookupInstrumentPurposeObjectEvidenceV0_1(nomination, { queryWithinExpansionBudget });
+    expect(queryWithinExpansionBudget.mock.calls).toEqual([["enët", expect.any(Object), expect.any(Number)], ["enë", expect.any(Object), expect.any(Number)]]);
+    const supplied = { ...request, instrumentPurposeObjectEvidence };
+    expect(findings(supplied)).toEqual(findings(JSON.parse(JSON.stringify(supplied))));
+    expect(findings(supplied)).toContainEqual(expect.objectContaining({
+      components: [],
+      interaction: expect.stringContaining("the tool is used on dishes"),
+      instrumentPurposeParticipant: expect.objectContaining({
+        noun: expect.objectContaining({ senseId }),
+        predicate: "fshirë",
+        lemma: expect.objectContaining({ form: "enë", gloss: "dishes" }),
+      }),
+    }));
+  });
+
+  test.each([
+    ["object missing", [], [lemma], 1],
+    ["lemma missing", [inflected], [], 2],
+    ["multiple object records", [inflected, inflected], [lemma], 1],
+    ["multiple lemma glosses", [inflected], [{ ...lemma, senses: [{ senseId: "synthetic-ambiguous", glosses: ["dishes", "vessel"] }] }], 2],
+    ["multiple lemma senses", [inflected], [{ ...lemma, senses: [...lemma.senses, ...lemma.senses] }], 2],
+    ["no authored inflection link", [nounFact("enët", "definite plural of enë")], [lemma], 1],
+  ] as const)("abstains when %s", async (_scenario, objects, lemmas, count) => {
+    const queryWithinExpansionBudget = lookup([...objects], [...lemmas]);
+    await expect(lookupInstrumentPurposeObjectEvidenceV0_1(nomination, { queryWithinExpansionBudget })).resolves.toBeUndefined();
+    expect(queryWithinExpansionBudget).toHaveBeenCalledTimes(count);
   });
 });

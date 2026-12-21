@@ -270,6 +270,26 @@ const derivativeRoleComparisonSchema = z.object({
   components: z.tuple([derivativeRoleComponentSchema, derivativeRoleComponentSchema]),
 }).strict();
 type DerivativeRoleComparison = z.infer<typeof derivativeRoleComparisonSchema>;
+const purposeTextSpanSchema = z.object({
+  text, start: z.number().int().nonnegative(), end: z.number().int().positive(),
+}).strict();
+const purposeObjectNominationSchema = z.object({
+  noun: derivativeRoleComponentSchema,
+  predicate: text,
+  purposeSpan: purposeTextSpanSchema,
+  objectSpan: purposeTextSpanSchema,
+}).strict();
+const instrumentPurposeObjectEvidenceSchema = purposeObjectNominationSchema.extend({
+  inflectedNoun: derivativeRoleComponentSchema,
+  inflection: z.object({
+    relation: z.literal("INFLECTED_FORM_OF"),
+    form: z.string().regex(/^\p{L}[\p{L}\p{M}]{0,23}$/u),
+    sourceOrdinal: z.number().int().nonnegative(),
+  }).strict(),
+  lemma: derivativeRoleComponentSchema,
+}).strict();
+type InstrumentPurposeObjectEvidence = z.infer<typeof instrumentPurposeObjectEvidenceSchema>;
+
 type ReadDerivativeDescriptor = (assertion: z.infer<typeof recursiveRelatedFormSchemaV0_1>) => string | undefined;
 const writtenRoleKnowledge = [...structuredKnowledge.values()].filter(({ roleBinding }) => roleBinding);
 const MAX_ACTION_KNOWLEDGE = 2;
@@ -326,6 +346,7 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   linkedFamilySenses: z.array(sourceReferenceSchema).max(24).optional().catch(undefined),
   reciprocalActivityEvidence: reciprocalActivityEvidenceSchema.optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
+  instrumentPurposeObjectEvidence: instrumentPurposeObjectEvidenceSchema.optional().catch(undefined),
   comparativeToolEvidence: comparativeToolEvidenceSchema.optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
   mappedCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(8).optional().catch(undefined),
@@ -518,6 +539,7 @@ export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
     senseAlignment: null;
     participantContinuity: null;
   }>;
+  instrumentPurposeParticipant?: InstrumentPurposeObjectEvidence;
   nativeInstrumentPurpose?: Readonly<{
     noun: RecursiveFunctionalSourceReferenceV0_1;
     purpose: NonNullable<ReturnType<typeof extractAlbanianInstrumentPurposeV0_1>>;
@@ -2674,7 +2696,7 @@ type IntegratedConnectionDraftV0_1 = Readonly<{
   unboundComponentRoles?: readonly string[];
 }>;
 
-const exactSourceReference = (source: RecursiveFunctionalSourceSenseV0_1): RecursiveFunctionalSourceReferenceV0_1 => ({
+export const exactSourceReference = (source: RecursiveFunctionalSourceSenseV0_1): RecursiveFunctionalSourceReferenceV0_1 => ({
   family: source.family,
   form: source.form,
   partOfSpeech: source.partOfSpeech,
@@ -3374,13 +3396,12 @@ export function planMappedCausalProbesV0_1(
   return [...new Set(mappedCausalAnchors(word, spans, senses).map(({ sense }) => sense.senseId!))].slice(0, 4);
 }
 
-function albanianInstrumentPurposeAnchors(
-  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+function albanianInstrumentPurposeNouns(
+  word: string, senses: readonly RecursiveFunctionalSourceSenseV0_1[],
   context?: AlbanianWholeWordContextV0_1,
 ) {
-  const points = [...word];
   if (word !== word.normalize("NFC")) return [];
-  const nouns = meaningReferences(word, senses).flatMap((noun) => {
+  return meaningReferences(word, senses).flatMap((noun) => {
     if (noun.family !== "AlbaNet" || noun.partOfSpeech !== "noun" || !validReference(noun)) return [];
     // Only the server planner has shared context. Replay still recomputes from the exact gloss.
     const bound = context?.inputForm === word ? context.senses.find(({ evidence }) =>
@@ -3391,7 +3412,15 @@ function albanianInstrumentPurposeAnchors(
     const purpose = bound ? bound.understanding.instrumentPurpose : extractAlbanianInstrumentPurposeV0_1(noun.gloss);
     return purpose ? [{ noun, purpose }] : [];
   }).slice(0, 4);
+}
+
+function albanianInstrumentPurposeAnchors(
+  word: string, spans: readonly RecursiveFunctionalSpanV0_1[], senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+  context?: AlbanianWholeWordContextV0_1,
+) {
+  const nouns = albanianInstrumentPurposeNouns(word, senses, context);
   if (!nouns.length) return [];
+  const points = [...word];
   return spans.filter((span) => span.start === 0 && span.end < points.length &&
     span.surface === points.slice(0, span.end).join(""))
     .flatMap((span) => {
@@ -3412,6 +3441,48 @@ export function planAlbanianInstrumentPurposeFormsV0_1(
 ) {
   return [...new Set(albanianInstrumentPurposeAnchors(word, spans, senses, context)
     .flatMap(({ purpose }) => purpose.purposes.map(({ predicate }) => normalized(predicate))))].slice(0, 4);
+}
+
+export function planAlbanianInstrumentPurposeObjectV0_1(
+  word: string, senses: readonly RecursiveFunctionalSourceSenseV0_1[], context?: AlbanianWholeWordContextV0_1,
+) {
+  for (const { noun, purpose } of albanianInstrumentPurposeNouns(word, senses, context)) {
+    const continuation = purpose.unresolvedContinuation;
+    const continuationStart = continuation ? purpose.span.text.lastIndexOf(continuation) : purpose.span.text.length;
+    const explicit = purpose.span.text.slice(0, continuationStart);
+    for (const { predicate, object } of purpose.purposes) {
+      // Only nominate a single exact noun form. Preserve the analyzer's
+      // predicate ownership and exclude the unresolved continuation.
+      if (!object || !/^\p{L}[\p{L}\p{M}]{0,23}$/u.test(object)) continue;
+      const pattern = new RegExp(`\\bpër\\s+të\\s+(${predicate}\\s+${object})(?=\\s|$)`, "gu");
+      const [match, duplicate] = explicit.matchAll(pattern);
+      if (!match || duplicate) continue;
+      const end = purpose.span.start + match.index + match[0].length;
+      return {
+        noun: exactSourceReference(noun), predicate,
+        purposeSpan: { text: match[1]!, start: end - match[1]!.length, end },
+        objectSpan: { text: object, start: end - object.length, end },
+      };
+    }
+  }
+  return null;
+}
+
+function bindInstrumentPurposeParticipant(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1) {
+  const evidence = input.instrumentPurposeObjectEvidence;
+  if (!evidence) return null;
+  const nomination = planAlbanianInstrumentPurposeObjectV0_1(input.word, input.sourceSenses);
+  const { noun, predicate, purposeSpan, objectSpan, inflectedNoun, inflection, lemma } = evidence;
+  const sameSpan = (left: typeof objectSpan, right: typeof objectSpan) =>
+    left.start === right.start && left.end === right.end && left.text === right.text;
+  if (!nomination || sourceIdentity(nomination.noun) !== sourceIdentity(noun) ||
+    nomination.predicate !== predicate || !sameSpan(nomination.purposeSpan, purposeSpan) ||
+    !sameSpan(nomination.objectSpan, objectSpan)) return null;
+  if (![inflectedNoun, lemma].every((source) => source.family === "Kaikki" &&
+    source.partOfSpeech === "noun" && source.senseId && validReference(source)) ||
+    inflectedNoun.form !== objectSpan.text || lemma.form !== inflection.form ||
+    normalized(inflectedNoun.form) === normalized(lemma.form)) return null;
+  return evidence;
 }
 
 function expansionInstrumentAnchors(
@@ -4841,6 +4912,22 @@ function buildPartialInvestigations(
       binding: "CITED_COMPARATIVE_FORM", evidenceReference: comparison.locator,
       contributionHypothesis: `Kaikki cites the component in “${target.form}” (record-level etymology_templates[${citation.templateOrdinal}] · ${citation.ownerLocator}). OEWN independently describes the compared tool’s purpose.`,
     }], `If the cited “${citation.lemma}” comparison applies to “${span.surface}”, it could contribute a tool used to ${purpose}. The expanded word also reports this purpose. Actual use, the tool’s exact form and the component’s standalone meaning remain unresolved.`, null);
+  }
+  // An explicitly stated purpose can support its participant even when no
+  // written component or action sense is resolved for this predicate.
+  const participant = existingRows.length + results.length < 24 ? bindInstrumentPurposeParticipant(input) : null;
+  if (participant) {
+    const unresolvedPurpose = existingRows.flatMap(({ nativeInstrumentPurpose: native }) =>
+      native && native.actions.length > 1 && sourceIdentity(native.noun) === sourceIdentity(participant.noun)
+        ? native.purpose.purposes.filter(({ predicate, object }) => object === null && predicate === native.inflection.form)
+        : [])[0];
+    const unresolved = unresolvedPurpose
+      ? ` The object of “${unresolvedPurpose.predicate}” and its exact action sense remain unresolved.` : "";
+    add("EXPANSION_INSTRUMENT", [],
+      `In the “${participant.purposeSpan.text}” purpose, the tool is used on ${participant.lemma.gloss}. The lexical action sense of “${participant.predicate}” remains unresolved.` + unresolved,
+      null);
+    const finding = results[results.length - 1]!;
+    results[results.length - 1] = { ...finding, instrumentPurposeParticipant: participant };
   }
   return [...existingRows, ...results].slice(0, 24);
 }

@@ -14,7 +14,11 @@ import {
   wholeWordComparisonSensesV0_1,
   type AlbanianWholeWordContextV0_1,
 } from "@/shared/openInstrument/albanianWholeWordContext.v0_1";
-import { planAlbanianInstrumentPurposeFormsV0_1 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
+import {
+  planAlbanianInstrumentPurposeFormsV0_1,
+  planAlbanianInstrumentPurposeObjectV0_1,
+  type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+} from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 
@@ -196,6 +200,117 @@ describe("Albanian whole-word context", () => {
       const plan = (context: AlbanianWholeWordContextV0_1) =>
         planAlbanianInstrumentPurposeFormsV0_1(word, spans, sourceSenses, context);
       expect(plan(instrument.context)).toEqual(["krehur", "ndrequr"]);
+      const nomination = planAlbanianInstrumentPurposeObjectV0_1(word, sourceSenses, instrument.context);
+      expect(nomination).toMatchObject({
+        noun: {
+          recordId: "albanet-omw-sq-v0.1:03074855-n:lemma=kreh%C3%ABr",
+          senseId: "03074855-n", senseOrdinal: 0, glossOrdinal: 0,
+        },
+        predicate: "ndrequr",
+        purposeSpan: { text: "ndrequr flokët", start: 169, end: 183 },
+        objectSpan: { text: "flokët", start: 177, end: 183 },
+      });
+      expect(nomination?.noun.gloss.slice(169, 183)).toBe("ndrequr flokët");
+      expect(sourceSenses).not.toContainEqual(expect.objectContaining({ form: "flokët" }));
+      const recursive = instrument.reading.recursiveFunctionalEmbryoDiscovery;
+      const evidence = recursive.input.instrumentPurposeObjectEvidence as NonNullable<
+        RecursiveFunctionalEmbryoDiscoveryInputV0_1["instrumentPurposeObjectEvidence"]>;
+      expect(evidence).toMatchObject({
+        ...nomination,
+        inflectedNoun: {
+          senseId: "en-flokët-sq-noun-Z8RjML8X", gloss: "definite nominative/accusative plural of flok",
+        },
+        inflection: { relation: "INFLECTED_FORM_OF", form: "flok", sourceOrdinal: 0 },
+        lemma: { senseId: "en-flok-sq-noun-TcIVm7oF", form: "flok", gloss: "hair" },
+      });
+      const investigations = recursive.result.integratedFunctionalReasoning.partialInvestigations;
+      const statement = "In the “ndrequr flokët” purpose, the tool is used on hair.";
+      const unresolvedActionSenses = "The lexical action sense of “ndrequr” remains unresolved. " +
+        "The object of “krehur” and its exact action sense remain unresolved.";
+      const provenanceSummary = "<summary>Lexical evidence supplied by the analysis</summary>";
+      expect(investigations).toContainEqual(expect.objectContaining({
+        interaction: expect.stringContaining(statement),
+        claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        instrumentPurposeParticipant: evidence,
+        components: [],
+        changedState: null,
+      }));
+      expect(investigations).toContainEqual(expect.objectContaining({
+        nativeInstrumentPurpose: expect.objectContaining({
+          actions: expect.arrayContaining([
+            expect.objectContaining({ gloss: "to comb" }),
+            expect.objectContaining({ gloss: "to edit (text)" }),
+          ]),
+          purpose: expect.objectContaining({ purposes: [
+            { predicate: "krehur", object: null }, { predicate: "ndrequr", object: "flokët" },
+          ] }),
+        }),
+        unresolvedComponents: [expect.objectContaining({ span: expect.objectContaining({ surface: "ËR" }), meaning: null })],
+      }));
+      expect(instrument.html).toContain(`${statement} ${unresolvedActionSenses}`);
+      expect(instrument.html).toContain(provenanceSummary);
+      expect(instrument.html).toContain("en-flokët-sq-noun-Z8RjML8X");
+      expect(instrument.html).toContain("en-flok-sq-noun-TcIVm7oF");
+      expect(renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(instrument.payload) })))
+        .toBe(instrument.html);
+
+      const renderWithParticipantChange = (change: (reading: typeof recursive) => void) => {
+        const modified = JSON.parse(JSON.stringify(instrument.payload));
+        change(modified.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery);
+        return renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(modified) }));
+      };
+      const expectParticipantRejected = (change: (reading: typeof recursive) => void) => {
+        const html = renderWithParticipantChange(change);
+        expect(html).not.toContain(provenanceSummary);
+        expect(html).not.toContain(statement);
+        expect(html).toContain("Inferred purpose · krehur / ndrequr flokët");
+        expect(html).toContain("Which lexical action sense applies remains unresolved.");
+      };
+      for (const invalidEvidence of [
+        undefined,
+        { ...evidence, lemma: undefined },
+        { ...evidence, predicate: "krehur" },
+        { ...evidence, predicate: "mbajtur" },
+        { ...evidence, objectSpan: { ...evidence.objectSpan, text: "ata" } },
+        { ...evidence, objectSpan: { ...evidence.objectSpan, start: 176 } },
+        { ...evidence, purposeSpan: { ...evidence.purposeSpan, start: 168 } },
+        { ...evidence, noun: { ...evidence.noun, recordId: "wrong-record" } },
+        { ...evidence, noun: { ...evidence.noun, senseId: "05083328-n" } },
+        { ...evidence, noun: { ...evidence.noun, senseOrdinal: 1 } },
+        { ...evidence, noun: { ...evidence.noun, glossOrdinal: 1 } },
+        { ...evidence, lemma: { ...evidence.lemma, locator: "wrong-locator" } },
+        { ...evidence, lemma: { ...evidence.lemma, gloss: "unsupported" } },
+        { ...evidence, inflection: { ...evidence.inflection, form: "wrong" } },
+      ]) expectParticipantRejected((reading) => { reading.input.instrumentPurposeObjectEvidence = invalidEvidence; });
+      expectParticipantRejected((reading) => {
+        const rows = reading.result.integratedFunctionalReasoning.partialInvestigations as Array<{
+          instrumentPurposeParticipant?: typeof evidence;
+        }>;
+        const row = rows.find((partial) => partial.instrumentPurposeParticipant)!;
+        row.instrumentPurposeParticipant = {
+          ...evidence, lemma: { ...evidence.lemma, senseId: "wrong-sense", gloss: "unsupported" },
+        };
+      });
+
+      // This synthetic gloss characterizes replay consistency, which does not authenticate source bytes.
+      const syntheticGloss = "synthetic unsupported material";
+      const syntheticEvidence = { ...evidence, lemma: { ...evidence.lemma, gloss: syntheticGloss } };
+      const syntheticStatement = `In the “ndrequr flokët” purpose, the tool is used on ${syntheticGloss}.`;
+      const coordinatedHtml = renderWithParticipantChange((reading) => {
+        reading.input.instrumentPurposeObjectEvidence = syntheticEvidence;
+        const rows = reading.result.integratedFunctionalReasoning.partialInvestigations as Array<{
+          instrumentPurposeParticipant?: typeof evidence;
+          interaction: string;
+        }>;
+        const row = rows.find((partial) => partial.instrumentPurposeParticipant)!;
+        row.instrumentPurposeParticipant = syntheticEvidence;
+        row.interaction = row.interaction.replace(statement, syntheticStatement);
+      });
+      expect(coordinatedHtml).toContain(`${syntheticStatement} ${unresolvedActionSenses}`);
+      expect(coordinatedHtml).toContain(provenanceSummary);
+      expect(coordinatedHtml).toContain("These are exploratory functional hypotheses.");
+      expect(coordinatedHtml).toContain("Inferred purpose · krehur / ndrequr flokët");
+
       // Remove only the derived purposes. The source glosses and the component inputs stay intact.
       const withoutPurpose: AlbanianWholeWordContextV0_1 = JSON.parse(JSON.stringify(instrument.context));
       for (const sense of withoutPurpose.senses) {
