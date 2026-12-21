@@ -595,6 +595,26 @@ export function PrimaryAlbanianReadingCardV0_1({
                       {" "}The mapping identifies a source sense. Its function in this word is conditional.
                     </p>
                   ) : null}
+                  {partial.instrumentPurposeParticipant ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Lexical evidence supplied by the analysis</summary>
+                      <p>AlbaNet · {partial.instrumentPurposeParticipant.noun.recordId}
+                        {" "}· {partial.instrumentPurposeParticipant.noun.locator}
+                        {" "}· sense {partial.instrumentPurposeParticipant.noun.senseId}
+                        {" "}· definition {partial.instrumentPurposeParticipant.noun.glossOrdinal}.</p>
+                      <p>Explicit object · {partial.instrumentPurposeParticipant.objectSpan.text}
+                        {" "}[{partial.instrumentPurposeParticipant.objectSpan.start}, {partial.instrumentPurposeParticipant.objectSpan.end})</p>
+                      <p>Kaikki inflected noun · {partial.instrumentPurposeParticipant.inflectedNoun.gloss}
+                        {" "}· {partial.instrumentPurposeParticipant.inflectedNoun.recordId}
+                        {" "}· {partial.instrumentPurposeParticipant.inflectedNoun.senseId}
+                        {" "}· {partial.instrumentPurposeParticipant.inflectedNoun.locator}.</p>
+                      <p>Kaikki lemma · {partial.instrumentPurposeParticipant.lemma.form}
+                        {" "}· {partial.instrumentPurposeParticipant.lemma.gloss}
+                        {" "}· {partial.instrumentPurposeParticipant.lemma.recordId}
+                        {" "}· {partial.instrumentPurposeParticipant.lemma.senseId}
+                        {" "}· {partial.instrumentPurposeParticipant.lemma.locator}.</p>
+                    </details>
+                  ) : null}
                   {partial.nativeInstrumentPurpose ? (
                     <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
                       <summary>Albanian evidence for the expansion’s instrument role</summary>

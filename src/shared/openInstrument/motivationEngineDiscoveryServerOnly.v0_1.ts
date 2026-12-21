@@ -58,6 +58,7 @@ import {
   planLinkedFunctionalFamilyFormsV0_1, planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
+  exactSourceReference, planAlbanianInstrumentPurposeObjectV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1, planContextualReferenceFormsV0_1,
   projectReciprocalActivityEvidenceV0_1, reciprocalActivityEventLemmaV0_1,
   selectStructuredActionKnowledgeV0_2, retainStructuredActionKnowledgeV0_2, selectWrittenRoleKnowledgeV0_2,
@@ -4232,6 +4233,38 @@ async function continueRecursiveFamilyComparisons(
   return { groups, limited, frames: allFrames };
 }
 
+export async function lookupInstrumentPurposeObjectEvidenceV0_1(
+  nomination: NonNullable<ReturnType<typeof planAlbanianInstrumentPurposeObjectV0_1>>,
+  provider: Pick<AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1, "queryWithinExpansionBudget">,
+): Promise<RecursiveFunctionalEmbryoDiscoveryInputV0_1["instrumentPurposeObjectEvidence"]> {
+  const lookup = provider.queryWithinExpansionBudget;
+  if (!lookup) return undefined;
+  const budget = { records: 2, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+  const nounFor = async (form: string) => {
+    const found = await lookup(form, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1);
+    if (found?.status !== "MATCHES_FOUND") return null;
+    const nouns = found.facts.filter((fact) => fact.partOfSpeech === "noun");
+    const [fact, duplicate] = nouns;
+    if (!fact || duplicate || fact.form !== form || fact.senses.length !== 1 ||
+      fact.senses[0]?.glosses.length !== 1) return null;
+    const [row, extra] = recursiveKaikkiSensesV0_1(form, nouns);
+    if (!row?.senseId || extra) return null;
+    return { reference: exactSourceReference(row), links: fact.senses[0]?.formLinks ?? [] };
+  };
+  const inflected = await nounFor(nomination.objectSpan.text);
+  const [link, duplicate] = inflected?.links ?? [];
+  if (!inflected || !link || duplicate || link.relation !== "INFLECTED_FORM_OF" ||
+    !/^\p{L}[\p{L}\p{M}]{0,23}$/u.test(link.form) ||
+    generalizedFormKeyV0_1(link.form) === generalizedFormKeyV0_1(inflected.reference.form)) return undefined;
+  const lemma = await nounFor(link.form);
+  if (!lemma || lemma.links.length) return undefined;
+  return {
+    ...nomination, inflectedNoun: inflected.reference,
+    inflection: { relation: link.relation, form: link.form, sourceOrdinal: link.sourceOrdinal },
+    lemma: lemma.reference,
+  };
+}
+
 async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   wholeWordContext?: AlbanianWholeWordContextV0_1;
   word: string;
@@ -4470,10 +4503,16 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       if (linkedFamilySenses.length === 24) break;
     }
   }
+  const purposeObject = input.sourceStatus.status === "UNAVAILABLE" ? null
+    : planAlbanianInstrumentPurposeObjectV0_1(input.word, boundedDirect, input.wholeWordContext);
+  const instrumentPurposeObjectEvidence = purposeObject
+    ? await lookupInstrumentPurposeObjectEvidenceV0_1(purposeObject, input.provider).catch(() => undefined)
+    : undefined;
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
+    ...(instrumentPurposeObjectEvidence ? { instrumentPurposeObjectEvidence } : {}),
     ...(linkedFamilySenses.length ? { linkedFamilySenses } : {}),
     contextualContributionApplicability: true,
     ...(relatedPropertyActions.length ? { relatedPropertyActions } : {}),
