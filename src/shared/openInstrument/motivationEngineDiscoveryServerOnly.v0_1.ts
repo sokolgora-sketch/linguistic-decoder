@@ -58,7 +58,8 @@ import {
   planLinkedFunctionalFamilyFormsV0_1, planRelatedPropertyActionsV0_1, planAlbanianInstrumentPurposeFormsV0_1, planExpansionInstrumentProbesV0_1, planAcquiredCausalProbesV0_1, planMappedCausalProbesV0_1, planRelationalPointerV0_1, planContextualConsequenceProbesV0_1, selectStructuredFunctionalKnowledgeV0_2,
   planComparativeCreatedProductProbesV0_1, projectComparativeCreatedProductSensesV0_1,
   type RelationalPointerEvidenceV0_1,
-  exactSourceReference, planAlbanianInstrumentPurposeObjectV0_1,
+  exactSourceReference, planAlbanianInstrumentPurposeObjectV0_1, nominatedActivitiesV0_1,
+  type ActivityFamilyNominationV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateComparisonLemmasV0_1, planContextualReferenceFormsV0_1,
   projectReciprocalActivityEvidenceV0_1, reciprocalActivityEventLemmaV0_1,
   selectStructuredActionKnowledgeV0_2, retainStructuredActionKnowledgeV0_2, selectWrittenRoleKnowledgeV0_2,
@@ -4265,6 +4266,54 @@ export async function lookupInstrumentPurposeObjectEvidenceV0_1(
   };
 }
 
+// Use #2388's direct suffix nominations with the existing verified index.
+// A lexical action lookup is kept separate from the written span pool.
+export async function discoverTemplateNominations(
+  word: string,
+  targets: readonly AlbanianKaikkiExactLexicalSourceFactV0_1[],
+  provider: Pick<AlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1, "queryWithinExpansionBudget">,
+): Promise<ActivityFamilyNominationV0_1[]> {
+  const query = provider.queryWithinExpansionBudget;
+  if (!query) return [];
+  const key = generalizedFormKeyV0_1(word);
+  const budget = { records: 24, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+  const cache = new Map<string, RecursiveFunctionalSourceSenseV0_1[]>();
+  const lookup = async (form: string) => {
+    const hit = cache.get(form);
+    if (hit) return hit;
+    if (cache.size >= 6) return [];
+    const found = await query(form, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1).catch(() => null);
+    const senses = found?.status === "MATCHES_FOUND"
+      ? recursiveKaikkiSensesV0_1(form, found.facts).filter((sense) => sense.senseId && sense.form === form &&
+        found.facts.some((fact) => fact.sourceRecordId === sense.recordId &&
+          fact.senses.filter((raw) => raw.senseId === sense.senseId).length === 1))
+      : [];
+    cache.set(form, senses);
+    return senses;
+  };
+  const nominations: ActivityFamilyNominationV0_1[] = [];
+  for (const target of targets) {
+    if (target.languageCode !== "sq" || target.language !== "Albanian" || target.partOfSpeech !== "noun" ||
+      generalizedFormKeyV0_1(target.form) !== key || !hasValidUniqueAlbanianSourceRecordIdV0_1(target, targets)) continue;
+    for (const [templateOrdinal, { name, args }] of (target.etymologyTemplates ?? []).slice(0, 6).entries()) {
+      if (name !== "suffix" || args["1"] !== "sq" || (args["4"] ?? "") !== "" || !args["2"] || !args["3"] ||
+        Object.keys(args).some((arg) => !["1", "2", "3", "4", "t1", "gloss1", "gloss2"].includes(arg))) continue;
+      const base = args["2"].normalize("NFC").trim();
+      const ending = args["3"].normalize("NFC").trim().replace(/^-/u, "");
+      if (!/^[a-zçë]{1,40}$/u.test(base) || !/^[a-zçë]{1,40}$/u.test(ending) || base === key ||
+        !key.endsWith(ending) || ending === key) continue;
+      const actions = (await lookup(base)).filter(({ partOfSpeech }) => partOfSpeech === "verb")
+        .slice(0, 8).map(exactSourceReference);
+      if (!actions.length) continue;
+      const affixes = (await lookup("-" + ending)).slice(0, 8).map(exactSourceReference);
+      if (!affixes.length) continue;
+      nominations.push({ ownerRecordId: target.sourceRecordId, templateOrdinal, actions, affixes });
+      if (nominations.length === 6) return nominations;
+    }
+  }
+  return nominations;
+}
+
 async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   wholeWordContext?: AlbanianWholeWordContextV0_1;
   word: string;
@@ -4508,11 +4557,17 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   const instrumentPurposeObjectEvidence = purposeObject
     ? await lookupInstrumentPurposeObjectEvidenceV0_1(purposeObject, input.provider).catch(() => undefined)
     : undefined;
+  const activityFamilyNominations = input.sourceStatus.status === "UNAVAILABLE" ? [] :
+    (await discoverTemplateNominations(input.word, input.targetFacts, input.provider)).filter((nomination) =>
+      !nominatedActivitiesV0_1({
+        word: input.word, sourceSenses: boundedDirect, activityFamilyNominations: [nomination],
+      }).next().done);
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
     sourceSenses: boundedDirect,
     ...(instrumentPurposeObjectEvidence ? { instrumentPurposeObjectEvidence } : {}),
+    ...(activityFamilyNominations.length ? { activityFamilyNominations } : {}),
     ...(linkedFamilySenses.length ? { linkedFamilySenses } : {}),
     contextualContributionApplicability: true,
     ...(relatedPropertyActions.length ? { relatedPropertyActions } : {}),

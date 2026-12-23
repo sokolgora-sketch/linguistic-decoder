@@ -1446,3 +1446,110 @@ pinnedTest("compares both roles with an owned derivative descriptor after compos
     expect(roleRows(integratedReplay(altered))).toEqual([shoot]);
   }
 }, 40_000);
+
+pinnedTest("binds native activity-family alternatives to exact senses and rejects invalid replay rows locally", async () => {
+  const body = await analyzeNative("CUNGIM");
+  const recursive = body.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  const findings = (value: typeof body) => adaptAnalysisToTelemetryVM(value)
+    .motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result;
+  const observed = findings(body);
+  const partials = observed?.integratedFunctionalReasoning?.partialInvestigations ?? [];
+  expect(partials).toHaveLength(2);
+  expect(observed?.alternatives).toHaveLength(12);
+  expect(findings(JSON.parse(JSON.stringify(body)))).toEqual(observed);
+  expect(partials).toEqual([
+    expect.objectContaining({
+      changedState: "The affected thing may become a stump.",
+      unresolvedComponents: [{ span: { surface: "CUNG", start: 0, end: 4, reductionIds: [] }, meaning: null }],
+      activityFamily: {
+        target: expect.objectContaining({
+          recordId: "kaikki-albanian-jsonl:word=cungim:ordinal=0", locator: "jsonl://word/cungim/match/0",
+          senseId: "en-cungim-sq-noun-o1eyEwKL", glossOrdinal: 0,
+        }),
+        action: expect.objectContaining({
+          form: "cungoj", senseId: "en-cungoj-sq-verb-ieBLbhRt", locator: "jsonl://word/cungoj/match/0",
+        }),
+        affix: expect.objectContaining({ form: "-im", senseId: "en--im-sq-article-ObUUJaF~" }),
+        templateOrdinal: 0, actionClause: "to turn something into a stump",
+        namedProcess: "turning something into a stump",
+      },
+      claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    }),
+    expect.objectContaining({
+      changedState: null,
+      activityFamily: expect.objectContaining({
+        target: expect.objectContaining({ senseId: "en-cungim-sq-noun-ufiSxSlo" }),
+        action: expect.objectContaining({ senseId: "en-cungoj-sq-verb-A8D1sO4S" }),
+      }),
+    }),
+  ]);
+  expect(recursive.input.sourceSenses.some(({ form }: { form: string }) => form === "cungoj")).toBe(false);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) }));
+  expect(html).toContain("The affected thing may become a stump.");
+  expect(html).toContain("Lexical evidence for the activity family");
+  expect(html).toContain("Exact written affix");
+
+  const checkLocalRejection = (mutate: (copy: typeof recursive) => void) => {
+    const changed = JSON.parse(JSON.stringify(body));
+    mutate(changed.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery);
+    const actual = findings(changed);
+    expect(actual?.alternatives).toEqual(observed?.alternatives);
+    expect(actual?.integratedFunctionalReasoning?.partialInvestigations).toEqual([partials[1]]);
+  };
+  checkLocalRejection(({ result }) => {
+    result.integratedFunctionalReasoning.partialInvestigations[0].activityFamily.target.senseId =
+      "en-cungim-sq-noun-ufiSxSlo";
+  });
+  checkLocalRejection(({ input }) => {
+    const nomination = input.activityFamilyNominations[0];
+    nomination.actions = nomination.actions.filter(({ senseId }: { senseId: string }) =>
+      senseId !== "en-cungoj-sq-verb-ieBLbhRt");
+  });
+  checkLocalRejection(({ result }) => {
+    result.integratedFunctionalReasoning.partialInvestigations[0].changedState = "The affected thing may vanish.";
+  });
+
+  const stump = "en-cungoj-sq-verb-ieBLbhRt";
+  const amputating = "en-cungoj-sq-verb-A8D1sO4S";
+  for (const { incomplete, retained } of [
+    { incomplete: [stump], retained: [partials[1]] },
+    { incomplete: [amputating], retained: [partials[0]] },
+    { incomplete: [stump, amputating], retained: [] },
+  ]) {
+    const changed = JSON.parse(JSON.stringify(body));
+    const nominations = changed.motivationDiscoveryV0_2.albanianLexicalReading
+      .recursiveFunctionalEmbryoDiscovery.input.activityFamilyNominations;
+    const matched = new Set<string>();
+    for (const { actions } of nominations) {
+      for (const action of actions) {
+        if (!incomplete.includes(action.senseId)) continue;
+        matched.add(action.senseId);
+        delete action.gloss;
+      }
+    }
+    expect(matched).toEqual(new Set(incomplete));
+    const actual = findings(changed);
+    expect(actual?.alternatives).toEqual(observed?.alternatives);
+    expect(actual?.integratedFunctionalReasoning?.partialInvestigations ?? []).toEqual(retained);
+    expect(findings(JSON.parse(JSON.stringify(changed)))).toEqual(actual);
+  }
+}, 40_000);
+
+pinnedTest("carries native activity-family growth through a recursive Null into Instrument", async () => {
+  const body = await analyzeNative("XHUFKIM");
+  const vm = adaptAnalysisToTelemetryVM(body);
+  const result = vm.motivationDiscoveryV0_2?.value?.albanianLexicalReading?.recursiveFunctionalEmbryoDiscovery?.result;
+  expect(result?.status).toBe("NULL");
+  expect(result?.integratedFunctionalReasoning?.partialInvestigations).toEqual([expect.objectContaining({
+    changedState: "Cornsilk may develop in corn plants.",
+    unresolvedComponents: [{ span: { surface: "XHUFK", start: 0, end: 5, reductionIds: [] }, meaning: null }],
+    activityFamily: expect.objectContaining({
+      target: expect.objectContaining({ senseId: "en-xhufkim-sq-noun-LbxXhPVu" }),
+      action: expect.objectContaining({ form: "xhufkon", senseId: "en-xhufkon-sq-verb-YGfMzF-2" }),
+      actionClause: "to grow cornsilk", namedProcess: "growing cornsilk (in corn plants)",
+    }),
+  })]);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain("Cornsilk may develop in corn plants.");
+  expect(html).toContain("en-xhufkon-sq-verb-YGfMzF-2");
+}, 40_000);

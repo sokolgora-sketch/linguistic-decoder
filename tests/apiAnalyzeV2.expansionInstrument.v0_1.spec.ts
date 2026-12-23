@@ -125,10 +125,13 @@ test.each([
 
 const combinedPinned = process.env.OPEN_INSTRUMENT_ALBANET_SOURCE_PATH ? pinned : test.skip;
 
-combinedPinned("groups both KREHËR investigations while preserving their independent evidence", async () => {
+combinedPinned("groups all three KREHËR investigations while preserving their independent evidence", async () => {
   const body = await analyze("KREHËR");
   const rows = instrumentRows(body);
-  expect(rows).toHaveLength(2);
+  const subtypes = ["nativeInstrumentPurpose", "expansionInstrument", "instrumentPurposeParticipant"] as const;
+  expect(rows).toHaveLength(3);
+  expect(rows.map((row) => subtypes.filter((subtype) => row[subtype]).join(",")).sort())
+    .toEqual([...subtypes].sort());
   expect(rows.find((row) => row.nativeInstrumentPurpose)).toMatchObject({
     components: [{ sourceReference: null }],
     nativeInstrumentPurpose: { noun: { senseId: "03074855-n" } },
@@ -138,8 +141,25 @@ combinedPinned("groups both KREHËR investigations while preserving their indepe
     components: [{ sourceReference: { senseId: "en-kreh-sq-verb-IgbsUSDq" } }],
     expansionInstrument: { noun: { senseId: "en-krehër-sq-noun-704~UHmD" } },
   });
+  const participant = rows.find((row) => row.instrumentPurposeParticipant);
+  expect(participant).toMatchObject({
+    claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    instrumentPurposeParticipant: {
+      noun: {
+        recordId: "albanet-omw-sq-v0.1:03074855-n:lemma=kreh%C3%ABr",
+        senseId: "03074855-n", senseOrdinal: 0, glossOrdinal: 0,
+      },
+      predicate: "ndrequr",
+      purposeSpan: { text: "ndrequr flokët", start: 169, end: 183 },
+      objectSpan: { text: "flokët", start: 177, end: 183 },
+      inflectedNoun: { form: "flokët", senseId: "en-flokët-sq-noun-Z8RjML8X" },
+      inflection: { relation: "INFLECTED_FORM_OF", form: "flok", sourceOrdinal: 0 },
+      lemma: { form: "flok", senseId: "en-flok-sq-noun-TcIVm7oF", gloss: "hair" },
+    },
+  });
   const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(body) }));
   expect(html).toMatch(/Albanian evidence for the expansion’s instrument role.*?<details[^>]*><summary>Comparative instrument investigation · comb.*?<\/section>/su);
+  expect(html).toContain("Lexical evidence supplied by the analysis");
   expect(instrumentRows(JSON.parse(JSON.stringify(body)))).toEqual(rows);
 }, 40_000);
 
