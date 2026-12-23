@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { createAlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1 } from "../openInstrument/albanianKaikkiServerOnlyExactLexicalSource.v0_1";
+import { discoverTemplateNominations } from "../openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
 import {
   ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
   ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
@@ -199,6 +202,42 @@ function collectComponentEvidence(word: string, reading: Reading | undefined) {
   };
 }
 
+async function collectFamilyEvidence(word: string) {
+  const provider = await createAlbanianKaikkiServerOnlyExactLexicalSourceProviderV0_1();
+  const lookup = await provider.queryWithinExpansionBudget?.(word, { records: 24, bytes: 65536 }, 65536);
+  const target = normalize(word);
+  const owners = lookup?.status === "MATCHES_FOUND" ? lookup.facts.filter((fact) =>
+    fact.partOfSpeech === "noun" && normalize(fact.form) === target) : [];
+  if (owners.length !== 1) return { rows: [], limited: false };
+  const nominations = await discoverTemplateNominations(owners[0]!, provider);
+  const rows: NonNullable<AutomaticFunctionalPartialEvidenceV0_1["familyEvidence"]> = [];
+  const seen = new Set<string>();
+  let bytes = 0;
+  for (const { senses, ...nomination } of nominations) {
+    for (const sense of senses) {
+      if (!sense.senseId || normalize(sense.form) === target ||
+        normalize(sense.gloss).match(/[\p{L}\p{M}]+/gu)?.includes(target)) continue;
+      const key = JSON.stringify([nomination, sense.recordId, sense.senseId, sense.glossOrdinal]);
+      if (seen.has(key)) continue;
+      const row = {
+        ref: `family-${rows.length + 1}`, lexicalForm: sense.form, ownerRecordId: nomination.owner,
+        nominationSha256: createHash("sha256").update(key).digest("hex"),
+        source: {
+          family: ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1,
+          snapshotSha256: ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+          recordId: sense.recordId, senseId: sense.senseId, senseOrdinal: sense.senseOrdinal,
+          locator: sense.locator, status: "SOURCE_REPORTED" as const, standaloneMeaning: sense.gloss,
+        },
+      };
+      bytes += Buffer.byteLength(JSON.stringify(row)) + 1;
+      if (rows.length === 12 || bytes > 4096) return { rows, limited: true };
+      seen.add(key);
+      rows.push(row);
+    }
+  }
+  return { rows, limited: false };
+}
+
 // Additional wire bytes only. Never evict trusted evidence to fit a hint.
 const MAX_INVESTIGATION_HINT_BYTES = 4096;
 
@@ -304,6 +343,20 @@ const proposalShape = {
     },
   } },
 };
+const familyProposalShape = {
+  ...proposalShape,
+  properties: { alternatives: {
+    ...proposalShape.properties.alternatives,
+    items: {
+      ...proposalShape.properties.alternatives.items,
+      properties: {
+        ...proposalShape.properties.alternatives.items.properties,
+        familyEvidenceRefs: { type: "array", maxItems: 12, items: { type: "string", pattern: "^family-[1-9][0-9]*$" } },
+      },
+    },
+  } },
+};
+const FAMILY_PROMPT = " Family evidence contains standalone lexical facts selected for local investigation. Their functions in this word remain hypotheses. Cite relevant familyEvidenceRefs on the alternative. Explain how the related sense may clarify expansion, interaction, action or result. Never use a family reference as component evidence or assign it a written span.";
 const LOCAL_PROMPT = `Investigate small meaningful written spans and their expansions using the supplied component facts. Propose specific functions, interactions, participants and resulting states. Preserve alternatives and unresolved parts. Standalone source meanings are facts; their roles here are exploratory hypotheses. Nearby lookups add no written letters; affix markers are notation. Use exact nonoverlapping proper spans with zero-based half-open Unicode positions. Cite evidenceRef only for a matching supplied span. Do not invent source facts, transforms, authority or individual Voice functions. Return only the schema's alternatives object; trusted identity is supplied by the server. Uncited hypotheses are allowed; no complete interpretation is required. Use investigationPaths to compare competing senses at the same span in separate readings, try single spans or nonoverlapping combinations, and investigate embryo-to-expansion paths. An expansion with no references has unresolved meaning. In interaction, explain what the expansion retains, adds or changes and how it might contribute to the word. Identify the affected entity, property or relationship and the action or resulting state. Describe nesting in the explanation or in separate alternatives; never submit overlapping components or the whole word as a component.`;
 
 export type AutomaticFunctionalExplorationOutcomeV0_1 =
@@ -360,17 +413,26 @@ export async function investigateAutomaticFunctionalExplorationV0_1(
   let providerDurationMs: number | null = null;
   let responseMeta: { usage: ProposerProviderTokenUsageV0_1 | null; completionReason: string | null } = { usage: null, completionReason: null };
   try {
-    const { evidence, evidenceLimitsReached } = collectComponentEvidence(word, reading);
+    const { evidence: componentsOnly, evidenceLimitsReached } = collectComponentEvidence(word, reading);
+    // The existing component opt-in never authorizes additional family evidence.
+    // Numeric loopback avoids DNS without changing the ordinary provider lane.
+    const familyAllowed = structured && ["127.0.0.1", "[::1]"].includes(endpoint.hostname) &&
+      process.env.OPEN_INSTRUMENT_LOCAL_FAMILY_EVIDENCE === "1";
+    const family = familyAllowed ? await collectFamilyEvidence(word).catch(() => ({ rows: [], limited: true })) :
+      { rows: [], limited: false };
+    const evidence = family.rows.length ? { ...componentsOnly, familyEvidence: family.rows } : componentsOnly;
     const evidenceSha256 = identifyAutomaticFunctionalPartialEvidenceV0_1(evidence);
     if (!evidenceSha256) return { status: "REJECTED_OUTPUT" };
-    const investigationPaths = structured ? projectInvestigationPaths(evidence) : null;
+    const investigationPaths = structured ? projectInvestigationPaths(componentsOnly) : null;
     startedAt = performance.now();
     const response = await runProposerV0_2({
-      word, mode: "open", systemPrompt: structured ? LOCAL_PROMPT : PROMPT,
-      ...(structured ? { responseFormat: { type: "json_schema" as const, json_schema: { name: "functional_partial", strict: true, schema: proposalShape } } } : {}),
+      word, mode: "open", systemPrompt: structured ? LOCAL_PROMPT + (family.rows.length ? FAMILY_PROMPT : "") : PROMPT,
+      ...(structured ? { responseFormat: { type: "json_schema" as const, json_schema: { name: "functional_partial", strict: true, schema: family.rows.length ? familyProposalShape : proposalShape } } } : {}),
       userPayload: {
         schemaVersion: AUTOMATIC_FUNCTIONAL_PARTIAL_INVESTIGATION_SCHEMA_V0_1,
-        ...evidence, evidenceSha256, evidenceLimitsReached,
+        ...componentsOnly, evidenceSha256, evidenceLimitsReached: evidenceLimitsReached || family.limited,
+        ...(family.rows.length ? { familyEvidence: family.rows.map(({ ref, lexicalForm, source }) =>
+          ({ ref, lexicalForm, source })) } : {}),
         ...(investigationPaths ? { investigationPaths } : {}),
         attribution: `Kaikki.org Albanian dictionary data projected from ${ALBANIAN_KAIKKI_LEXICAL_SOURCE_URL_V0_1} (Wiktionary via Wiktextract; see https://kaikki.org/dictionary/#copyright-and-license). Reviewed citations apply to standalone meanings only.`,
       },
@@ -391,7 +453,7 @@ export async function investigateAutomaticFunctionalExplorationV0_1(
       return { status: "REJECTED_OUTPUT", diagnostic: diag(reason) };
     }
     const output = automaticFunctionalExplorationResultSchemaV0_1.safeParse({
-      ...validated.result, evidenceLimitsReached,
+      ...validated.result, evidenceLimitsReached: evidenceLimitsReached || family.limited,
     });
     if (!output.success) return { status: "REJECTED_OUTPUT", diagnostic: diag("REJECTED_COMPONENTS") };
     const diagnostic = diag("RETAINED");

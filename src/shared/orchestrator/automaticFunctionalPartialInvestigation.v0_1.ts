@@ -1,3 +1,4 @@
+import { functionalFamilyEvidenceSchemaV0_1 } from "./automaticFunctionalExploration.contract.v0_1";
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { INTERPRETATION_DECISION_POLICY_V0_1 } from "../openInstrument/interpretationDecisionPolicy.v0_1";
@@ -41,6 +42,7 @@ const evidencePacket = z.object({
   word,
   language,
   components: z.array(evidenceRow).max(64),
+  familyEvidence: z.array(functionalFamilyEvidenceSchemaV0_1).min(1).max(12).optional(),
 }).strict();
 
 const MAX_ALTERNATIVES = 24;
@@ -58,6 +60,7 @@ const alternative = z.object({
     evidenceRef: ref.optional(),
     hypothesizedFunction: text(600).nullable(),
   }).strict()).min(1).max(16),
+  familyEvidenceRefs: z.array(ref).max(12).optional(),
   interaction: text(1000),
   affectedEntities: z.array(z.object({
     role: text(128),
@@ -100,12 +103,18 @@ function prepareEvidence(input: unknown) {
         row.span.surface.toLocaleLowerCase("sq-AL").normalize("NFC")) return null;
     byRef.set(row.ref, row);
   }
+  const family = new Map<string, z.infer<typeof functionalFamilyEvidenceSchemaV0_1>>();
+  for (const row of [...(parsed.data.familyEvidence ?? [])].sort((a, b) => compareText(a.ref, b.ref))) {
+    if (byRef.has(row.ref) || family.has(row.ref)) return null;
+    family.set(row.ref, row);
+  }
   const sha256 = createHash("sha256").update(JSON.stringify({
     schemaVersion: AUTOMATIC_FUNCTIONAL_PARTIAL_INVESTIGATION_SCHEMA_V0_1,
     ...parsed.data,
     components,
+    ...(family.size ? { familyEvidence: [...family.values()] } : {}),
   })).digest("hex");
-  return { word: parsed.data.word, language: parsed.data.language, letters, byRef, sha256 };
+  return { word: parsed.data.word, language: parsed.data.language, letters, byRef, family, sha256 };
 }
 
 /** Compute the identity on the trusted side before the proposal is produced. */
@@ -126,7 +135,12 @@ function writtenVoices(letters: string[]) {
 function validateAlternative(input: unknown, evidence: NonNullable<ReturnType<typeof prepareEvidence>>) {
   const parsed = alternative.safeParse(input);
   if (!parsed.success) return { reason: "INVALID_ALTERNATIVE" } as const;
-  const { components, ...hypothesis } = parsed.data;
+  const { components, familyEvidenceRefs = [], ...hypothesis } = parsed.data;
+  const familyEvidence = [...new Set(familyEvidenceRefs)].sort(compareText).flatMap((id) => {
+    const entry = evidence.family.get(id);
+    return entry ? [entry] : [];
+  });
+  if (familyEvidence.length !== familyEvidenceRefs.length) return { reason: "INVALID_FAMILY_REFERENCE" } as const;
   const bound: BoundComponent[] = [];
   const unresolvedComponents: Array<{ span: WrittenSpan; meaning: null }> = [];
   const addGap = (start: number, end: number) => {
@@ -155,7 +169,8 @@ function validateAlternative(input: unknown, evidence: NonNullable<ReturnType<ty
     return { reason: "NO_COMPONENT_HYPOTHESIS" } as const;
   }
   addGap(cursor, evidence.letters.length);
-  return { row: { ...hypothesis, components: bound, unresolvedComponents } } as const;
+  return { row: { ...hypothesis, components: bound, unresolvedComponents,
+    ...(familyEvidence.length ? { familyEvidence } : {}) } } as const;
 }
 
 /**

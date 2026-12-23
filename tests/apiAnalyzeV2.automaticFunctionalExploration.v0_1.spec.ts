@@ -34,6 +34,7 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
     OPENAI_BASE_URL: "https://synthetic.invalid/v1",
     OPEN_INSTRUMENT_AUTO_FUNCTIONAL_EXPLORATION_TIMEOUT_MS: undefined,
     OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION: undefined,
+    OPEN_INSTRUMENT_LOCAL_FAMILY_EVIDENCE: undefined,
     OPEN_INSTRUMENT_LOCAL_EXPLORATION_DIAGNOSTICS: undefined,
     OPEN_INSTRUMENT_SEMANTIC_ALIGNMENT: "0",
     OPEN_INSTRUMENT_AUTO_CARRIER: "0",
@@ -116,6 +117,77 @@ describe("automatic exploratory functional reasoning through Analyze V2", () => 
   }
 
   describeWithPins("pinned source integration", () => {
+    it("retains separately cited family evidence from automatic local discovery", async () => {
+      apply({
+        OPENAI_BASE_URL: "http://127.0.0.1:11434/v1",
+        OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION: "1",
+        OPEN_INSTRUMENT_LOCAL_FAMILY_EVIDENCE: "1",
+      });
+      const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+        expect(url).toBe("http://127.0.0.1:11434/v1/chat/completions");
+        expect(options?.redirect).toBe("error");
+        const request = JSON.parse(String(options?.body));
+        const packet = JSON.parse(request.messages[1].content);
+        const family = packet.familyEvidence.find((row: { lexicalForm: string }) => row.lexicalForm === "punoj");
+        expect(family).toBeDefined();
+        expect(Object.keys(family).sort()).toEqual(["lexicalForm", "ref", "source"]);
+        expect(packet.familyEvidence.every((row: { lexicalForm: string }) => row.lexicalForm !== "bashkëpunim")).toBe(true);
+        const component = packet.components.find((row: { span: { surface: string } }) => row.span.surface === "BASHKË");
+        const row = {
+          components: [{ span: component.span, evidenceRef: component.ref, hypothesizedFunction: "Coordinate contributions." }],
+          familyEvidenceRefs: [family.ref],
+          interaction: "Separate contributions may become coordinated work.",
+          affectedEntities: [{ role: "participants", entity: null }],
+          changedState: "Contributions may form a shared activity.",
+        };
+        return Response.json({ choices: [{ finish_reason: "stop", message: { content: JSON.stringify({
+          alternatives: [
+            { ...row, familyEvidenceRefs: ["family-999"] },
+            { ...row, components: [{ ...row.components[0], evidenceRef: family.ref }] },
+            row,
+          ],
+        }) } }] });
+      });
+      const raw = await analyze("automatic", "BASHKËPUNIM");
+      expect(transport).toHaveBeenCalledTimes(1);
+      const vm = adaptAnalysisToTelemetryVM(raw);
+      expect(vm.automaticFunctionalExplorationV0_1?.alternatives).toEqual([expect.objectContaining({
+        familyEvidence: [expect.objectContaining({
+          lexicalForm: "punoj",
+          source: expect.objectContaining({ senseId: "en-punoj-sq-verb-HOHGnaBv" }),
+          ownerRecordId: expect.stringContaining("bashk%C3%ABpunoj"),
+        })],
+        unresolvedComponents: [expect.objectContaining({ meaning: null })],
+      })]);
+      const html = renderToStaticMarkup(createElement(PrimaryAlbanianReadingCardV0_1, {
+        discovery: vm.motivationDiscoveryV0_2, analysisStatus: vm.analysisStatusV0_2,
+        exploration: vm.automaticFunctionalExplorationV0_1,
+      }));
+      expect(html).toContain("Lexical-family evidence");
+      expect(html).toContain("Separate contributions may become coordinated work.");
+    }, 30_000);
+
+    it("keeps family evidence out of the external provider packet even when the local opt-in is set", async () => {
+      process.env.OPEN_INSTRUMENT_LOCAL_FAMILY_EVIDENCE = "1";
+      process.env.OPEN_INSTRUMENT_LOCAL_STRUCTURED_EXPLORATION = "1";
+      const transport = jest.spyOn(globalThis, "fetch").mockImplementation(async (_url, options) => {
+        const packet = JSON.parse(JSON.parse(String(options?.body)).messages[1].content);
+        expect(packet.word).toBe("BASHKËPUNIM");
+        expect(packet.familyEvidence).toBeUndefined();
+        const { word, language, schemaVersion, evidenceSha256 } = packet;
+        const row = {
+          components: [{ span: { surface: "BASHKË", start: 0, end: 6 }, hypothesizedFunction: "Coordinate." }],
+          interaction: "Work could be coordinated.", affectedEntities: [], changedState: null,
+        };
+        return Response.json({ choices: [{ message: { content: JSON.stringify({
+          word, language, schemaVersion, evidenceSha256, alternatives: [row],
+        }) } }] });
+      });
+      const body = await analyze("automatic", "BASHKËPUNIM");
+      expect(transport).toHaveBeenCalledTimes(1);
+      expect(body.automaticFunctionalExplorationV0_1).toBeDefined();
+    }, 30_000);
+
     it("reuses component evidence, calls once, and presents only the retained partial beside native reasoning", async () => {
       const fetchMock = synthesize("valid");
       const disabled = await analyze("disabled");
