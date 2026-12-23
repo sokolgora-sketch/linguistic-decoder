@@ -343,7 +343,24 @@ const comparativeToolEvidenceSchema = z.object({
   comparison: generalizedSourceSenseSchemaV0_1,
 }).strict();
 
+const shortFormNominationSchema = z.object({
+  recordId: z.string().min(1).max(240),
+  locator: z.string().min(1).max(640),
+  templateOrdinal: z.number().int().min(0).max(24),
+  components: z.tuple([z.string().min(1).max(5), z.string().min(1).max(5)]),
+}).strict();
+type ShortFormNomination = z.infer<typeof shortFormNominationSchema>;
+
+
+const shortFormEvidenceSchema = z.object({
+  nomination: shortFormNominationSchema,
+  spans: z.array(spanSchema).length(3),
+  baseSenses: z.array(sourceReferenceSchema).min(1).max(MAX_RECURSIVE_SENSES_PER_FORM_V0_1),
+  comparisons: z.array(sourceReferenceSchema).max(16),
+}).strict();
+
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
+  shortFormEvidence: shortFormEvidenceSchema.optional().catch(undefined),
   word: z.string().min(2).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
   sourceSenses: z.array(sourceReferenceSchema).max(MAX_RECURSIVE_SOURCE_SENSES_V0_1),
@@ -677,8 +694,82 @@ export type RecursiveFunctionalEmbryoPlanV0_1 = Readonly<{
 const normalized = (value: string) => value.normalize("NFC").trim().toLocaleLowerCase("sq-AL");
 const spanKey = (span: Readonly<{ start: number; end: number }>) => span.start + ":" + span.end;
 
+function shortFormPlan(word: string, nomination: ShortFormNomination): RecursiveFunctionalEmbryoPlanV0_1 | null {
+  const points = Array.from(word);
+  if (points.length !== 4 || !/^\p{Script=Latin}{4}$/u.test(word) ||
+    word !== word.normalize("NFC")) return null;
+  const structural = analyzeStructuralInputV0_2(word);
+  const graphemes = structural.inputGraphemes;
+  if (structural.analysisStatus !== "analyzed" || graphemes.length !== 3 ||
+    graphemes[2]?.sourceSpan.end !== points.length) return null;
+  const [left, right] = nomination.components;
+  if (!/^\p{L}+-?$/u.test(left) || !/^-?\p{L}+$/u.test(right) ||
+    !validKaikkiRecordReference(normalized(word), nomination.recordId, nomination.locator)) return null;
+  const leftBody = left.replace(/-$/u, "");
+  const rightBody = right.replace(/^-/u, "");
+  const cut = Array.from(leftBody).length;
+  const after = points.slice(cut).join("");
+  const before = points.slice(0, cut).join("");
+  if (normalized(leftBody) !== normalized(before) || normalized(rightBody) !== normalized(after)) return null;
+  const boundary = graphemes.findIndex(({ sourceSpan }) => sourceSpan.end === cut);
+  if (boundary !== 0 && boundary !== 1) return null;
+  const prefix = { surface: before, start: 0, end: cut, reductionIds: [] };
+  const suffix = { surface: after, start: cut, end: points.length, reductionIds: [] };
+  const root = { surface: word, start: 0, end: points.length, reductionIds: [] };
+  const base = boundary === 1 ? prefix : suffix;
+  const baseReference = boundary === 1 ? left : right;
+  if (baseReference.includes("-")) return null;
+  return { spans: [root, prefix, suffix], edges: [{ base, expanded: root }], lookupForms: [normalized(base.surface)], capped: false };
+}
+
+const shortFormFactSchema = z.object({
+  form: z.string().max(24),
+  sourceRecordId: z.string(),
+  entryLocator: z.string(),
+  etymologyText: z.string().max(400),
+  etymologyTemplates: z.array(z.object({
+    name: z.string(), args: z.record(z.string()), expansion: z.string(),
+  })).max(24),
+  etymologyLinks: z.array(z.object({ sourceForm: z.string(), reference: z.string() })).max(2),
+});
+
+/** Reuse projected source arguments and exact link identities, with a narrower claim than the component reader. */
+export function nominateSourceLinkedShortFormV0_1(word: string, facts: readonly unknown[]) {
+  if (Array.from(word).length !== 4 || analyzeStructuralInputV0_2(word).inputGraphemes.length !== 3) return undefined;
+  const nominations: ShortFormNomination[] = [];
+  for (const fact of facts) {
+    const parsed = shortFormFactSchema.safeParse(fact);
+    if (!parsed.success) continue;
+    const { form, sourceRecordId, entryLocator, etymologyText, etymologyTemplates, etymologyLinks } = parsed.data;
+    if (form !== normalized(word)) continue;
+    const assertions = etymologyTemplates.map((template, ordinal) => ({ template, ordinal })).filter(({ template }) =>
+      !(template.name === "etymid" && template.expansion === "" && template.args["1"] === "sq"));
+    if (assertions.length !== 1) continue;
+    const { template, ordinal } = assertions[0]!;
+    const { args, expansion, name } = template;
+    if (!["af", "suffix", "prefix", "compound"].includes(name) || args["1"] !== "sq" ||
+      Object.keys(args).some((key) => !["1", "2", "3", "4", "t1", "t2"].includes(key)) ||
+      (args["4"] !== undefined && args["4"] !== "") || !args["2"] || !args["3"]) continue;
+    const components: [string, string] = [args["2"], args["3"]];
+    const expected = components.map((component, index) => {
+      const annotation = args["t" + (index + 1)];
+      return annotation ? `${component} (“${annotation}”)` : component;
+    }).join(" + ");
+    if (expansion !== expected || etymologyText !== "From " + expected + "." ||
+      etymologyLinks.length !== 2 || components.some((component, index) =>
+        etymologyLinks[index]?.sourceForm !== component ||
+        etymologyLinks[index]?.reference !== component + "#Albanian")) continue;
+    const nomination = shortFormNominationSchema.safeParse({
+      recordId: sourceRecordId, locator: entryLocator, templateOrdinal: ordinal, components,
+    });
+    if (nomination.success && shortFormPlan(word, nomination.data)) nominations.push(nomination.data);
+  }
+  return nominations.length === 1 ? nominations[0] : undefined;
+}
+
 export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
   word: string,
+  nomination?: ShortFormNomination,
 ): RecursiveFunctionalEmbryoPlanV0_1 | null {
   const generalized = planGeneralizedFunctionalDiscoveryV0_1(word);
   if (!generalized) {
@@ -686,6 +777,7 @@ export function planRecursiveFunctionalEmbryoDiscoveryV0_1(
     if (points.length < 2 || points.length > 6 || !/^\p{Script=Latin}+$/u.test(word)) return null;
     const structure = analyzeStructuralInputV0_2(word);
     if (structure.analysisStatus !== "analyzed" || structure.inputGraphemes.length > 3) return null;
+    if (nomination) return shortFormPlan(word, nomination);
     return { spans: [{ surface: points.join(""), start: 0, end: points.length, reductionIds: [] }],
       lookupForms: [normalized(word)], edges: [], capped: false };
   }
@@ -853,14 +945,17 @@ export function validatedLinkedActivityV0_1(value: unknown) {
   return action ? { noun, verb, assertion, action, expansion } : null;
 }
 
+function validKaikkiRecordReference(form: string, recordId: string, locator: string) {
+  const quoted = encodeURIComponent(form);
+  const prefix = "kaikki-albanian-jsonl:word=" + quoted + ":ordinal=";
+  const ordinal = recordId.slice(prefix.length);
+  return recordId.startsWith(prefix) && /^(0|[1-9]\d*)$/u.test(ordinal) &&
+    locator === "jsonl://word/" + quoted + "/match/" + ordinal;
+}
+
 function validReference(source: RecursiveFunctionalSourceReferenceV0_1) {
   const quoted = encodeURIComponent(source.form);
-  if (source.family === "Kaikki") {
-    const prefix = "kaikki-albanian-jsonl:word=" + quoted + ":ordinal=";
-    const ordinal = source.recordId.slice(prefix.length);
-    return source.recordId.startsWith(prefix) && /^(0|[1-9]\d*)$/u.test(ordinal) &&
-      source.locator === "jsonl://word/" + quoted + "/match/" + ordinal;
-  }
+  if (source.family === "Kaikki") return validKaikkiRecordReference(source.form, source.recordId, source.locator);
   if (source.family === "AlbaNet") {
     return source.senseId !== null && /^\d{8}-[nvars]$/u.test(source.senseId) &&
       source.recordId === ALBANET_SOURCE_FAMILY_ID_V0_1 + ":" + source.senseId + ":lemma=" + quoted &&
@@ -1162,11 +1257,15 @@ export function projectComparativeActionEventSensesV0_1(
 const COMPARATIVE_PASSIVE_STATE = "an action may leave an entity or relationship in the compared condition";
 const COMPARATIVE_PASSIVE_ENTITY = "the noun may name the entity affected by the action";
 
+const SHORT_FORM_PROPERTY = "the expansion may name the retained quality as a specific property";
+const COMPARATIVE_SHAPE_RESULT = "an action may leave an affected entity in the compared form or alignment";
+
 const COMPARATIVE_CREATED_PRODUCT = "the expansion may name a product created through the action";
 
 function isLocalComparativeTransformation(label: string) {
   return label === COMPARATIVE_ACTION_EVENT || label === COMPARATIVE_PASSIVE_STATE ||
-    label === COMPARATIVE_PASSIVE_ENTITY || label === COMPARATIVE_CREATED_PRODUCT;
+    label === COMPARATIVE_PASSIVE_ENTITY || label === COMPARATIVE_CREATED_PRODUCT ||
+    label === SHORT_FORM_PROPERTY || label === COMPARATIVE_SHAPE_RESULT;
 }
 
 function coordinatedBareLemmas(gloss: string, prefix: string): string[] {
@@ -1430,6 +1529,72 @@ function inferAlbanianPropertyTransformation(
       ? `The smaller form supplies the property. The expansion adds an action directed at ${affected} so that it ${result}. The acting participant and initial condition remain unresolved.`
       : `The smaller form supplies the property. In the expansion, the entity itself ${result}. Its identity and initial condition remain unresolved.`,
   };
+}
+
+function independentlyAttestedShortBase(sense: RecursiveFunctionalSourceSenseV0_1) {
+  return sense.family === "Kaikki" && !!sense.senseId && validReference(sense) &&
+    (sense.partOfSpeech === "adj" || sense.partOfSpeech === "verb") &&
+    !sense.alternativeVerbAssertion && !/\bform of\b/iu.test(sense.gloss);
+}
+
+function shapeActionLemmas(base: RecursiveFunctionalSourceSenseV0_1) {
+  if (base.partOfSpeech !== "verb" || !independentlyAttestedShortBase(base)) return [];
+  return comparableActionClauses(base.gloss).flatMap((clause) => {
+    // Probe explicit deformation predicates. The resulting form must still
+    // be licensed separately by a transitive comparative definition.
+    const lemma = /^to (bend|curve|warp|twist|distort|deform)$/u.exec(clause)?.[1];
+    return lemma ? [lemma] : [];
+  });
+}
+
+function shapeResultDescriptors(target: RecursiveFunctionalSourceSenseV0_1) {
+  if (target.family !== "Kaikki" || !target.senseId || !["adv", "adj"].includes(target.partOfSpeech ?? "")) return [];
+  const terms = normalized(target.gloss).split(/,\s*/u);
+  return terms.every((term) => /^[a-z]+(?:-[a-z]+)?$/u.test(term)) ? terms : [];
+}
+
+export function planShortFormShapeProbeV0_1(
+  nomination: ShortFormNomination,
+  baseForm: string,
+  senses: readonly RecursiveFunctionalSourceSenseV0_1[],
+) {
+  if (!senses.some((sense) => sense.recordId === nomination.recordId && sense.locator === nomination.locator &&
+    shapeResultDescriptors(sense).length)) return undefined;
+  return senses.filter((sense) => normalized(sense.form) === normalized(baseForm)).flatMap(shapeActionLemmas)[0];
+}
+
+function inferShortFormTransformation(
+  base: RecursiveFunctionalSourceSenseV0_1,
+  target: RecursiveFunctionalSourceSenseV0_1,
+  rows: readonly RecursiveFunctionalSourceSenseV0_1[],
+  relationEvidence: TransformationV0_1["relationEvidence"],
+) : TransformationV0_1 | null {
+  if (!independentlyAttestedShortBase(base)) return null;
+  if (base.partOfSpeech === "adj" && target.partOfSpeech === "noun" &&
+    /\b(?:colou?r|hue)\b/iu.test(base.gloss) &&
+    /^(?:[a-z]+ ){0,3}(?:colou?r|hue)$/iu.test(target.gloss) &&
+    !/\b(?:with|of|having|bearing|animal)\b/iu.test(target.gloss)) {
+    const existing = inferTransformation(base, target, [], rows, relationEvidence, true);
+    if (existing?.relationshipStatus !== "SUPPORTED_EXPLORATORY") return null;
+    return {
+      ...existing, label: SHORT_FORM_PROPERTY, contribution: null, contributionIsContextualOnly: true,
+      comparisonExplanation: `The reported color quality can be retained as the named property “${target.gloss}”.`,
+    };
+  }
+  const descriptors = shapeResultDescriptors(target);
+  const lemmas = shapeActionLemmas(base);
+  for (const witness of rows) {
+    if (witness.family !== "OEWN" || witness.partOfSpeech !== "verb" || !lemmas.includes(witness.form) ||
+      !validReference(witness)) continue;
+    const [, first, second] = /^cause (?:\((?:an?|the) (?:object|entity|thing)\)|(?:an?|the) (?:object|entity|thing)) to assume (?:an?|the) ([a-z]+)(?: or ([a-z]+))? (?:form|shape|alignment)\.?$/u.exec(normalized(witness.gloss)) ?? [];
+    const descriptor = descriptors.find((term) => term === first || term === second);
+    if (descriptor) return {
+      label: COMPARATIVE_SHAPE_RESULT, contribution: null, supportingSenses: [witness],
+      relationEvidence, relationshipStatus: "SUPPORTED_EXPLORATORY", contributionIsContextualOnly: true,
+      comparisonExplanation: `The action “to ${witness.form}” can change form or alignment. The expansion may describe the resulting ${descriptor} orientation.`,
+    };
+  }
+  return null;
 }
 
 function inferTransformation(
@@ -1977,9 +2142,28 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const parsed = recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1.safeParse(local);
   if (!parsed.success) return null;
   const input = parsed.data;
-  const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
-  if (!plan || JSON.stringify(plan.spans) !== JSON.stringify(input.spans) ||
+  const ordinaryPlan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word);
+  if (!ordinaryPlan || JSON.stringify(ordinaryPlan.spans) !== JSON.stringify(input.spans) ||
     !identityIsUnique(input.sourceSenses)) return null;
+  const evidence = input.shortFormEvidence;
+  const candidatePlan = evidence && ordinaryPlan.edges.length === 0
+    ? shortFormPlan(input.word, evidence.nomination) : null;
+  const baseForm = candidatePlan?.lookupForms[0];
+  const probe = evidence?.comparisons.length && baseForm
+    ? planShortFormShapeProbeV0_1(evidence.nomination, baseForm, [...input.sourceSenses, ...evidence.baseSenses])
+    : undefined;
+  const shortForm = evidence && candidatePlan &&
+    JSON.stringify(evidence.spans) === JSON.stringify(candidatePlan.spans) &&
+    input.sourceSenses.some((sense) => sense.family === "Kaikki" &&
+      sense.recordId === evidence.nomination.recordId && sense.locator === evidence.nomination.locator &&
+      sense.form === normalized(input.word) && sense.senseId) &&
+    evidence.baseSenses.every((sense) => sense.family === "Kaikki" && sense.form === baseForm) &&
+    evidence.baseSenses.some(independentlyAttestedShortBase) &&
+    evidence.comparisons.every((sense) => sense.family === "OEWN" && sense.form === probe && sense.partOfSpeech === "verb") &&
+    input.sourceSenses.length + evidence.baseSenses.length + evidence.comparisons.length <= MAX_RECURSIVE_SOURCE_SENSES_V0_1 &&
+    identityIsUnique([...input.sourceSenses, ...evidence.baseSenses, ...evidence.comparisons])
+    ? { plan: candidatePlan, ...evidence } : undefined;
+  const plan = shortForm?.plan ?? ordinaryPlan;
   const perFormCounts = new Map<string, number>();
   for (const sense of input.sourceSenses) {
     const key = sense.family + "|" + normalized(sense.form);
@@ -2001,8 +2185,9 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
   const points = Array.from(input.word.normalize("NFC"));
   const rootEnd = points.length;
   const prioritizedEdges = plan.edges.map((edge) => {
-    const baseSenses = meaningReferences(edge.base.surface, allSenses);
-    const expandedSenses = meaningReferences(edge.expanded.surface, allSenses);
+    const baseSenses = meaningReferences(edge.base.surface, shortForm?.baseSenses ?? allSenses);
+    const expandedSenses = meaningReferences(edge.expanded.surface, allSenses).filter((sense) => !shortForm ||
+      (sense.recordId === shortForm.nomination.recordId && sense.locator === shortForm.nomination.locator && sense.senseId));
     const reachesWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
     return { edge, baseSenses, expandedSenses, score: Number(baseSenses.length > 0 && expandedSenses.length > 0) * 1000 +
       Number(reachesWholeWord) * 500 + Number(edge.base.reductionIds.length > 0) * 40 +
@@ -2036,7 +2221,7 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     searchCapped = true;
   }
   for (const [index, { edge, baseSenses, expandedSenses }] of prioritizedEdges.entries()) {
-    const additions = addedSpans(points, edge.base, edge.expanded, input.spans);
+    const additions = addedSpans(points, edge.base, edge.expanded, plan.spans);
     const addedComponents = additions.map((span) => componentMeanings(span, allSenses));
     const addedSenses = addedComponents.map(({ senses }) => senses);
     const pairs = rebalance ? scheduledPairs.get(index) ?? [] : sensePairs(baseSenses, expandedSenses);
@@ -2050,9 +2235,10 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
       const expandsToWholeWord = edge.expanded.start === 0 && edge.expanded.end === rootEnd;
       const nativeProperty = input.nativeAlbanianPropertyTransformation && expandsToWholeWord
         ? inferAlbanianPropertyTransformation(base, expanded, allSenses, relationEvidence) : null;
-      const legacy = nativeProperty ?? inferTransformation(base, expanded, addedSenses.flat(),
+      const legacy = shortForm ? inferShortFormTransformation(base, expanded, shortForm.comparisons, relationEvidence)
+        : nativeProperty ?? inferTransformation(base, expanded, addedSenses.flat(),
         allSenses, relationEvidence, expandsToWholeWord, threeStep && additions.length === 1, input.passiveResultMorphology);
-      const product = expandsToWholeWord ? inferComparativeCreatedProduct(base, expanded, allSenses, relationEvidence) : null;
+      const product = !shortForm && expandsToWholeWord ? inferComparativeCreatedProduct(base, expanded, allSenses, relationEvidence) : null;
       for (const transformation of [legacy, product]) {
         if (!transformation) continue;
         const displayedAddedSenses = addedSenses.map((senses) => transformation.contributionIsContextualOnly
@@ -2287,10 +2473,10 @@ export function buildRecursiveFunctionalEmbryoDiscoveryV0_1(
     wholeWordSenses: refs(wholeWordSenses),
     ...(contributionInvestigations.length ? { contributionInvestigations } : {}),
     metrics: {
-      structuralSpans: input.spans.length,
+      structuralSpans: plan.spans.length,
       candidateEdges: plan.edges.length,
       sensePairsCompared,
-      sourceSenseCount: allSenses.length,
+      sourceSenseCount: allSenses.length + (shortForm ? shortForm.baseSenses.length + shortForm.comparisons.length : 0),
       sourceLimitsReached: input.sourceLimitsReached || searchCapped,
       searchDepth: threeStep ? 3 : 2,
     },

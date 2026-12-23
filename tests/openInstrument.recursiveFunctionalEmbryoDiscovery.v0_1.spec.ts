@@ -14,7 +14,7 @@ import {
   buildIntegratedFunctionalReasoningV0_1,
   exactSourceReference,
   investigateRecursiveVoicesV0_1,
-  planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveFunctionalEmbryoDiscoveryV0_1, nominateSourceLinkedShortFormV0_1, planShortFormShapeProbeV0_1,
   planRecursiveContributionUnitsV0_1,
   planComparativeToolCitationV0_1,
   planContextualReferenceFormsV0_1,
@@ -1925,5 +1925,88 @@ describe("source-nominated activity families", () => {
     expect(replay({
       ...request, activityFamilyNominations: [{ ...nomination, actions: [{ ...nomination.actions[0]!, gloss: "to turn away" }] }],
     })).toEqual([]);
+  });
+});
+
+describe("source-nominated short-form edges", () => {
+  const word = "THUK";
+  const target = sourceSense("thuk", "adv", "twisted");
+  const base = sourceSense("uk", "verb", "to twist, turn down");
+  const fact = {
+    form: target.form, sourceRecordId: target.recordId, entryLocator: target.locator,
+    etymologyTemplates: [{ name: "prefix", args: { "1": "sq", "2": "th-", "3": "uk" }, expansion: "th- + uk" }],
+    etymologyText: "From th- + uk.",
+    etymologyLinks: [
+      { sourceForm: "th-", reference: "th-#Albanian" },
+      { sourceForm: "uk", reference: "uk#Albanian" },
+    ],
+  };
+  const witness: RecursiveFunctionalSourceSenseV0_1 = {
+    ...sourceSense("twist", "verb", "cause an object to assume a twisted or angular form"),
+    family: "OEWN", senseId: "twist%2:35:00::", recordId: "99999831-v",
+    locator: "oewn:2025:99999831-v#twist%2:35:00::",
+  };
+  const nomination = nominateSourceLinkedShortFormV0_1(word, [fact])!;
+  const ordinary = input(word, [target]);
+  const plan = planRecursiveFunctionalEmbryoDiscoveryV0_1(word, nomination)!;
+  const evidence = { nomination, spans: [...plan.spans], baseSenses: [base], comparisons: [witness] };
+  const replay = (shortFormEvidence: typeof evidence) =>
+    buildRecursiveFunctionalEmbryoDiscoveryV0_1({ ...ordinary, shortFormEvidence });
+
+  test("extends the empty-edge fallback without a headword exception", () => {
+    expect(planRecursiveFunctionalEmbryoDiscoveryV0_1(word)).toMatchObject({
+      edges: [], spans: [{ surface: word, start: 0, end: 4 }],
+    });
+    expect(plan.lookupForms).toEqual(["uk"]);
+    expect(plan.edges).toHaveLength(1);
+    expect(planShortFormShapeProbeV0_1(nomination, "uk", [target, base])).toBe("twist");
+    const result = replay(evidence);
+    expect(result).toMatchObject({
+      status: "SUPPORTED", userDecisionPosture: "user_decides", noSingleWinner: true,
+      alternatives: [{
+        status: "PARTIAL_CHAIN", explanation: expect.stringContaining("resulting twisted orientation"),
+        steps: [{
+          from: expect.objectContaining({ surface: "UK", start: 2, end: 4 }),
+          expandedSense: expect.objectContaining({ senseId: target.senseId }),
+          sourceReferences: expect.arrayContaining([expect.objectContaining({ senseId: witness.senseId })]),
+        }],
+        unresolvedComponents: [{ span: { surface: "TH", start: 0, end: 2, reductionIds: [] }, meaning: null }],
+      }],
+    });
+    expect(replay(evidence)).toEqual(result);
+  });
+
+  test("requires a unique, owned, ordered and lossless nomination", () => {
+    expect(nominateSourceLinkedShortFormV0_1(word, [fact, fact])).toBeUndefined();
+    expect(nominateSourceLinkedShortFormV0_1(word, [{ ...fact, entryLocator: "jsonl://word/thuk/match/1" }])).toBeUndefined();
+    expect(nominateSourceLinkedShortFormV0_1(word, [{ ...fact, etymologyLinks: [...fact.etymologyLinks].reverse() }]))
+      .toBeUndefined();
+    expect(nominateSourceLinkedShortFormV0_1(word, [{
+      ...fact, etymologyLinks: [fact.etymologyLinks[0], { sourceForm: "uk", reference: "uk#English" }],
+    }])).toBeUndefined();
+    expect(planRecursiveFunctionalEmbryoDiscoveryV0_1(word, { ...nomination, components: ["t-", "huk"] })).toBeNull();
+    expect(planRecursiveFunctionalEmbryoDiscoveryV0_1(word, { ...nomination, components: ["th-", "ox"] })).toBeNull();
+    expect(planRecursiveFunctionalEmbryoDiscoveryV0_1("CUNGIM", nomination))
+      .toEqual(planRecursiveFunctionalEmbryoDiscoveryV0_1("CUNGIM"));
+  });
+
+  test("retains the ordinary core when the short-form evidence is invalid", () => {
+    const fallback = buildRecursiveFunctionalEmbryoDiscoveryV0_1(ordinary);
+    for (const shortFormEvidence of [
+      { ...evidence, baseSenses: [] },
+      { ...evidence, baseSenses: [{ ...base, senseId: null }] },
+      { ...evidence, nomination: { ...nomination, recordId: target.recordId.replace(/0$/u, "1"),
+        locator: target.locator.replace(/0$/u, "1") } },
+      { ...evidence, spans: [...evidence.spans].reverse() },
+      { ...evidence, comparisons: [{ ...witness, locator: "oewn:2025:bad" }] },
+    ]) expect(replay(shortFormEvidence)).toEqual(fallback);
+  });
+
+  test("rejects missing and incompatible comparative shape evidence", () => {
+    for (const comparisons of [
+      [],
+      [{ ...witness, gloss: "turn something around" }],
+      [{ ...witness, gloss: "cause an object to assume a straight form" }],
+    ]) expect(replay({ ...evidence, comparisons })?.alternatives).toEqual([]);
   });
 });

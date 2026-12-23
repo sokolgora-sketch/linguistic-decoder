@@ -73,7 +73,7 @@ import {
   recursiveRelatedFormSchemaV0_1,
   planComparativeToolCitationV0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
-  planRecursiveFunctionalEmbryoDiscoveryV0_1,
+  planRecursiveFunctionalEmbryoDiscoveryV0_1, nominateSourceLinkedShortFormV0_1, planShortFormShapeProbeV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
   planExpansionActionRoleProbesV0_1,
   planComparativePassiveResultProbesV0_1, projectComparativePassiveResultSensesV0_1, planPassiveResultVerbLookupV0_1,
@@ -4562,9 +4562,40 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       !nominatedActivitiesV0_1({
         word: input.word, sourceSenses: boundedDirect, activityFamilyNominations: [nomination],
       }).next().done);
+  // Keep the nominated edge separate from ordinary evidence so an invalid
+  // optional edge cannot discard the rest of the recursive reading on replay.
+  let shortFormEvidence: RecursiveFunctionalEmbryoDiscoveryInputV0_1["shortFormEvidence"];
+  const nomination = !plan.edges.length && input.sourceStatus.status !== "UNAVAILABLE"
+    ? nominateSourceLinkedShortFormV0_1(input.word, input.targetFacts) : undefined;
+  if (nomination) {
+    const nominatedPlan = planRecursiveFunctionalEmbryoDiscoveryV0_1(input.word, nomination);
+    const base = nominatedPlan?.lookupForms[0];
+    if (nominatedPlan && base) {
+      const budget = { records: 24, bytes: MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 };
+      const lookup = await input.provider.queryWithinExpansionBudget?.(
+        base, budget, MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1,
+      ).catch(() => null);
+      if (lookup?.status === "MATCHES_FOUND") {
+        const baseSenses = boundFormSenses(recursiveKaikkiSensesV0_1(base, lookup.facts))
+          .filter((sense) => recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.shape.sourceSenses.element.safeParse(sense).success);
+        if (baseSenses.length) {
+          const probe = planShortFormShapeProbeV0_1(nomination, base, [...boundedDirect, ...baseSenses]);
+          const archive = probe ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
+          const lookupComparisons = probe && archive
+            ? await lookupOewnDefinitionComparisonsServerOnlyV0_1([probe], archive).catch(() => null) : null;
+          const comparisons = (lookupComparisons?.senses ?? [])
+            .filter((sense) => sense.form === probe && sense.partOfSpeech === "verb" && sense.gloss.length <= 1200)
+            .slice(0, Math.min(16, Math.max(0, 256 - boundedDirect.length - baseSenses.length)))
+            .map((sense) => ({ ...sense, synonyms: [], relatedForms: [] }));
+          shortFormEvidence = { nomination, spans: [...nominatedPlan.spans], baseSenses, comparisons };
+        }
+      }
+    }
+  }
   const recursiveInput: RecursiveFunctionalEmbryoDiscoveryInputV0_1 = {
     word: input.word,
     spans: [...plan.spans],
+    ...(shortFormEvidence ? { shortFormEvidence } : {}),
     sourceSenses: boundedDirect,
     ...(instrumentPurposeObjectEvidence ? { instrumentPurposeObjectEvidence } : {}),
     ...(activityFamilyNominations.length ? { activityFamilyNominations } : {}),

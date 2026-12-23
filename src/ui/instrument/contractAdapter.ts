@@ -29,7 +29,8 @@ import {
   type NativeCognitiveStateToContentSourceInputV0_1,
 } from "@/shared/openInstrument/nativeCognitiveStateToContent.v0_1";
 import {
-  buildRecursiveFunctionalEmbryoDiscoveryV0_1,
+  buildRecursiveFunctionalEmbryoDiscoveryV0_1, nominateSourceLinkedShortFormV0_1,
+  planRecursiveFunctionalEmbryoDiscoveryV0_1,
   buildIntegratedFunctionalReasoningV0_1, predicateFramesSchemaV0_1,
   investigateRecursiveVoicesV0_1,
   recursiveVoiceEvidenceSchemaV0_1,
@@ -3739,6 +3740,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
       : undefined;
     let safeGeneralized: unknown;
     let safeRecursive: unknown;
+    let recoveredOrdinary = false;
     if (isRecord(generalizedOptional) &&
       (discovery.inputLanguage === "sq" || discovery.inputProfile === "albanian")) {
       const parsed = generalizedDiscoveryInputSchemaV0_1.safeParse(generalizedOptional.input);
@@ -3820,29 +3822,62 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
         JSON.stringify(citation) === JSON.stringify(planComparativeToolCitationV0_1(parsed.data.word, parsed.data.spans, exactFacts)));
       if (parsed.success && parsed.data.word === discovery.inputWord && sourceRowsBound && comparisonCitationBound) {
         try {
-          const localResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data);
+          const { shortFormEvidence, ...ordinaryInput } = parsed.data;
+          const nomination = Array.isArray(exactFacts)
+            ? nominateSourceLinkedShortFormV0_1(parsed.data.word, exactFacts) : undefined;
+          const shortFormBound = shortFormEvidence && nomination &&
+            JSON.stringify(shortFormEvidence.nomination) === JSON.stringify(nomination);
+          let replayInput = shortFormBound ? parsed.data : ordinaryInput;
+          let localResult = buildRecursiveFunctionalEmbryoDiscoveryV0_1(replayInput);
           const matchesReplay = (expected: unknown, supplied: unknown) =>
             JSON.stringify(expected) === JSON.stringify(supplied) ||
             JSON.stringify(projectNeutralInterpretationNodeV2(expected)) === JSON.stringify(supplied);
-          if (localResult) {
-            const { status: localStatus, reasonCodes: localReasons, ...expectedLocal } = localResult;
-            const optionalSupplied = familyComparisons !== undefined || agentFrames !== undefined || contributionInvestigations !== undefined;
+          const optionalSupplied = familyComparisons !== undefined || agentFrames !== undefined || contributionInvestigations !== undefined;
+          const matchesLocal = (result: NonNullable<typeof localResult>) => {
+            const { status: localStatus, reasonCodes: localReasons, ...expectedLocal } = result;
             const summaryMatches = (status === localStatus && matchesReplay(localReasons, reasonCodes)) ||
               (optionalSupplied && status === "SUPPORTED" && Array.isArray(reasonCodes) && reasonCodes.length === 0);
-            if (summaryMatches && matchesReplay(expectedLocal, suppliedLocal)) {
-              safeRecursive = { input: parsed.data, result: projectNeutralInterpretationNodeV2(localResult) };
-              // The optional comparison bundle has an independent replay boundary.
-              const comparisons = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({
-                ...parsed.data, familyComparisons, agentFrames,
-              });
-              const comparisonSourcesBound = comparisons.success && comparisons.data.familyComparisons?.every(({ pairs }) =>
-                pairs.every(({ base, expanded }) => [...base, ...expanded].every(({ family }) => family === "Kaikki")));
-              if (comparisons.success && comparisonSourcesBound && contributionInvestigations !== undefined) {
-                const expanded = buildRecursiveFunctionalEmbryoDiscoveryV0_1(comparisons.data);
-                // Replay checks consistency with source identities carried in the payload. Source bytes are verified server-side.
-                if (expanded?.contributionInvestigations?.length && matchesReplay(expanded, recursiveOptional.result)) {
-                  safeRecursive = { input: comparisons.data, result: projectNeutralInterpretationNodeV2(expanded) };
-                }
+            return summaryMatches && matchesReplay(expectedLocal, suppliedLocal);
+          };
+          // An omitted bundle still leaves a nominated plan in the supplied
+          // metrics. Discard its derivation and require the remaining core
+          // identity to agree with the independently rebuilt ordinary result.
+          if (localResult && !matchesLocal(localResult) && nomination &&
+            planRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data.word)?.edges.length === 0 &&
+            Array.isArray(suppliedLocal.alternatives) && isRecord(suppliedLocal.metrics)) {
+            const nominatedPlan = planRecursiveFunctionalEmbryoDiscoveryV0_1(parsed.data.word, nomination);
+            const ordinaryResult = shortFormBound
+              ? buildRecursiveFunctionalEmbryoDiscoveryV0_1(ordinaryInput) : localResult;
+            if (ordinaryResult && nominatedPlan &&
+              suppliedLocal.metrics.candidateEdges === nominatedPlan.edges.length &&
+              suppliedLocal.metrics.structuralSpans === nominatedPlan.spans.length &&
+              suppliedLocal.metrics.searchDepth === ordinaryResult.metrics.searchDepth) {
+              const { status: ordinaryStatus, reasonCodes: ordinaryReasons, ...expectedOrdinary } = ordinaryResult;
+              void ordinaryStatus;
+              void ordinaryReasons;
+              if (matchesReplay({ ...expectedOrdinary, alternatives: suppliedLocal.alternatives,
+                metrics: suppliedLocal.metrics }, suppliedLocal)) {
+                recoveredOrdinary = true;
+                replayInput = ordinaryInput;
+                localResult = ordinaryResult;
+              }
+            }
+          }
+          if (localResult && (recoveredOrdinary || matchesLocal(localResult))) {
+            safeRecursive = { input: replayInput, result: projectNeutralInterpretationNodeV2(localResult) };
+            // The optional comparison bundle has an independent replay boundary.
+            const comparisons = recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1.safeParse({
+              ...replayInput, familyComparisons, agentFrames,
+            });
+            const comparisonSourcesBound = comparisons.success && comparisons.data.familyComparisons?.every(({ pairs }) =>
+              pairs.every(({ base, expanded }) => [...base, ...expanded].every(({ family }) => family === "Kaikki")));
+            if (comparisons.success && comparisonSourcesBound && contributionInvestigations !== undefined) {
+              const expanded = buildRecursiveFunctionalEmbryoDiscoveryV0_1(comparisons.data);
+              // Replay checks consistency with source identities carried in the payload. Source bytes are verified server-side.
+              if (expanded?.contributionInvestigations?.length &&
+                (recoveredOrdinary ? matchesReplay(expanded.contributionInvestigations, contributionInvestigations)
+                  : matchesReplay(expanded, recursiveOptional.result))) {
+                safeRecursive = { input: comparisons.data, result: projectNeutralInterpretationNodeV2(expanded) };
               }
             }
           }
@@ -3873,7 +3908,10 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           const truncationMatches = suppliedTruncation === undefined
             ? !expected.truncated
             : typeof suppliedTruncation === "boolean" && suppliedTruncation === expected.truncated;
-          if (JSON.stringify(expected.investigations) === JSON.stringify(optionalVoice) && truncationMatches) safeRecursive = {
+          // During recovery only the Voice projection rebuilt from the
+          // ordinary core and bound evidence can survive.
+          if ((recoveredOrdinary && Array.isArray(optionalVoice)) ||
+            (JSON.stringify(expected.investigations) === JSON.stringify(optionalVoice) && truncationMatches)) safeRecursive = {
             ...safeRecursive, voiceEvidence: evidence.data,
             result: { ...safeRecursive.result, voiceInvestigations: expected.investigations,
               voiceInvestigationsTruncated: expected.truncated },
@@ -3916,14 +3954,28 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             // and the corrected status emitted with the optional partial rows.
             const statusFromSuppliedPartials = Array.isArray(suppliedPartials) && suppliedPartials.length > 0 &&
               matches({ ...expectedLegacyWithoutPartials, status: "SUPPORTED" }, suppliedLegacy);
-            if (matches(expectedLegacyWithoutPartials, suppliedLegacy) ||
+            const recoverIntegrated = recoveredOrdinary &&
+              Array.isArray(suppliedLegacy.connections) && Array.isArray(suppliedLegacy.smallerUnitInvestigations) &&
+              suppliedLegacy.connections.length <= 24 && suppliedLegacy.smallerUnitInvestigations.length <= 48 &&
+              matches({
+                ...expectedLegacy,
+                status: suppliedLegacy.status, reasonCodes: suppliedLegacy.reasonCodes,
+                connections: suppliedLegacy.connections, smallerUnitInvestigations: suppliedLegacy.smallerUnitInvestigations,
+              }, suppliedLegacy);
+            if (recoverIntegrated || matches(expectedLegacyWithoutPartials, suppliedLegacy) ||
               matches(expectedLegacy, suppliedLegacy) || statusFromSuppliedPartials) {
-              // Compare the legacy portion independently. Invalid optional rows
-              // cannot invalidate complete connections or valid partial siblings.
-              const partialInvestigations = Array.isArray(suppliedPartials) && suppliedPartials.length <= 24
-                ? expectedPartials?.filter((row) => suppliedPartials.some((supplied) => matches(row, supplied)))
-                : undefined;
-              const retainedPartials = partialInvestigations ?? [];
+              // Keep only supplied rows that can be rederived from the evidence
+              // surviving replay, including legacy rows when the core was recovered.
+              const retainedRows = <T,>(expectedRows: readonly T[], suppliedRows: unknown): T[] =>
+                Array.isArray(suppliedRows) ? expectedRows.filter((row) =>
+                  suppliedRows.some((supplied) => matches(row, supplied))) : [];
+              const connections = recoverIntegrated
+                ? retainedRows(expectedLegacy.connections, suppliedLegacy.connections) : expectedLegacy.connections;
+              const smallerUnitInvestigations = recoverIntegrated
+                ? retainedRows(expectedLegacy.smallerUnitInvestigations, suppliedLegacy.smallerUnitInvestigations)
+                : expectedLegacy.smallerUnitInvestigations;
+              const retainedPartials = Array.isArray(suppliedPartials) && suppliedPartials.length <= 24
+                ? retainedRows(expectedPartials ?? [], suppliedPartials) : [];
               safeRecursive = {
                 ...safeRecursive,
                 ...(frames.success ? { predicateFrames: frames.data } : {}),
@@ -3931,7 +3983,10 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
                   ...safeRecursive.result,
                   integratedFunctionalReasoning: projectNeutralInterpretationNodeV2({
                     ...expectedLegacyWithoutPartials,
-                    status: legacyHasSupport || retainedPartials.length ? "SUPPORTED" : "NULL",
+                    connections,
+                    smallerUnitInvestigations,
+                    status: connections.length || smallerUnitInvestigations.length || retainedPartials.length ? "SUPPORTED" : "NULL",
+                    reasonCodes: connections.length ? [] : ["NO_EXACT_OPERATION_TO_RECURSIVE_SENSE_CONNECTION"],
                     ...(retainedPartials.length ? { partialInvestigations: retainedPartials } : {}),
                   }),
                 },
