@@ -530,7 +530,7 @@ export function PrimaryAlbanianReadingCardV0_1({
                         Written “{component.span.surface}” [{component.span.start}, {component.span.end}) ·{" "}
                         {component.binding === "NEARBY_LEXICAL_PROBE" ? "Nearby lexical lookup" :
                           component.binding === "CITED_COMPARATIVE_FORM" ? "Cited form with comparative evidence" :
-                          component.sourceReference?.partOfSpeech === "suffix" ? "Exact written affix" : "Standalone form"}{" "}
+                          (component.sourceReference?.partOfSpeech === "suffix" || partial.activityFamily) ? "Exact written affix" : "Standalone form"}{" "}
                         “{component.sourceForm}”: {component.sourceMeaning}. {component.contributionHypothesis}{" "}
                         {component.sourceReference
                           ? `Source: ${component.sourceReference.recordId} · ${component.sourceReference.locator} · ${component.sourceReference.senseId ?? "Unknown sense"}.`
@@ -538,6 +538,20 @@ export function PrimaryAlbanianReadingCardV0_1({
                       </li>
                     ))}
                   </ul>
+                  {partial.activityFamily ? (
+                    <details className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
+                      <summary>Lexical evidence for the activity family</summary>
+                      <p>Kaikki · record-level suffix template[{partial.activityFamily.templateOrdinal}] ·{" "}
+                        {partial.activityFamily.target.locator}.</p>
+                      <ul>
+                        {[partial.activityFamily.target, partial.activityFamily.action, partial.activityFamily.affix].map((source) => (
+                          <li key={`${source.recordId}:${source.senseOrdinal}:${source.glossOrdinal}`}>
+                            “{source.form}” · {source.gloss} · {source.locator} · {source.senseId} · gloss {source.glossOrdinal}.
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ) : null}
                   {partial.derivativeRoleComparison ? (
                     <p className="mt-1 min-w-0 text-xs [overflow-wrap:anywhere]">
                       A {partial.derivativeRoleComparison.assertion.sourceRelationAssertion.assertionScope === "SOURCE_RECORD"

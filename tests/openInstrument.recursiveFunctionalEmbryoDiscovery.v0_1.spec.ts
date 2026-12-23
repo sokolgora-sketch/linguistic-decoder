@@ -1,4 +1,4 @@
-import { lookupInstrumentPurposeObjectEvidenceV0_1 } from "../src/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
+import { discoverTemplateNominations, lookupInstrumentPurposeObjectEvidenceV0_1 } from "../src/shared/openInstrument/motivationEngineDiscoveryServerOnly.v0_1";
 import {
   ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
   type AlbanianKaikkiExactLexicalSourceFactV0_1,
@@ -12,6 +12,7 @@ import {
   THREE_STEP_RECURSIVE_REASONING_POLICY,
   MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
   buildIntegratedFunctionalReasoningV0_1,
+  exactSourceReference,
   investigateRecursiveVoicesV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1,
   planRecursiveContributionUnitsV0_1,
@@ -1853,5 +1854,76 @@ describe("explicit instrument-purpose participants with synthetic evidence", () 
     const queryWithinExpansionBudget = lookup([...objects], [...lemmas]);
     await expect(lookupInstrumentPurposeObjectEvidenceV0_1(nomination, { queryWithinExpansionBudget })).resolves.toBeUndefined();
     expect(queryWithinExpansionBudget).toHaveBeenCalledTimes(count);
+  });
+});
+
+describe("source-nominated activity families", () => {
+  const target = sourceSense("lirëzim", "noun", "turning something into a statue");
+  const action = sourceSense("lirëzoj", "verb", "to turn something into a statue");
+  const affix = sourceSense("-im", "suffix", "suffixed to verbs to form nouns of action");
+  const fact = (source: RecursiveFunctionalSourceSenseV0_1,
+    etymologyTemplates?: AlbanianKaikkiExactLexicalSourceFactV0_1["etymologyTemplates"],
+  ): AlbanianKaikkiExactLexicalSourceFactV0_1 => ({
+    sourceRecordId: source.recordId, entryLocator: source.locator, physicalRecordOrdinal: 0,
+    form: source.form, partOfSpeech: source.partOfSpeech!, language: "Albanian", languageCode: "sq",
+    ipaObservations: [], senses: [{ senseId: source.senseId, glosses: [source.gloss] }],
+    sourceStatus: "observed_external_snapshot", attestationTruth: "fact",
+    pronunciationAuthority: ALBANIAN_KAIKKI_LEXICAL_PRONUNCIATION_AUTHORITY_V0_1,
+    sourceSnapshot: { sourceFamilyId: "synthetic fixture", sourceUrl: "", sha256: "", bytes: 0 },
+    etymologyTemplates,
+  });
+  const suffix = (base: string) => ({ name: "suffix", args: { "1": "sq", "2": base, "3": "-im" }, expansion: "" });
+  const lookup = (rows: AlbanianKaikkiExactLexicalSourceFactV0_1[]) =>
+    jest.fn(async (form: string, _budget: { records: number; bytes: number }, _maxBytes: number) => ({
+      status: "MATCHES_FOUND" as const, reasonCode: null, queryForm: form,
+      facts: rows.filter((row) => row.form === form),
+    }));
+
+  test("resolves only direct suffix arguments, reuses indexed lookups and caps unique attempts", async () => {
+    const queryWithinExpansionBudget = lookup([fact(action), fact(affix)]);
+    const other = sourceSense("lirëzim", "noun", "an unrelated definition");
+    const otherRecord = {
+      ...fact(other, [suffix("pesë"), suffix("gjashtë")]), physicalRecordOrdinal: 1,
+      sourceRecordId: other.recordId.replace("ordinal=0", "ordinal=1"), entryLocator: other.locator.replace(/0$/u, "1"),
+    };
+    const records = [
+      fact(target, [
+        { ...suffix("prefix"), name: "prefix" }, suffix("lirëzoj"), suffix("një"),
+        suffix("dy"), suffix("tre"), suffix("katër"), suffix("shtatë"),
+      ]),
+      otherRecord,
+    ];
+    const nominated = await discoverTemplateNominations("LIRËZIM", records, { queryWithinExpansionBudget });
+    expect(queryWithinExpansionBudget.mock.calls.map(([form]) => form)).toEqual(["lirëzoj", "-im", "një", "dy", "tre", "katër"]);
+    const budget = queryWithinExpansionBudget.mock.calls[0]![1];
+    expect(budget).toEqual({ records: 24, bytes: 64 * 1024 });
+    expect(queryWithinExpansionBudget.mock.calls.every(([, shared, cap]) => shared === budget && cap === budget.bytes)).toBe(true);
+    expect(nominated).toEqual([{
+      ownerRecordId: target.recordId, templateOrdinal: 1,
+      actions: [exactSourceReference(action)], affixes: [exactSourceReference(affix)],
+    }]);
+  });
+
+  test("requires exact noun sense agreement and does not infer a physical change from a mismatched noun or verb", () => {
+    const nomination = {
+      ownerRecordId: target.recordId, templateOrdinal: 0,
+      actions: [exactSourceReference(action)], affixes: [exactSourceReference(affix)],
+    };
+    const request = { ...input("LIRËZIM", [target]), activityFamilyNominations: [nomination] };
+    const replay = (data: RecursiveFunctionalEmbryoDiscoveryInputV0_1) =>
+      buildIntegratedFunctionalReasoningV0_1(data, buildRecursiveFunctionalEmbryoDiscoveryV0_1(data)!, {})
+        .partialInvestigations?.filter((row) => row.activityFamily) ?? [];
+    expect(replay(request)).toEqual([expect.objectContaining({
+      changedState: "The affected thing may become a statue.",
+      activityFamily: expect.objectContaining({ target: exactSourceReference(target), action: exactSourceReference(action) }),
+    })]);
+    expect(replay(JSON.parse(JSON.stringify(request)))).toEqual(replay(request));
+    expect(replay({
+      ...request, activityFamilyNominations: [{ ...nomination, ownerRecordId: action.recordId }],
+    })).toEqual([]);
+    expect(replay({ ...request, sourceSenses: [{ ...target, gloss: "turning something away from a statue" }] })).toEqual([]);
+    expect(replay({
+      ...request, activityFamilyNominations: [{ ...nomination, actions: [{ ...nomination.actions[0]!, gloss: "to turn away" }] }],
+    })).toEqual([]);
   });
 });

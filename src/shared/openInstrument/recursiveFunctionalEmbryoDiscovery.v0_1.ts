@@ -270,6 +270,18 @@ const derivativeRoleComparisonSchema = z.object({
   components: z.tuple([derivativeRoleComponentSchema, derivativeRoleComponentSchema]),
 }).strict();
 type DerivativeRoleComparison = z.infer<typeof derivativeRoleComparisonSchema>;
+// Apply the raw evidence caps before discarding incomplete sibling references.
+const activityFamilyReferencesSchema = z.array(derivativeRoleComponentSchema.optional().catch(undefined)).min(1).max(8)
+  .transform((references) => references.filter((reference) => reference !== undefined))
+  .refine((references) => references.length > 0);
+const activityFamilyNominationSchema = z.object({
+  ownerRecordId: z.string().min(1).max(240),
+  templateOrdinal: z.number().int().min(0).max(5),
+  actions: activityFamilyReferencesSchema,
+  affixes: activityFamilyReferencesSchema,
+}).strict();
+export type ActivityFamilyNominationV0_1 = z.infer<typeof activityFamilyNominationSchema>;
+
 const purposeTextSpanSchema = z.object({
   text, start: z.number().int().nonnegative(), end: z.number().int().positive(),
 }).strict();
@@ -346,6 +358,9 @@ export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
   linkedFamilySenses: z.array(sourceReferenceSchema).max(24).optional().catch(undefined),
   reciprocalActivityEvidence: reciprocalActivityEvidenceSchema.optional().catch(undefined),
   expansionInstrumentComparisons: z.array(expansionInstrumentComparisonSchemaV0_1).max(16).optional().catch(undefined),
+  activityFamilyNominations: z.array(activityFamilyNominationSchema.optional().catch(undefined)).max(6)
+    .transform((nominations) => nominations.filter((nomination) => nomination !== undefined))
+    .optional().catch(undefined),
   instrumentPurposeObjectEvidence: instrumentPurposeObjectEvidenceSchema.optional().catch(undefined),
   comparativeToolEvidence: comparativeToolEvidenceSchema.optional().catch(undefined),
   acquiredCausalEvidence: z.array(acquiredCausalEvidenceSchemaV0_1).max(4).optional().catch(undefined),
@@ -538,6 +553,14 @@ export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
     assertion: RecursiveFunctionalSourceSenseV0_1["relatedForms"][number];
     senseAlignment: null;
     participantContinuity: null;
+  }>;
+  activityFamily?: Readonly<{
+    target: RecursiveFunctionalSourceReferenceV0_1;
+    action: RecursiveFunctionalSourceReferenceV0_1;
+    affix: RecursiveFunctionalSourceReferenceV0_1;
+    templateOrdinal: number;
+    actionClause: string;
+    namedProcess: string;
   }>;
   instrumentPurposeParticipant?: InstrumentPurposeObjectEvidence;
   nativeInstrumentPurpose?: Readonly<{
@@ -4356,6 +4379,78 @@ function investigateContextualRoleComposition(input: RecursiveFunctionalEmbryoDi
   return results.slice(0, 4);
 }
 
+function nominatedEventClauses(gloss: string): string[] {
+  if (/\b(?:not|never|without|only|figuratively|form of)\b/iu.test(gloss)) return [];
+  return gloss.toLowerCase().split(/[,;]/u).map((term) => term.trim().replace(/^the process of /u, ""))
+    .filter((term) => /^[a-z]+(?: [a-z]+){0,14}(?: \(in [a-z]+(?: [a-z]+){0,4}\))?$/u.test(term));
+}
+
+function nominatedGrowth(action: string, event: string) {
+  const [, affected] = /^to grow ([a-z]+)$/u.exec(action) ?? [];
+  const [, predicate, location] = /^(growing [a-z]+) \(in ([a-z]+(?: [a-z]+){0,4})\)$/u.exec(event) ?? [];
+  return affected && predicate && location && actionMatchesEventPredicate(action, predicate)
+    ? { affected, location }
+    : null;
+}
+
+// A record-level suffix template nominates a lexical lookup. Only an
+// independently matching exact target sense can own the functional finding.
+export function* nominatedActivitiesV0_1(input: Pick<RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  "word" | "sourceSenses" | "activityFamilyNominations">) {
+  if (input.word !== input.word.normalize("NFC")) return;
+  const letters = [...input.word];
+  const exactWord = normalized(input.word);
+  const linked = (sense: RecursiveFunctionalSourceReferenceV0_1) =>
+    sense.family === "Kaikki" && Boolean(sense.senseId) && validReference(sense);
+  for (const { ownerRecordId, templateOrdinal, actions, affixes } of input.activityFamilyNominations ?? []) {
+    const targetSenses = input.sourceSenses.filter((sense) => linked(sense) && sense.partOfSpeech === "noun" &&
+      sense.recordId === ownerRecordId && normalized(sense.form) === exactWord);
+    for (const target of targetSenses) {
+      const names = nominatedEventClauses(target.gloss);
+      if (!names.length) continue;
+      for (const affix of affixes) {
+        const ending = affix.form.slice(1);
+        if (!linked(affix) || !/^-[a-zçë]{1,40}$/u.test(affix.form) || !exactWord.endsWith(ending) ||
+          !/\b(?:action|activity|practice)\b/iu.test(affix.gloss) || !/\bnouns?\b/iu.test(affix.gloss) ||
+          (affix.partOfSpeech !== "suffix" && !/\bsuffix(?:ed)?\b/iu.test(affix.gloss))) continue;
+        const start = letters.length - [...ending].length;
+        if (start < 1) continue;
+        const span = { surface: letters.slice(start).join(""), start, end: letters.length, reductionIds: [] };
+        const component = {
+          span, role: "possible activity naming", sourceForm: affix.form, sourceMeaning: affix.gloss,
+          sourceReference: affix, sourceStatus: "SOURCE_REPORTED" as const, evidenceReference: null,
+          contributionHypothesis: "Name an instance or practice of the action.", binding: "EXACT_WRITTEN_FORM" as const,
+        };
+        for (const action of actions) {
+          if (!linked(action) || action.partOfSpeech !== "verb" || !/^[a-zçë]{1,40}$/u.test(action.form) ||
+            action.form === exactWord) continue;
+          for (const clause of comparableActionClauses(action.gloss)) {
+            for (const event of names) {
+              const growth = nominatedGrowth(clause, event);
+              if (!growth && !actionMatchesEventPredicate(clause, event)) continue;
+              const result = /^to turn (something|someone) into ((?:a|an) [a-z]+)$/u.exec(clause);
+              const affected = result?.[1] === "someone" ? "person" : "thing";
+              yield {
+                component,
+                interaction: growth
+                  ? `The related verb “${action.form}” supplies the growth action. “${span.surface}” may name the process by which ${growth.affected} develops in ${growth.location}.`
+                  : result
+                    ? `The related verb “${action.form}” supplies the change (“${clause}”). “${span.surface}” may name the process the affected ${affected} undergoes.`
+                    : `The related verb “${action.form}” supplies the action (“${clause}”). “${span.surface}” may shift the focus from performing that action to naming an instance of it.`,
+                changedState: growth
+                  ? `${growth.affected.charAt(0).toUpperCase() + growth.affected.slice(1)} may develop in ${growth.location}.`
+                  : result ? `The affected ${affected} may become ${result[2]}.` : null,
+                activityFamily: { target: exactSourceReference(target), action, affix, templateOrdinal,
+                  actionClause: clause, namedProcess: event },
+              };
+            }
+          }
+        }
+      }
+    }
+  }
+}
+
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   partialComponentRecords: unknown,
@@ -4928,6 +5023,16 @@ function buildPartialInvestigations(
       null);
     const finding = results[results.length - 1]!;
     results[results.length - 1] = { ...finding, instrumentPurposeParticipant: participant };
+  }
+  const activityKeys = new Set<string>();
+  for (const { component, interaction, changedState, activityFamily } of nominatedActivitiesV0_1(input)) {
+    if (existingRows.length + results.length >= 24) break;
+    const key = JSON.stringify(activityFamily);
+    if (activityKeys.has(key)) continue;
+    activityKeys.add(key);
+    const before = results.length;
+    add("EXPANSION_ACTION_ROLE", [component], interaction, changedState);
+    if (results.length > before) results[before] = { ...results[before]!, activityFamily };
   }
   return [...existingRows, ...results].slice(0, 24);
 }
