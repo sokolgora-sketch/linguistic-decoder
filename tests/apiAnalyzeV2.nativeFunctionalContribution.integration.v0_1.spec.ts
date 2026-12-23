@@ -3,8 +3,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { POST } from "@/app/api/analyze-v2/route";
+import { projectNeutralInterpretationNodeV2 } from "@/shared/analyzeWordResult.v2.contract";
 import {
-  hasUnresolvedContributionBaseV0_1, buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
+  hasUnresolvedContributionBaseV0_1, buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, investigateRecursiveVoicesV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 
 const pinnedSource = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH;
@@ -1509,6 +1510,11 @@ pinnedTest("binds native activity-family alternatives to exact senses and reject
     result.integratedFunctionalReasoning.partialInvestigations[0].changedState = "The affected thing may vanish.";
   });
 
+  const invalidShortForm = JSON.parse(JSON.stringify(body));
+  invalidShortForm.motivationDiscoveryV0_2.albanianLexicalReading
+    .recursiveFunctionalEmbryoDiscovery.input.shortFormEvidence = { nomination: "invalid" };
+  expect(findings(invalidShortForm)).toEqual(observed);
+
   const stump = "en-cungoj-sq-verb-ieBLbhRt";
   const amputating = "en-cungoj-sq-verb-A8D1sO4S";
   for (const { incomplete, retained } of [
@@ -1552,4 +1558,105 @@ pinnedTest("carries native activity-family growth through a recursive Null into 
   const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
   expect(html).toContain("Cornsilk may develop in corn plants.");
   expect(html).toContain("en-xhufkon-sq-verb-YGfMzF-2");
+}, 40_000);
+
+pinnedTest.each([
+  {
+    word: "ALLE", base: "ALL", start: 0, end: 3, added: "E", addedStart: 3, addedEnd: 4,
+    baseId: "en-all-sq-adj-0xG06cye", baseLocator: "jsonl://word/all/match/0", baseOrdinal: 0,
+    targetId: "en-alle-sq-noun-N2my9GxE", targetLocator: "jsonl://word/alle/match/0",
+    siblingId: "en-alle-sq-noun-9RYfXK6O", senseCount: 2,
+    explanation: "The reported color quality can be retained as the named property",
+    witness: null,
+  },
+  {
+    word: "SHUL", base: "UL", start: 2, end: 4, added: "SH", addedStart: 0, addedEnd: 2,
+    baseId: "en-ul-sq-verb-lLFOvimL", baseLocator: "jsonl://word/ul/match/0", baseOrdinal: 2,
+    targetId: "en-shul-sq-adv-gA1MULNj", targetLocator: "jsonl://word/shul/match/1",
+    siblingId: "en-shul-sq-noun-NORUpu~i", senseCount: 7,
+    explanation: "The expansion may describe the resulting crooked orientation.",
+    witness: "bend%2:35:00::",
+  },
+])("renders and replays the exact source-owned short-form relationship for $word", async ({
+  word, base, start, end, added, addedStart, addedEnd, baseId, baseLocator, baseOrdinal,
+  targetId, targetLocator, siblingId, senseCount, explanation, witness,
+}) => {
+  const payload = await analyzeNative(word);
+  expect(payload.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  const server = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  expect(server.result.metrics).toMatchObject({ structuralSpans: 3, candidateEdges: 1 });
+  const alternatives = server.result.alternatives;
+  expect(alternatives).toEqual([expect.objectContaining({
+    status: "PARTIAL_CHAIN",
+    explanation: expect.stringContaining(explanation),
+    wholeWordSenses: [expect.objectContaining({ senseId: targetId })],
+    unresolvedComponents: [{ span: { surface: added, start: addedStart, end: addedEnd, reductionIds: [] }, meaning: null }],
+    steps: [expect.objectContaining({
+      from: { surface: base, start, end, reductionIds: [] },
+      to: { surface: word, start: 0, end: 4, reductionIds: [] },
+      baseSense: expect.objectContaining({ senseId: baseId, locator: baseLocator, senseOrdinal: baseOrdinal, glossOrdinal: 0 }),
+      expandedSense: expect.objectContaining({ senseId: targetId, locator: targetLocator, senseOrdinal: 0, glossOrdinal: 0 }),
+      ...(witness ? { sourceReferences: expect.arrayContaining([
+        expect.objectContaining({ senseId: witness, recordId: "01282617-v" }),
+      ]) } : {}),
+    })],
+  })]);
+  expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(server.input)?.alternatives).toEqual(alternatives);
+
+  const vm = adaptAnalysisToTelemetryVM(payload);
+  const read = (value: typeof vm) => value.motivationDiscoveryV0_2?.value?.albanianLexicalReading;
+  const reading = read(vm);
+  expect(reading?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toEqual(alternatives);
+  expect(read(adaptAnalysisToTelemetryVM(JSON.parse(JSON.stringify(payload))))).toEqual(reading);
+  expect(server.result.wholeWordSenses).toHaveLength(senseCount);
+  expect(server.result.wholeWordSenses).toEqual(expect.arrayContaining([expect.objectContaining({ senseId: siblingId })]));
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+  expect(html).toContain(explanation);
+  expect(html).toContain(siblingId);
+  if (witness) expect(html).toContain(witness);
+
+  const ordinaryInput = { ...server.input };
+  delete ordinaryInput.shortFormEvidence;
+  const ordinaryCore = buildRecursiveFunctionalEmbryoDiscoveryV0_1(ordinaryInput)!;
+  expect(ordinaryCore).toMatchObject({ status: "NULL", alternatives: [], metrics: { candidateEdges: 0 } });
+  const ordinaryVoices = investigateRecursiveVoicesV0_1(ordinaryInput, ordinaryCore, server.voiceEvidence);
+  expect(ordinaryVoices.investigations).toEqual([]);
+  expect(server.result.voiceInvestigations.length).toBeGreaterThan(0);
+  const ordinaryIntegrated = buildIntegratedFunctionalReasoningV0_1(ordinaryInput, ordinaryCore, {});
+  const expectedOrdinary = projectNeutralInterpretationNodeV2({
+    ...ordinaryCore, voiceInvestigations: ordinaryVoices.investigations,
+    voiceInvestigationsTruncated: ordinaryVoices.truncated, integratedFunctionalReasoning: ordinaryIntegrated,
+  });
+
+  for (const change of ["omitted", "malformed", "locator", "reordered components", "span", "sibling", "derivation"]) {
+    const copy = JSON.parse(JSON.stringify(payload));
+    const discovery = copy.motivationDiscoveryV0_2;
+    const recursive = discovery.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    const { nomination } = recursive.input.shortFormEvidence;
+    if (change === "omitted") delete recursive.input.shortFormEvidence;
+    if (change === "malformed") nomination.templateOrdinal = "bad";
+    if (change === "locator") nomination.locator = targetLocator.replace(/.$/u, "9");
+    if (change === "reordered components") nomination.components.reverse();
+    if (change === "span") recursive.input.shortFormEvidence.spans[1].end -= 1;
+    if (change === "sibling") recursive.result.alternatives[0].steps[0].expandedSense.senseId = siblingId;
+    if (change === "derivation") recursive.result.alternatives[0].explanation = "An unsupported functional explanation.";
+    const replayed = read(adaptAnalysisToTelemetryVM(copy));
+    expect(replayed?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toEqual([]);
+    expect(replayed?.recursiveFunctionalEmbryoDiscovery?.result.wholeWordSenses).toEqual(server.result.wholeWordSenses);
+    expect(replayed?.wholeWordContext?.senses).toHaveLength(senseCount);
+    expect(replayed?.wholeWordContext).toEqual(reading?.wholeWordContext);
+    expect(replayed?.recursiveFunctionalEmbryoDiscovery?.result).toEqual(expectedOrdinary);
+    expect(read(adaptAnalysisToTelemetryVM(JSON.parse(JSON.stringify(copy))))).toEqual(replayed);
+    if (change === "omitted" || change === "malformed") {
+      const recoveredHtml = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(copy) }));
+      expect(recoveredHtml).not.toContain(explanation);
+      expect(recoveredHtml).toContain(siblingId);
+    }
+  }
+
+  const inconsistent = JSON.parse(JSON.stringify(payload));
+  const inconsistentCore = inconsistent.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+  delete inconsistentCore.input.shortFormEvidence;
+  inconsistentCore.result.inputForm = "OTHER";
+  expect(read(adaptAnalysisToTelemetryVM(inconsistent))?.recursiveFunctionalEmbryoDiscovery).toBeUndefined();
 }, 40_000);
