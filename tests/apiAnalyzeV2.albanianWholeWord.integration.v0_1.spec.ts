@@ -22,6 +22,7 @@ import {
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 
+const hasOewn = existsSync(process.env.OPEN_INSTRUMENT_OEWN_2025_ARCHIVE_PATH ?? "");
 const itWithSources = [ALBANET_SOURCE_PATH_ENV_V0_1, ALBANIAN_KAIKKI_LEXICAL_SOURCE_PATH_ENV_V0_1]
   .every((key) => existsSync(process.env[key] ?? "")) ? it : it.skip;
 const encoded = encodeURIComponent("shesh");
@@ -54,6 +55,32 @@ describe("Albanian whole-word context", () => {
     expect(replayAlbanianWholeWordContextV0_1("SHESHOJ", context, facts)).toBeUndefined();
     expect(replayAlbanianWholeWordContextV0_1("SHESH", context, facts.slice(1))).toBeUndefined();
     expect(buildAlbanianWholeWordContextV0_1({ ...input, facts: [facts[0], facts[0]] })).toBeUndefined();
+  });
+
+  it("requires topical support and rejects incompatible or ambiguous noun comparisons", () => {
+    const category = { name: "Food and drink containers", kind: "other", parents: [], source: "w",
+      orig: null, langcode: "sq", _dis: null };
+    const source = { ...fact(0, "noun", "vessel", ["cup"]),
+      senses: [{ senseId: "vessel", glosses: ["cup"], categories: [category], synonyms: ["kupë"] }] };
+    const input = { inputForm: "SHESH", facts: [source], albaNetTargets: [] };
+    const comparison = { family: "OEWN" as const, form: "cup", partOfSpeech: "noun",
+      recordId: "03152175-n", senseId: "cup%1:06:00::", locator: "oewn:2025:03152175-n#cup%1:06:00::",
+      senseOrdinal: 0, glossOrdinal: 0, gloss: "a small open container usually used for drinking; usually has a handle" };
+    const read = (senses: typeof comparison[], facts = [source]) => buildAlbanianWholeWordContextV0_1({
+      ...input, facts, comparisons: new Map([["cup", { senses, capped: true }]]),
+    })!.senses[0].definitionReadings[0].comparativePurpose;
+    expect(read([comparison])).toMatchObject({ lookupCapped: true, claimStatus: "EXPLORATORY_HYPOTHESIS" });
+    expect(read([comparison, comparison])).toBeUndefined();
+    expect(read([comparison], [{ ...source, senses: [{ ...source.senses[0], categories: [] }] }])).toBeUndefined();
+    expect(read([comparison], [{ ...source, senses: [{ ...source.senses[0], synonyms: [] }] }])).toBeUndefined();
+    for (const [recordId, senseId, gloss] of [
+      ["03152567-n", "cup%1:06:01::", "a large metal vessel with two handles that is awarded as a trophy to the winner of a competition"],
+      ["13640449-n", "cup%1:23:02::", "a United States liquid unit equal to 8 fluid ounces"],
+      ["05333888-n", "anvil%1:08:00::", "a small bone in the middle ear between the malleus and the stapes"],
+    ]) {
+      expect(read([{ ...comparison, recordId, senseId, gloss, locator: "oewn:2025:" + recordId + "#" + senseId }]))
+        .toBeUndefined();
+    }
   });
 
   itWithSources("delivers process, instrument, property, qualified and unresolved readings through Analyze V2 and Instrument", async () => {
@@ -340,7 +367,69 @@ describe("Albanian whole-word context", () => {
       expect(unresolved.context.entries[0].pronunciation.map(({ ipa }) => ipa)).toContain("/fildʒan/");
       expect(unresolved.context.senses[0].definitionReadings[0]).not.toHaveProperty("functionalRelationship");
       expect(unresolved.html).toContain(">cup<");
-      expect(unresolved.html).toContain("Specific function unresolved.");
+      const cup = unresolved.context.senses[0].definitionReadings[0].comparativePurpose;
+      const loom = await analyze("TEZGJAH");
+      expect(loom.reading.recursiveFunctionalEmbryoDiscovery.result.status).toBe("NULL");
+      expect(loom.context.senses).toHaveLength(5);
+      const textile = loom.context.senses[0].definitionReadings[0].comparativePurpose;
+      for (const sibling of loom.context.senses.slice(1)) {
+        expect(sibling.definitionReadings[0]).not.toHaveProperty("comparativePurpose");
+      }
+      if (!hasOewn) {
+        expect(cup).toBeUndefined();
+        expect(textile).toBeUndefined();
+        expect(unresolved.html).toContain("Specific function unresolved.");
+      } else {
+        expect(cup).toMatchObject({
+          target: { senseId: "en-filxhan-sq-noun-xhcXgdZf", senseOrdinal: 0, glossOrdinal: 0 },
+          comparison: { recordId: "03152175-n", senseId: "cup%1:06:00::" },
+          lookupCapped: true, qualifier: "usually", actor: null, material: null, result: null,
+          predicate: { text: "drinking", start: 40, end: 48 },
+        });
+        expect(textile).toMatchObject({
+          target: { senseId: "en-tezgjah-sq-noun-Lv84yjcr", senseOrdinal: 0, glossOrdinal: 0 },
+          comparison: { recordId: "03694483-n", senseId: "loom%1:06:00::" },
+          predicate: { text: "weaving", start: 22, end: 29 },
+          material: { text: "yarn", start: 30, end: 34 },
+          result: { text: "textile", start: 42, end: 49 }, actor: null,
+        });
+        expect(unresolved.html).toContain("small open container usually used for drinking");
+        expect(loom.html).toContain("textile machine for weaving yarn into a textile");
+        expect(loom.html).toContain("Operator and power source unresolved.");
+        expect(unresolved.html).toContain("User, contents and consequence unresolved.");
+        expect(loom.html.match(/data-testid="comparative-purpose"/gu)).toHaveLength(1);
+        expect(replay(loom.payload)).toEqual(loom.context);
+        expect(replay(unresolved.payload)).toEqual(unresolved.context);
+        const without = JSON.parse(JSON.stringify(loom.context));
+        delete without.senses[0].definitionReadings[0].comparativePurpose;
+        const changes = [
+          (value: typeof textile) => { value!.target.senseId = loom.context.senses[1].evidence.senseId; },
+          (value: typeof textile) => { value!.comparison.senseId = "anvil%1:08:00::"; },
+          (value: typeof textile) => { value!.comparison.recordId = "05333888-n"; },
+          (value: typeof textile) => { value!.comparison.locator = "bad"; },
+          (value: typeof textile) => { value!.comparison.senseOrdinal = 1; },
+          (value: typeof textile) => { value!.comparisonOwner.senseOrdinal = 1; },
+          (value: typeof textile) => { value!.target.glossOrdinal = 1; },
+          (value: typeof textile) => { value!.material!.start++; },
+          (value: typeof textile) => { value!.predicate.text = "spinning"; },
+        ];
+        for (const change of changes) {
+          const forged = JSON.parse(JSON.stringify(loom.payload));
+          change(forged.motivationDiscoveryV0_2.albanianLexicalReading.wholeWordContext.senses[0]
+            .definitionReadings[0].comparativePurpose);
+          expect(replay(forged)).toEqual(without);
+        }
+        for (const invalid of [undefined, null, [], { comparison: "invalid" }]) {
+          const forged = JSON.parse(JSON.stringify(loom.payload));
+          forged.motivationDiscoveryV0_2.albanianLexicalReading.wholeWordContext.senses[0]
+            .definitionReadings[0].comparativePurpose = invalid;
+          expect(replay(forged)).toEqual(without);
+        }
+        const moved = JSON.parse(JSON.stringify(loom.payload));
+        const slots = moved.motivationDiscoveryV0_2.albanianLexicalReading.wholeWordContext.senses;
+        slots[1].definitionReadings[0].comparativePurpose = textile;
+        expect(replay(moved)).toEqual(loom.context);
+      }
       expect(unresolved.context.senses[0].evidence.definitions).toEqual(["cup"]);
       expect((await analyze("FILXHAN")).context).toEqual(unresolved.context);
       const verb = await analyze("NDAJ");
