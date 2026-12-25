@@ -231,7 +231,7 @@ export type ComparativeLookup = { senses: GeneralizedSourceSenseV0_1[]; capped: 
 
 function purposeLemma(evidence: SenseEvidence, definition: string) {
   if (evidence.family !== "Kaikki" || evidence.partOfSpeech !== "noun" || !evidence.senseId ||
-    !evidence.categories.length || !evidence.synonyms.length || evidence.usage.tags.includes("figuratively") ||
+    !evidence.categories.length || evidence.usage.tags.includes("figuratively") ||
     !/^[a-z]+(?: \([a-z ]+\))?$/u.test(definition)) return;
   return generalizedComparisonLemmasV0_1(definition)[0];
 }

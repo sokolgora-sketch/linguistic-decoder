@@ -10,6 +10,7 @@ import {
 import { ALBANIAN_KAIKKI_LEXICAL_SOURCE_PATH_ENV_V0_1 } from "@/shared/openInstrument/albanianKaikkiServerOnlyExactLexicalSource.v0_1";
 import {
   buildAlbanianWholeWordContextV0_1,
+  comparativePurposeLemmasV0_1,
   replayAlbanianWholeWordContextV0_1,
   wholeWordComparisonSensesV0_1,
   type AlbanianWholeWordContextV0_1,
@@ -72,7 +73,20 @@ describe("Albanian whole-word context", () => {
     expect(read([comparison])).toMatchObject({ lookupCapped: true, claimStatus: "EXPLORATORY_HYPOTHESIS" });
     expect(read([comparison, comparison])).toBeUndefined();
     expect(read([comparison], [{ ...source, senses: [{ ...source.senses[0], categories: [] }] }])).toBeUndefined();
-    expect(read([comparison], [{ ...source, senses: [{ ...source.senses[0], synonyms: [] }] }])).toBeUndefined();
+    // Synthetic SHESH fixture. Only synonym availability varies across the three cases.
+    const expected = read([comparison]);
+    const sense = { senseId: "vessel", glosses: ["cup"], categories: [category] };
+    for (const variant of [source.senses[0], { ...sense, synonyms: [] }, sense]) {
+      const facts = [{ ...source, senses: [variant] }];
+      const base = buildAlbanianWholeWordContextV0_1({ ...input, facts })!;
+      expect(comparativePurposeLemmasV0_1(base)).toEqual(["cup"]);
+      const context = buildAlbanianWholeWordContextV0_1({
+        ...input, facts, comparisons: new Map([["cup", { senses: [comparison], capped: true }]]),
+      })!;
+      expect(context.senses[0].evidence.synonyms).toEqual("synonyms" in variant ? variant.synonyms : []);
+      expect(context.senses[0].definitionReadings[0].comparativePurpose).toEqual(expected);
+      expect(replayAlbanianWholeWordContextV0_1(input.inputForm, context, facts)).toEqual(context);
+    }
     for (const [recordId, senseId, gloss] of [
       ["03152567-n", "cup%1:06:01::", "a large metal vessel with two handles that is awarded as a trophy to the winner of a competition"],
       ["13640449-n", "cup%1:23:02::", "a United States liquid unit equal to 8 fluid ounces"],
@@ -400,6 +414,25 @@ describe("Albanian whole-word context", () => {
         expect(loom.html.match(/data-testid="comparative-purpose"/gu)).toHaveLength(1);
         expect(replay(loom.payload)).toEqual(loom.context);
         expect(replay(unresolved.payload)).toEqual(unresolved.context);
+        // Exercise the whole-word replay and renderer in isolation. The real payload
+        // also has a separate synonym-based role candidate, which is not part of this fixture.
+        for (const synonyms of [["kupë"], [], undefined]) {
+          const facts = JSON.parse(JSON.stringify(unresolved.payload.motivationDiscoveryV0_2.exactLexicalSourceFacts));
+          const sourceSense = facts[0].senses[0];
+          if (synonyms === undefined) delete sourceSense.synonyms;
+          else sourceSense.synonyms = synonyms;
+          const context = JSON.parse(JSON.stringify(unresolved.context));
+          context.senses[0].evidence.synonyms = synonyms ?? [];
+          const projected = replayAlbanianWholeWordContextV0_1("FILXHAN", context, facts);
+          expect(projected).toEqual(context);
+          expect(projected?.senses[0].definitionReadings[0].comparativePurpose).toEqual(cup);
+          const vm = JSON.parse(JSON.stringify(unresolved.vm));
+          vm.motivationDiscoveryV0_2.value.albanianLexicalReading.wholeWordContext = projected;
+          const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm }));
+          expect(html).toContain("small open container usually used for drinking");
+          expect(html).toContain("oewn:2025:03152175-n#cup%1:06:00::");
+          expect(html.includes("Source synonyms ·")).toBe(Boolean(synonyms?.length));
+        }
         const without = JSON.parse(JSON.stringify(loom.context));
         delete without.senses[0].definitionReadings[0].comparativePurpose;
         const changes = [
