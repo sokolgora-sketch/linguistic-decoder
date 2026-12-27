@@ -18,7 +18,11 @@ import {
   ALBANET_SOURCE_REPOSITORY_V0_1,
   ALBANET_SOURCE_REVISION_V0_1,
 } from "./albanetSourceIdentity.v0_1";
-import { generalizedFormKeyV0_1, type GeneralizedSourceSenseV0_1 } from "./generalizedFunctionalDiscovery.v0_1";
+import { NATIVE_AGENT_OEWN_SHA256_V0_1 } from "./albanianNativeDomainToAgent.v0_1";
+import {
+  generalizedComparisonLemmasV0_1, generalizedSourceSenseSchemaV0_1, generalizedFormKeyV0_1,
+  type GeneralizedSourceSenseV0_1,
+} from "./generalizedFunctionalDiscovery.v0_1";
 
 const schemaVersion = "open-instrument.albanian-whole-word-context.v0_1";
 const pins = {
@@ -223,7 +227,73 @@ function hypothesesForSense(evidence: SenseEvidence, native?: NativeSeparativeEv
       ? [{ claimStatus, comparisonAction: action, patient, possibleResult: changedState }] : []);
 }
 
-function organizeSense(evidence: SenseEvidence) {
+export type ComparativeLookup = { senses: GeneralizedSourceSenseV0_1[]; capped: boolean };
+
+function purposeLemma(evidence: SenseEvidence, definition: string) {
+  if (evidence.family !== "Kaikki" || evidence.partOfSpeech !== "noun" || !evidence.senseId ||
+    !evidence.categories.length || evidence.usage.tags.includes("figuratively") ||
+    !/^[a-z]+(?: \([a-z ]+\))?$/u.test(definition)) return;
+  return generalizedComparisonLemmasV0_1(definition)[0];
+}
+
+export function comparativePurposeLemmasV0_1(context: AlbanianWholeWordContextV0_1) {
+  const lemmas = context.senses.flatMap(({ evidence }) =>
+    evidence.definitions.flatMap((definition) => purposeLemma(evidence, definition) ?? []));
+  return [...new Set(lemmas)].slice(0, 4);
+}
+
+// Match the target's topical category against the activity or its result.
+// A definition must also explicitly describe use or a material transformation.
+function comparativePurpose(evidence: SenseEvidence, glossOrdinal: number, lookup?: ComparativeLookup) {
+  const gloss = evidence.definitions[glossOrdinal];
+  if (!lookup || typeof lookup.capped !== "boolean") return;
+  const lemma = purposeLemma(evidence, gloss);
+  if (!lemma) return;
+  const matches = lookup.senses.flatMap((source) => {
+    const parsed = generalizedSourceSenseSchemaV0_1.safeParse(source);
+    if (!parsed.success || source.family !== "OEWN" || source.form !== lemma || source.partOfSpeech !== "noun" ||
+      !source.senseId?.startsWith(lemma + "%1:06:") || !/^[a-z]+%1:06:\d{2}::$/u.test(source.senseId) ||
+      !/^\d{8}-n$/u.test(source.recordId) || source.locator !== `oewn:2025:${source.recordId}#${source.senseId}` ||
+      source.senseOrdinal >= 8 || source.glossOrdinal !== 0) return [];
+    const text = source.gloss;
+    const use = /^(?:a|an) ([a-z ]+?) (usually )?used for ([a-z]+ing)(?:; [a-z ]+)?$/u.exec(text);
+    const process = /^(?:a|an) ([a-z ]+?) for ([a-z]+ing) ([a-z]+) into (?:a |an )?([a-z]+)$/u.exec(text);
+    const match = use ?? process;
+    if (!match) return [];
+    const predicate = use ? match[3] : match[2];
+    const topic = use ? predicate.slice(0, -3) : match[4];
+    const head = match[1].split(" ").at(-1);
+    const category = evidence.categories.find(({ name }) => {
+      const terms = name.toLowerCase().match(/[a-z]{4,}/gu) ?? [];
+      return terms.some((term) => term === topic || term === topic + "s") &&
+        (!use || terms.some((term) => term === head || term === head + "s"));
+    });
+    if (!category) return [];
+    const span = (value: string, start: number) => ({ text: value, start, end: start + value.length });
+    const subject = span(match[1], text.indexOf(match[1]));
+    const action = span(predicate, text.indexOf(predicate, subject.end));
+    const material = process ? span(match[3], text.indexOf(match[3], action.end)) : null;
+    const result = material ? span(match[4], text.indexOf(match[4], material.end)) : null;
+    return [{
+      claimStatus: "EXPLORATORY_HYPOTHESIS" as const,
+      target: { family: evidence.family, recordId: evidence.recordId, locator: evidence.locator,
+        senseId: evidence.senseId, senseOrdinal: evidence.senseOrdinal, glossOrdinal, gloss, category: category.name },
+      comparison: parsed.data,
+      // Bind the derived roles to a distinct reference so a changed source ordinal fails replay.
+      comparisonOwner: {
+        recordId: source.recordId, locator: source.locator, senseId: source.senseId,
+        senseOrdinal: source.senseOrdinal, glossOrdinal: source.glossOrdinal,
+      },
+      archiveSha256: NATIVE_AGENT_OEWN_SHA256_V0_1, lookupCapped: lookup.capped,
+      subject, predicate: action, material, result, qualifier: use?.[2]?.trim() ?? null, actor: null,
+      purpose: text.slice(subject.end + 1, result?.end ?? action.end),
+    }];
+  });
+  // A capped lookup supplies positive evidence only. It cannot establish uniqueness.
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function organizeSense(evidence: SenseEvidence, comparisons?: ReadonlyMap<string, ComparativeLookup>) {
   const definitionReadings = evidence.definitions.map((definition, glossOrdinal) => {
     const analysis = evidence.family === "AlbaNet" ? analyzeAlbanianAgentiveDefinitionV0_1({
       headword: evidence.form, definitionText: definition, posTag: evidence.partOfSpeech, sourceRowOrdinal: glossOrdinal,
@@ -251,8 +321,11 @@ function organizeSense(evidence: SenseEvidence) {
     const relationship = evidence.family === "AlbaNet" && evidence.partOfSpeech === "noun"
       ? extractAlbanianDefinitionRelationshipV0_1(definition)
       : null;
+    const lemma = comparisons && purposeLemma(evidence, definition);
+    const comparative = lemma ? comparativePurpose(evidence, glossOrdinal, comparisons?.get(lemma)) : undefined;
     return {
       glossOrdinal,
+      ...(comparative ? { comparativePurpose: comparative } : {}),
       ...(relationship ? { functionalRelationship: {
         source: {
           // Keep older optional relationship payloads byte-compatible in replay.
@@ -288,12 +361,13 @@ function assemble(
   inputForm: string,
   entries: ReturnType<typeof projectKaikki>["entries"],
   evidence: readonly SenseEvidence[],
+  comparisons?: ReadonlyMap<string, ComparativeLookup>,
 ) {
   return {
     schemaVersion, inputForm, languageCode: "sq" as const, userDecisionPosture: "user_decides" as const,
     selection: "no_single_winner" as const,
     entries,
-    senses: evidence.map(organizeSense),
+    senses: evidence.map((sense) => organizeSense(sense, comparisons)),
   };
 }
 
@@ -316,11 +390,12 @@ export function buildAlbanianWholeWordContextV0_1(input: Readonly<{
   facts: readonly unknown[];
   albaNetTargets: readonly AlbaNetTarget[];
   useBySense?: UsageLookup;
+  comparisons?: ReadonlyMap<string, ComparativeLookup>;
 }>): AlbanianWholeWordContextV0_1 | undefined {
   const { entries, senses } = projectKaikki(input.inputForm, input.facts, input.useBySense);
   const evidence = [...senses, ...projectAlbaNet(input.inputForm, input.albaNetTargets)];
   return evidence.length || entries.length
-    ? assemble(input.inputForm, entries, evidence)
+    ? assemble(input.inputForm, entries, evidence, input.comparisons)
     : undefined;
 }
 
@@ -345,7 +420,7 @@ function isReplayRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-function withoutDefinitionRelationships(context: unknown): unknown {
+function withoutOptionalReadings(context: unknown): unknown {
   if (!isReplayRecord(context) || !Array.isArray(context.senses)) return context;
   return {
     ...context,
@@ -357,6 +432,7 @@ function withoutDefinitionRelationships(context: unknown): unknown {
           if (!isReplayRecord(reading)) return reading;
           const base = { ...reading };
           delete base.functionalRelationship;
+          delete base.comparativePurpose;
           return base;
         }),
       };
@@ -380,10 +456,10 @@ export function replayAlbanianWholeWordContextV0_1(
   })));
   const expected = attachWholeWordSeparativeHypothesesV0_1(assemble(inputForm, ka.entries, [...ka.senses, ...alba]), native);
   if (!expected || !(expected.senses.length || expected.entries.length) ||
-    JSON.stringify(withoutDefinitionRelationships(expected)) !== JSON.stringify(withoutDefinitionRelationships(supplied))) return undefined;
+    JSON.stringify(withoutOptionalReadings(expected)) !== JSON.stringify(withoutOptionalReadings(supplied))) return undefined;
 
   // The legacy fields (including every source sense and definition) have
-  // matched. Accept each optional relationship, including its direction and
+  // matched. Accept each optional reading, including its source owner and
   // original role spans, only when it matches recomputation in that slot.
   // Old payloads and invalid additions retain the base.
   const submitted = supplied as AlbanianWholeWordContextV0_1;
@@ -392,9 +468,17 @@ export function replayAlbanianWholeWordContextV0_1(
     senses: expected.senses.map((sense, i) => ({
       ...sense,
       definitionReadings: sense.definitionReadings.map((reading, j) => {
-        if (reading.functionalRelationship && JSON.stringify(reading.functionalRelationship) ===
-          JSON.stringify(submitted.senses[i].definitionReadings[j].functionalRelationship)) return reading;
-        const base = { ...reading };
+        const provided = submitted.senses[i].definitionReadings[j];
+        const optional = provided.comparativePurpose;
+        const comparison = generalizedSourceSenseSchemaV0_1.safeParse(optional?.comparison);
+        const derived = comparison.success && typeof optional?.lookupCapped === "boolean"
+          ? comparativePurpose(sense.evidence, j, { senses: [comparison.data], capped: optional.lookupCapped })
+          : undefined;
+        const verified = derived && JSON.stringify(derived) === JSON.stringify(optional)
+          ? { ...reading, comparativePurpose: derived } : reading;
+        if (verified.functionalRelationship && JSON.stringify(verified.functionalRelationship) ===
+          JSON.stringify(provided.functionalRelationship)) return verified;
+        const base = { ...verified };
         delete base.functionalRelationship;
         return base;
       }),

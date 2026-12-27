@@ -303,7 +303,7 @@ export function PrimaryAlbanianReadingCardV0_1({
                     ? "Inflected form of" : "Alternative form of"} · {form}{note ? " · " + note : ""}</p>
                 ))}
                 {evidence.usage.tags.length ? <p className="text-xs">Usage · {evidence.usage.tags.join(", ")}</p> : null}
-                {definitionReadings.map(({ glossOrdinal, understanding, functionalRelationship }) => (
+                {definitionReadings.map(({ glossOrdinal, understanding, functionalRelationship, comparativePurpose }) => (
                   <div key={glossOrdinal} className="mt-1">
                     <p>{evidence.definitions[glossOrdinal]}</p>
                     {understanding.kind && understanding.kind !== "NOMINAL_SENSE" ? (
@@ -336,6 +336,15 @@ export function PrimaryAlbanianReadingCardV0_1({
                     {understanding.activity ? <p>Activity described · {understanding.activity}</p> : null}
                     {understanding.role ? <p>Role described · {understanding.role}</p> : null}
                     {understanding.relation ? <p>Relationship described · {understanding.description} → {understanding.relation}</p> : null}
+                    {comparativePurpose ? (
+                      <div className="mt-1 min-w-0 [overflow-wrap:anywhere]" data-testid="comparative-purpose">
+                        <p>Exploratory comparison · OEWN 2025</p>
+                        <p>{comparativePurpose.subject.text} {comparativePurpose.purpose}</p>
+                        <p>{comparativePurpose.material ? "Operator and power source unresolved."
+                          : "User, contents and consequence unresolved."}</p>
+                        <p className="text-xs">{comparativePurpose.comparison.locator} · {comparativePurpose.comparison.gloss}</p>
+                      </div>
+                    ) : null}
                     {understanding.instrumentPurpose ? (
                       <p>Inferred purpose · {understanding.instrumentPurpose.purposes.map(({ predicate, object }) =>
                         object ? `${predicate} ${object}` : predicate).join(" / ")}</p>
@@ -354,8 +363,8 @@ export function PrimaryAlbanianReadingCardV0_1({
                 ))}
                 <details className="mt-1 text-xs">
                   <summary className="cursor-pointer">Sense evidence</summary>
-                  {!hypotheses.length && definitionReadings.every(({ understanding, functionalRelationship }) =>
-                    !functionalRelationship && !understanding.activity && !understanding.relation && !understanding.instrumentPurpose &&
+                  {!hypotheses.length && definitionReadings.every(({ understanding, functionalRelationship, comparativePurpose }) =>
+                    !comparativePurpose && !functionalRelationship && !understanding.activity && !understanding.relation && !understanding.instrumentPurpose &&
                     !understanding.resultDescription && understanding.kind === "NOMINAL_SENSE") ? (
                     <p>Specific function unresolved.</p>
                   ) : null}

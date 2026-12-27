@@ -1,8 +1,10 @@
 import {
   attachWholeWordSeparativeHypothesesV0_1,
   buildAlbanianWholeWordContextV0_1,
+  comparativePurposeLemmasV0_1,
   wholeWordComparisonSensesV0_1,
   type AlbanianWholeWordContextV0_1,
+  type ComparativeLookup,
 } from "./albanianWholeWordContext.v0_1";
 import { lookupExpansionInstrumentProjectionV0_1 } from "./expansionInstrumentProjectionServerOnly.v0_1";
 import { projectExpansionInstrumentComparisonsV0_1 } from "./expansionInstrumentEvidence.v0_1";
@@ -4879,18 +4881,33 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
   const albaNetTargetRecords = input.albanetSourceAdapter?.getLemmaRecords(input.word) ?? [];
   const discoveryAllowed = !(sourceRecordSelectionReason && hasExplicitSourceRecordSelection);
   const factsById = new Map(input.facts.map((fact) => [fact.sourceRecordId, fact]));
-  const sourceOnlyWholeWordContext = discoveryAllowed && input.sourceStatus.status !== "NOT_QUERIED"
-    ? buildAlbanianWholeWordContextV0_1({
+  const wholeWordInput = discoveryAllowed && input.sourceStatus.status !== "NOT_QUERIED"
+    ? {
         inputForm: input.word,
         facts: input.facts,
         albaNetTargets: albaNetTargetRecords,
-        useBySense: (recordId, ordinal) => {
+        useBySense: (recordId: string, ordinal: number) => {
           const sense = factsById.get(recordId)?.senses[ordinal];
           const usage = sense && getAlbanianKaikkiWholeWordUsageServerOnlyV0_1(sense);
           return usage ? { tags: [...usage.tags], exampleOrdinals: [...usage.exampleOrdinals] } : undefined;
         },
-      })
+      }
     : undefined;
+  let sourceOnlyWholeWordContext = wholeWordInput && buildAlbanianWholeWordContextV0_1(wholeWordInput);
+  if (wholeWordInput && sourceOnlyWholeWordContext) {
+    const lemmas = comparativePurposeLemmasV0_1(sourceOnlyWholeWordContext);
+    const archive = lemmas.length ? await resolveOewnArchivePathServerOnlyV0_1().catch(() => null) : null;
+    if (archive) {
+      const comparisons = new Map<string, ComparativeLookup>();
+      for (const lemma of lemmas) {
+        const lookup = await lookupOewnDefinitionComparisonsServerOnlyV0_1([lemma], archive);
+        if (lookup.senses.length) comparisons.set(lemma, lookup);
+      }
+      if (comparisons.size) {
+        sourceOnlyWholeWordContext = buildAlbanianWholeWordContextV0_1({ ...wholeWordInput, comparisons });
+      }
+    }
+  }
   const fiveWindowsComparison = hasExplicitSourceRecordSelection && !primary
     ? null
     : await buildFiveWindowsComparisonV0_1({
