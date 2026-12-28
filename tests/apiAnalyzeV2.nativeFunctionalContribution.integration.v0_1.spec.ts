@@ -5,7 +5,7 @@ import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { POST } from "@/app/api/analyze-v2/route";
 import { projectNeutralInterpretationNodeV2 } from "@/shared/analyzeWordResult.v2.contract";
 import {
-  hasUnresolvedContributionBaseV0_1, buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, investigateRecursiveVoicesV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
+  exactSourceReference, hasUnresolvedContributionBaseV0_1, buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, investigateRecursiveVoicesV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
 
 const pinnedSource = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH;
@@ -711,6 +711,132 @@ pinnedTest("investigates attachment from a form pointer while keeping the joint-
 const integratedReplay = (payload: Awaited<ReturnType<typeof analyzeNative>>) =>
   adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
     ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+
+pinnedTest("composes the target-annotated predicate and possible object in DONDERMJËS", async () => {
+  const payload = await analyzeNative("DONDERMJËS");
+  expect(payload.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading;
+  const recursive = reading.recursiveFunctionalEmbryoDiscovery;
+  const integrated = recursive.result.integratedFunctionalReasoning;
+  const owner = "kaikki-albanian-jsonl:word=dondermj%C3%ABs:ordinal=0";
+  const evidenceReference = "jsonl://word/dondermj%C3%ABs/match/0#etymology_templates[1]";
+  expect(reading.wholeWordContext.entries[0].etymology.templates[1]).toMatchObject({
+    name: "af", args: { "2": "dua", alt1: "do", "3": "nder", t1: "to love", t2: "honour" },
+  });
+  expect(integrated.connections).toHaveLength(1);
+  expect(integrated.connections[0]).toMatchObject({
+    operation: "PREDICATE_ARGUMENT_COMPOSITION", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    functionalBridgeStatus: "UNRESOLVED", changedState: null, action: "to love", interaction: "to love honour",
+    target: { recordId: owner, senseId: "en-dondermjës-sq-adj-TGjaggaQ", gloss: "prideful" },
+    components: [
+      { span: { surface: "DO", start: 0, end: 2 }, evidenceReference, contributionHypothesis: "to love",
+        sourceReference: { senseId: "en-do-sq-verb-leRrbL3A" } },
+      { span: { surface: "NDER", start: 2, end: 6 }, evidenceReference, role: "possible object",
+        sourceReference: { senseId: "en-nder-sq-noun-qOD-FA7Y", gloss: "honour" } },
+    ],
+  });
+  expect(integrated.smallerUnitInvestigations).toHaveLength(2);
+  expect(recursive.result.alternatives).toEqual(expect.arrayContaining([expect.objectContaining({
+    status: "PARTIAL_CHAIN", steps: [expect.objectContaining({ from: expect.objectContaining({ surface: "DO" }),
+      to: expect.objectContaining({ surface: "DON" }) })],
+  })]));
+  expect(integratedReplay(payload)).toEqual(integrated);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain("Together they may express “to love honour”");
+  expect(html).toContain("a possible motivation for the “prideful” reading");
+  expect(html).toContain("The actor remains unresolved.");
+  expect(html).toContain("MJ and ËS remain unresolved");
+
+  const altered = (mutate: (value: typeof reading) => void) => {
+    const copy = JSON.parse(JSON.stringify(payload));
+    mutate(copy.motivationDiscoveryV0_2.albanianLexicalReading);
+    const replayed = adaptAnalysisToTelemetryVM(copy).motivationDiscoveryV0_2?.value?.albanianLexicalReading;
+    expect(replayed?.recursiveFunctionalEmbryoDiscovery?.result.alternatives).toEqual(recursive.result.alternatives);
+    expect(replayed?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning).toMatchObject({
+      connections: [], smallerUnitInvestigations: [], status: "NULL",
+    });
+    return replayed;
+  };
+  for (const change of [
+    (row: typeof integrated.connections[0]) => { row.interaction = "invented"; },
+    (row: typeof integrated.connections[0]) => { row.components[1].role = "established object"; },
+    (row: typeof integrated.connections[0]) => { row.components[0].evidenceReference = "other record"; },
+    (row: typeof integrated.connections[0]) => { row.components[0].span = { surface: "DON", start: 0, end: 3 }; },
+  ]) {
+    expect(altered((value) => change(value.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning.connections[0]))
+      ?.wholeWordContext).toEqual(reading.wholeWordContext);
+  }
+  for (const [index, gloss] of [[0, "some"], [1, "favour"]] as const) {
+    altered((value) => {
+      const discovery = value.recursiveFunctionalEmbryoDiscovery;
+      const replacement = discovery.input.sourceSenses.find((source: { gloss: string }) => source.gloss === gloss);
+      const result = discovery.result.integratedFunctionalReasoning;
+      for (const row of [result.connections[0].components[index], result.smallerUnitInvestigations[index]]) {
+        row.sourceReference = exactSourceReference(replacement);
+        row.sourceMeaning = gloss;
+      }
+    });
+  }
+  altered((value) => { delete value.wholeWordContext; });
+  altered((value) => {
+    // Coordinated changes to the projection and result still conflict with
+    // the retained target fact. Replay checks consistency, not source bytes.
+    value.wholeWordContext.entries[0].etymology.templates[1].args.t2 = "favour";
+    const result = value.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+    result.connections[0].interaction = "to love favour";
+    result.connections[0].components[1].sourceMeaning = "favour";
+    result.smallerUnitInvestigations[1].sourceMeaning = "favour";
+  });
+  const legacy = JSON.parse(JSON.stringify(payload));
+  const legacyReading = legacy.motivationDiscoveryV0_2.albanianLexicalReading;
+  delete legacyReading.wholeWordContext;
+  Object.assign(legacyReading.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning, {
+    status: "NULL", reasonCodes: ["NO_EXACT_OPERATION_TO_RECURSIVE_SENSE_CONNECTION"],
+    connections: [], smallerUnitInvestigations: [],
+  });
+  expect(integratedReplay(legacy)).toEqual(legacyReading.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning);
+
+  const control = await analyzeNative("NDARJE");
+  const original = adaptAnalysisToTelemetryVM(control).motivationDiscoveryV0_2?.value?.albanianLexicalReading;
+  const baseline = original?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+  expect(baseline?.connections).toHaveLength(3);
+  expect(baseline?.smallerUnitInvestigations).toHaveLength(1);
+  expect(baseline?.partialInvestigations).toHaveLength(1);
+  for (const operation of ["PREDICATE_ARGUMENT_COMPOSITION", "INVALID_OPERATION", undefined, "SEPARATIVE_EVENT_TO_STATE"]) {
+    for (const includeUnits of [true, false]) {
+      const copy = JSON.parse(JSON.stringify(control));
+      const unrelated = copy.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+        .result.integratedFunctionalReasoning;
+      const foreign = { ...integrated.connections[0] };
+      if (operation === undefined) delete foreign.operation;
+      else foreign.operation = operation;
+      unrelated.connections.push(foreign);
+      if (includeUnits) unrelated.smallerUnitInvestigations.push(...integrated.smallerUnitInvestigations);
+      expect(adaptAnalysisToTelemetryVM(copy).motivationDiscoveryV0_2?.value?.albanianLexicalReading).toEqual(original);
+
+      // The unchanged connection with both units is the positive control above.
+      if (operation !== "PREDICATE_ARGUMENT_COMPOSITION" || !includeUnits) {
+        altered((value) => {
+          const result = value.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+          result.connections[0] = foreign;
+          if (!includeUnits) result.smallerUnitInvestigations = [];
+        });
+      }
+    }
+  }
+
+  // One spoofed marker on a legacy connection cannot exempt it from the
+  // existing exact comparison. The invalid legacy block must fail closed.
+  const spoof = JSON.parse(JSON.stringify(control));
+  const spoofed = spoof.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+    .result.integratedFunctionalReasoning;
+  spoofed.connections[0].components[0].role = "possible object";
+  const rejected = adaptAnalysisToTelemetryVM(spoof).motivationDiscoveryV0_2?.value?.albanianLexicalReading;
+  expect(rejected?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning).toBeUndefined();
+  expect(rejected?.recursiveFunctionalEmbryoDiscovery?.result.alternatives)
+    .toEqual(original?.recursiveFunctionalEmbryoDiscovery?.result.alternatives);
+  expect(rejected?.wholeWordContext).toEqual(original?.wholeWordContext);
+}, 40_000);
 
 const expansionRoles = (result: ReturnType<typeof integratedReplay>) =>
   result?.partialInvestigations?.filter(({ operation }) => operation === "EXPANSION_ACTION_ROLE") ?? [];

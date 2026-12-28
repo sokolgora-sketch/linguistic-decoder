@@ -25,6 +25,10 @@ import {
   type RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   type RecursiveFunctionalSourceSenseV0_1,
 } from "../src/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
+import { buildAlbanianWholeWordContextV0_1 } from "../src/shared/openInstrument/albanianWholeWordContext.v0_1";
+import {
+  ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1, ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
+} from "../src/shared/openInstrument/albanianKaikkiExactLexicalSourceIdentity.v0_1";
 import { buildGeneralizedFunctionalDiscoveryV0_1 } from "../src/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
 import { buildIndependentFunctionalCompositionV0_1, type IndependentCompositionInputV0_1 } from "../src/shared/openInstrument/independentFunctionalComposition.v0_1";
 
@@ -366,6 +370,81 @@ describe("recursive functional embryo discovery v0.1", () => {
     expect(partial.connections[0]?.components.every(({ sourceReference }) => sourceReference !== null)).toBe(true);
     expect(partial.connections[0]?.components.map(({ role }) => role)).toEqual(["joint modifier", "joint modifier"]);
     expect(partial.connections[0]?.alternatives.join(" ")).toContain("shared activity");
+  });
+
+  describe("annotated predicate composition (synthetic test data only)", () => {
+    const predicate = sourceSense("bart", "verb", "to carry");
+    const noun = sourceSense("ujë", "noun", "water");
+    const target = sourceSense("bartujë", "adj", "water-bearing");
+    const value = input("BARTUJË", [target, predicate, noun]);
+    const expansion = "bart (“to carry”) + ujë (“water”)";
+    const fact = {
+      language: "Albanian", languageCode: "sq", form: target.form, partOfSpeech: target.partOfSpeech,
+      sourceRecordId: target.recordId, entryLocator: target.locator,
+      sourceSnapshot: { sourceFamilyId: ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1, sha256: ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1 },
+      senses: [{ senseId: target.senseId, glosses: [target.gloss] }],
+      etymologyText: "From " + expansion + ".",
+      etymologyLinks: [predicate, noun].map(({ form }) => ({ sourceForm: form, reference: form + "#Albanian" })),
+      etymologyTemplates: [{ name: "af", args: { "1": "sq", "2": "bart", "3": "ujë", t1: "to carry", t2: "water" }, expansion }],
+    };
+    const context = (record = fact) => buildAlbanianWholeWordContextV0_1({
+      inputForm: value.word, facts: [record], albaNetTargets: [],
+    });
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const compose = (candidate = value, record = fact) =>
+      buildIntegratedFunctionalReasoningV0_1(candidate, recursive, { wholeWordContext: context(record) });
+
+    test("joins independently attested senses without a verb target or comparison frame", () => {
+      const result = compose();
+      expect(result.connections).toHaveLength(1);
+      expect(result.connections[0]).toMatchObject({
+        operation: "PREDICATE_ARGUMENT_COMPOSITION", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+        functionalBridgeStatus: "UNRESOLVED", interaction: "to carry water", changedState: null,
+        target: exactSourceReference(target),
+        components: [
+          { span: { surface: "BART", start: 0, end: 4 }, sourceReference: exactSourceReference(predicate) },
+          { span: { surface: "UJË", start: 4, end: 7 }, role: "possible object", sourceReference: exactSourceReference(noun) },
+        ],
+      });
+      expect(compose({ ...value, sourceSenses: [...value.sourceSenses].reverse() })).toEqual(result);
+      expect(buildIntegratedFunctionalReasoningV0_1(value, recursive, {}).connections).toEqual([]);
+    });
+
+    test("rejects missing, incompatible or ambiguous senses and invalid span bindings", () => {
+      const variants = [
+        [target, predicate], [target, noun],
+        [target, { ...predicate, partOfSpeech: "pron", gloss: "some" }, noun],
+        [target, predicate, { ...noun, gloss: "favour" }],
+        [target, { ...predicate, gloss: "to open" }, noun],
+        [target, predicate, noun, sourceSense("ujë", "noun", "water", 1)],
+        [target, predicate, noun, sourceSense("bart", "verb", "to carry", 1)],
+      ];
+      for (const sourceSenses of variants) expect(compose({ ...value, sourceSenses }).connections).toEqual([]);
+      for (const start of [3, 5]) {
+        const spans = value.spans.map((span) => span.surface === "UJË" ? { ...span, start } : span);
+        expect(compose({ ...value, spans }).connections).toEqual([]);
+      }
+      const overlap = sourceSense("bartu", "verb", "to carry");
+      const overlapping = input(value.word, [target, overlap, noun]);
+      const altered = "bartu (“to carry”) + ujë (“water”)";
+      expect(compose(overlapping, {
+        ...fact, etymologyText: "From " + altered + ".",
+        etymologyLinks: [{ sourceForm: "bartu", reference: "bartu#Albanian" }, fact.etymologyLinks[1]!],
+        etymologyTemplates: [{ name: "af", args: { ...fact.etymologyTemplates[0]!.args, "2": "bartu" }, expansion: altered }],
+      }).connections).toEqual([]);
+    });
+
+    test("requires target ownership, an unambiguous annotation and the documented order", () => {
+      const template = fact.etymologyTemplates[0]!;
+      for (const record of [
+        { ...fact, senses: [{ senseId: "other", glosses: [target.gloss] }] },
+        { ...fact, etymologyTemplates: [template, template] },
+        { ...fact, etymologyTemplates: [{ ...template, name: "coin" }] },
+        { ...fact, etymologyTemplates: [{ ...template, args: { ...template.args, t2: "favour" } }] },
+        { ...fact, etymologyTemplates: [{ ...template, args: { ...template.args, "2": "ujë", "3": "bart" } }] },
+        { ...fact, etymologyLinks: [] },
+      ]) expect(compose(value, record).connections).toEqual([]);
+    });
   });
 
   test.each([

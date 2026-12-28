@@ -3926,6 +3926,7 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
           const recursiveResult = safeRecursive.result as unknown as Parameters<typeof buildIntegratedFunctionalReasoningV0_1>[1];
           const frames = predicateFramesSchemaV0_1.safeParse(isRecord(recursiveOptional) ? recursiveOptional.predicateFrames : undefined);
           const expected = buildIntegratedFunctionalReasoningV0_1(parsed.data, recursiveResult, {
+            wholeWordContext,
             predicateFrames: frames.success ? frames.data : undefined,
             partialComponentRecords: isRecord(recursiveOptional) ? recursiveOptional.partialComponentRecords : undefined,
             linkedActivityEvidence: isRecord(recursiveOptional) ? recursiveOptional.linkedActivityEvidence : undefined,
@@ -3950,6 +3951,45 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
             const matches = (model: unknown, incoming: unknown) =>
               JSON.stringify(model) === JSON.stringify(incoming) ||
               JSON.stringify(projectNeutralInterpretationNodeV2(model)) === JSON.stringify(incoming);
+            // These rows depend on the replayed target annotation. Keep the
+            // existing legacy comparison intact even if that evidence is absent.
+            const annotatedUnit = (row: unknown) => isRecord(row) &&
+              (row.role === "annotated predicate" || row.role === "possible object" ||
+                (typeof row.evidenceReference === "string" && row.evidenceReference.includes("#etymology_templates[")));
+            // Isolation can recognize a damaged operation from the paired
+            // component evidence. Acceptance still requires exact replay.
+            const annotatedConnection = (row: unknown) => {
+              if (!isRecord(row) || !Array.isArray(row.components)) return false;
+              if (row.operation === "PREDICATE_ARGUMENT_COMPOSITION") {
+                return row.functionalBridgeStatus === "UNRESOLVED" || row.components.some(annotatedUnit);
+              }
+              const [predicate, argument] = row.components;
+              if (row.components.length !== 2 || !isRecord(predicate) || !isRecord(argument) ||
+                !isRecord(row.target) || typeof row.target.locator !== "string") return false;
+              const citation = predicate.evidenceReference;
+              return predicate.role === "annotated predicate" && argument.role === "possible object" &&
+                typeof citation === "string" && citation === argument.evidenceReference &&
+                citation.startsWith(row.target.locator + "#etymology_templates[") && /\[\d+\]$/u.test(citation);
+            };
+            const { connections: suppliedConnections, smallerUnitInvestigations: suppliedUnits } = suppliedLegacy;
+            const optionalRows = Array.isArray(suppliedConnections) && Array.isArray(suppliedUnits) &&
+              suppliedConnections.length <= 24 && suppliedUnits.length <= 48 &&
+              (suppliedConnections.some(annotatedConnection) || suppliedUnits.some(annotatedUnit));
+            const legacyConnections = expectedLegacy.connections.filter((row) => !annotatedConnection(row));
+            const legacyUnits = expectedLegacy.smallerUnitInvestigations.filter((row) => !annotatedUnit(row));
+            const legacy = {
+              ...expectedLegacy, connections: legacyConnections, smallerUnitInvestigations: legacyUnits,
+              reasonCodes: legacyConnections.length ? [] : ["NO_EXACT_OPERATION_TO_RECURSIVE_SENSE_CONNECTION"],
+              status: legacyConnections.length || legacyUnits.length ? "SUPPORTED" : "NULL",
+            };
+            const withoutAnnotated = optionalRows ? {
+              ...suppliedLegacy, status: legacy.status, reasonCodes: legacy.reasonCodes,
+              connections: suppliedConnections.filter((row: unknown) => !annotatedConnection(row)),
+              smallerUnitInvestigations: suppliedUnits.filter((row: unknown) => !annotatedUnit(row)),
+            } : suppliedLegacy;
+            const validOptional = optionalRows &&
+              matches({ ...expectedLegacy, status: "SUPPORTED" }, suppliedLegacy);
+            const localFallback = !validOptional && matches(legacy, withoutAnnotated);
             // Accept both legacy payload status (which could not count partials)
             // and the corrected status emitted with the optional partial rows.
             const statusFromSuppliedPartials = Array.isArray(suppliedPartials) && suppliedPartials.length > 0 &&
@@ -3962,17 +4002,20 @@ function isolateOptionalFunctionalDiscoveries(raw: unknown): unknown {
                 status: suppliedLegacy.status, reasonCodes: suppliedLegacy.reasonCodes,
                 connections: suppliedLegacy.connections, smallerUnitInvestigations: suppliedLegacy.smallerUnitInvestigations,
               }, suppliedLegacy);
-            if (recoverIntegrated || matches(expectedLegacyWithoutPartials, suppliedLegacy) ||
+            if (localFallback || recoverIntegrated || matches(expectedLegacyWithoutPartials, suppliedLegacy) ||
               matches(expectedLegacy, suppliedLegacy) || statusFromSuppliedPartials) {
               // Keep only supplied rows that can be rederived from the evidence
               // surviving replay, including legacy rows when the core was recovered.
               const retainedRows = <T,>(expectedRows: readonly T[], suppliedRows: unknown): T[] =>
                 Array.isArray(suppliedRows) ? expectedRows.filter((row) =>
                   suppliedRows.some((supplied) => matches(row, supplied))) : [];
-              const connections = recoverIntegrated
-                ? retainedRows(expectedLegacy.connections, suppliedLegacy.connections) : expectedLegacy.connections;
-              const smallerUnitInvestigations = recoverIntegrated
-                ? retainedRows(expectedLegacy.smallerUnitInvestigations, suppliedLegacy.smallerUnitInvestigations)
+              // Ordinary recovery may retain independent rows, but an optional
+              // connection and its units must pass the full comparison together.
+              const connections = localFallback ? legacyConnections : recoverIntegrated
+                ? retainedRows(validOptional ? expectedLegacy.connections : legacyConnections, suppliedLegacy.connections)
+                : expectedLegacy.connections;
+              const smallerUnitInvestigations = localFallback ? legacyUnits : recoverIntegrated
+                ? retainedRows(validOptional ? expectedLegacy.smallerUnitInvestigations : legacyUnits, suppliedLegacy.smallerUnitInvestigations)
                 : expectedLegacy.smallerUnitInvestigations;
               const retainedPartials = Array.isArray(suppliedPartials) && suppliedPartials.length <= 24
                 ? retainedRows(expectedPartials ?? [], suppliedPartials) : [];

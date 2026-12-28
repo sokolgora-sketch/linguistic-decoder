@@ -2862,6 +2862,7 @@ export function investigateRecursiveVoicesV0_1(
 }
 
 type IntegratedOperationBundleV0_1 = Readonly<{
+  wholeWordContext?: AlbanianWholeWordContextV0_1;
   readDerivativeDescriptor?: ReadDerivativeDescriptor;
   predicateFrames?: readonly GeneralizedSourceSenseV0_1[];
   generalized?: unknown;
@@ -3006,6 +3007,107 @@ export const predicateFramesSchemaV0_1 = z.array(generalizedSourceSenseSchemaV0_
 // A comparison definition can distinguish what an action acts on or uses.
 // Bind the initial affirmative clause only: a second disjunct may describe
 // an entirely different way to perform the same whole-word action.
+// A target's annotations can narrow the lexical readings without asserting
+// that the second unit is the grammatical object of the first.
+function annotatedPredicateMatches(gloss: string, annotation: string, lemma: string, isAlternative: boolean) {
+  if (!/^to [a-z]+$/u.test(annotation)) return false;
+  if (!isAlternative) return generalizedComparisonLemmasV0_1(gloss).includes(annotation.slice(3));
+  const [inflection, ...readings] = gloss.split(";");
+  if (!inflection?.endsWith(" of " + lemma) || readings.length !== 1) return false;
+  // Only explicit alternatives of the inflected verb count, not words in
+  // the grammatical description or incidental mentions in examples.
+  const clauses = readings[0]!.trim().split(/,\s*/u);
+  const verb = annotation.slice(3);
+  return clauses.every((clause) => {
+    const match = /^“[a-z/]+ ([a-z]+(?:\/[a-z]+)*)”$/u.exec(clause);
+    return match?.[1]?.split("/").some((form) => form === verb || form === verb + "s");
+  });
+}
+
+function annotatedPredicateComposition(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  context: AlbanianWholeWordContextV0_1 | undefined,
+): IntegratedConnectionDraftV0_1 | undefined {
+  if (!context || context.inputForm !== input.word || context.entries.length !== 1) return;
+  const owner = context.entries[0]!;
+  const history = owner.etymology;
+  if (!history || normalized(owner.headword) !== normalized(input.word) ||
+    !validKaikkiRecordReference(owner.headword, owner.recordId, owner.locator)) return;
+  const targets = context.senses.map(({ evidence }) => evidence).filter((sense) =>
+    sense.family === "Kaikki" && sense.recordId === owner.recordId);
+  if (targets.length !== 1) return;
+  const sense = targets[0]!;
+  if (!sense.senseId || sense.definitions.length !== 1 || sense.partOfSpeech !== owner.partOfSpeech) return;
+  const target = uniqueIndexedOperationSense(input, {
+    form: owner.headword, sourceRecordId: owner.recordId, entryLocator: owner.locator,
+  }, sense.senseId, sense.senseOrdinal, 0, sense.definitions[0]!);
+  if (!target || target.partOfSpeech !== owner.partOfSpeech || sense.form !== owner.headword ||
+    sense.locator !== owner.locator) return;
+
+  const templates = history.templates.filter(({ name }) => name === "af");
+  if (templates.length !== 1) return;
+  const template = templates[0]!;
+  const { args } = template;
+  const lemma = args["2"];
+  const written = args.alt1 ?? lemma;
+  const noun = args["3"];
+  const suffix = args["4"];
+  const action = args.t1;
+  const object = args.t2;
+  if (args["1"] !== "sq" || !lemma || !written || !noun || !action || !object ||
+    Object.keys(args).some((key) => !["1", "2", "3", "4", "alt1", "t1", "t2"].includes(key)) ||
+    (suffix !== undefined && !/^-[\p{L}\p{M}]+$/u.test(suffix))) return;
+  const expansion = written + " (“" + action + "”) + " + noun + " (“" + object + "”)" +
+    (suffix ? " + " + suffix : "");
+  if (template.expansion !== expansion || !history.text?.includes("From " + expansion + ".")) return;
+  const linked = (form: string, base: string) => {
+    const links = history.links.filter((link) => link.sourceForm === form);
+    return links.length === 1 && links[0]!.reference === base + "#Albanian";
+  };
+  if (!linked(written, lemma) || !linked(noun, noun) || (suffix && !linked(suffix, suffix))) return;
+
+  const predicateSpan = sourceSpan(input, written);
+  const nounSpan = sourceSpan(input, noun);
+  if (!predicateSpan || !nounSpan || predicateSpan.start !== 0 ||
+    predicateSpan.end !== nounSpan.start || nounSpan.end <= nounSpan.start) return;
+  const points = Array.from(input.word.normalize("NFC"));
+  const ending = suffix ? sourceSpan(input, suffix.slice(1)) : null;
+  if (suffix && (!ending || ending.start < nounSpan.end || ending.end !== points.length)) return;
+  const gap = points.slice(nounSpan.end, ending?.start ?? points.length).join("");
+  const unresolved = [gap, ending?.surface].filter(Boolean);
+
+  const sources = input.sourceSenses.filter((source) =>
+    source.family === "Kaikki" && source.senseId && validReference(source));
+  const predicates = sources.filter((source) => source.form === written && source.partOfSpeech === "verb" &&
+    annotatedPredicateMatches(source.gloss, action, lemma, written !== lemma));
+  const nouns = sources.filter((source) => source.form === noun && source.partOfSpeech === "noun" &&
+    source.gloss === object);
+  if (predicates.length !== 1 || nouns.length !== 1) return;
+  const predicate = predicates[0]!;
+  const argument = nouns[0]!;
+  const evidenceReference = owner.locator + "#etymology_templates[" + history.templates.indexOf(template) + "]";
+  const interaction = action + " " + object;
+  const explanation = predicateSpan.surface + " can mean “" + action + "” and " + nounSpan.surface +
+    " means “" + object + ".” Together they may express “" + interaction + "”, a possible motivation for the “" +
+    target.gloss + "” reading of " + input.word + ". “" + object + "” is a possible object of the action. " +
+    "The actor remains unresolved." + (unresolved.length ?
+      " The contributions of " + unresolved.join(" and ") + " remain unresolved." : "");
+  return {
+    operation: "PREDICATE_ARGUMENT_COMPOSITION", functionalBridgeStatus: "UNRESOLVED", target,
+    components: [
+      { span: predicateSpan, role: "annotated predicate", sourceForm: predicate.form,
+        sourceMeaning: predicate.gloss, sourceReference: exactSourceReference(predicate),
+        contributionHypothesis: action, evidenceReference },
+      { span: nounSpan, role: "possible object", sourceForm: argument.form,
+        sourceMeaning: argument.gloss, sourceReference: exactSourceReference(argument),
+        contributionHypothesis: "may be what the predicate concerns", evidenceReference },
+    ],
+    action, interaction, changedState: null, operationExplanation: explanation,
+    alternatives: ["Kaikki reports the component meanings in “" + expansion + "” (" + evidenceReference +
+      "). Their functional interaction is an exploratory hypothesis."],
+  };
+}
+
 function predicateCompositions(input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
   recursive: RecursiveFunctionalEmbryoDiscoveryV0_1, frames: readonly GeneralizedSourceSenseV0_1[]) {
   const drafts: IntegratedConnectionDraftV0_1[] = [];
@@ -5258,6 +5360,8 @@ export function buildIntegratedFunctionalReasoningV0_1(
 
   const frames = predicateFramesSchemaV0_1.safeParse(operations.predicateFrames);
   if (frames.success) predicateCompositions(input, recursive, frames.data).forEach(addDraft);
+  const localPredicate = annotatedPredicateComposition(input, operations.wholeWordContext);
+  if (localPredicate) addDraft(localPredicate);
 
   if (operations.nativeDomainToAgent !== undefined) {
     const parsed = nativeDomainToAgentReadingSchemaV0_1.safeParse(operations.nativeDomainToAgent);

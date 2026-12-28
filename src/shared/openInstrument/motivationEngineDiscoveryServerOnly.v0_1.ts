@@ -5031,6 +5031,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         voiceInvestigationsTruncated: voiceInvestigation.truncated };
       const integrated = buildIntegratedReasoningWithDerivativeEvidence(
         contextualRecursive.input, contextualResult, {
+          wholeWordContext,
           generalized: generalizedDiscovery,
           nativeSeparativeEventToState,
           nativeSeparativeEventToStateInput,
@@ -5299,6 +5300,7 @@ async function buildAlbanianLexicalReadingV0_1(input: Readonly<{
         : [];
       const integrated = buildIntegratedReasoningWithDerivativeEvidence(
         contextualRecursive.input, voiceResult, {
+          wholeWordContext,
           predicateFrames,
           generalized: generalizedDiscovery,
           independentComposition: independentFunctionalComposition ?? undefined,
