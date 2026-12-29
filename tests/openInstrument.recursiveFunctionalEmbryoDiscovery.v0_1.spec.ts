@@ -410,6 +410,27 @@ describe("recursive functional embryo discovery v0.1", () => {
       expect(buildIntegratedFunctionalReasoningV0_1(value, recursive, {}).connections).toEqual([]);
     });
 
+    test.each([
+      "to carry (a tune)", "to carry (a tune), to sing", "to sing; carry (a tune)",
+      "to carry (a tune, a melody); to sing", "to sing (a tune; to carry)", "to carry (a tune).",
+    ])("keeps a restricted predicate out of the interaction and its units: %s", (gloss) => {
+      const result = compose({ ...value, sourceSenses: [target, { ...predicate, gloss }, noun] });
+      expect(result.connections).toEqual([]);
+      expect(result.smallerUnitInvestigations).toEqual([]);
+    });
+
+    test("selects the unrestricted alternative without broadening a competing sense", () => {
+      const restricted = sourceSense("bart", "verb", "to carry (a tune)", 1);
+      const unrestricted = sourceSense("bart", "verb", "to sing (a tune); to carry", 2);
+      const result = compose({ ...value, sourceSenses: [target, restricted, unrestricted, noun] });
+      expect(result.connections).toHaveLength(1);
+      expect(result.connections[0]?.components[0]?.sourceReference).toEqual(exactSourceReference(unrestricted));
+      expect(result.connections[0]?.interaction).toBe("to carry water");
+      expect(result.smallerUnitInvestigations).toHaveLength(2);
+      expect(compose({ ...value, sourceSenses: [target, restricted, unrestricted, predicate, noun] })
+        .connections).toEqual([]);
+    });
+
     test("rejects missing, incompatible or ambiguous senses and invalid span bindings", () => {
       const variants = [
         [target, predicate], [target, noun],

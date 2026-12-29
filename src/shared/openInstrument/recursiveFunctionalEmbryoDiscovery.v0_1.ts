@@ -3011,7 +3011,27 @@ export const predicateFramesSchemaV0_1 = z.array(generalizedSourceSenseSchemaV0_
 // that the second unit is the grammatical object of the first.
 function annotatedPredicateMatches(gloss: string, annotation: string, lemma: string, isAlternative: boolean) {
   if (!/^to [a-z]+$/u.test(annotation)) return false;
-  if (!isAlternative) return generalizedComparisonLemmasV0_1(gloss).includes(annotation.slice(3));
+  if (!isAlternative) {
+    // Compare complete alternatives. A restriction belongs to its gloss,
+    // including any commas or semicolons inside the parentheses.
+    let depth = 0;
+    let start = 0;
+    const alternatives: string[] = [];
+    for (let index = 0; index < gloss.length; index++) {
+      const character = gloss[index];
+      if (character === "(") depth++;
+      if (character === ")") depth--;
+      if (depth < 0) return false;
+      if (depth === 0 && (character === "," || character === ";")) {
+        alternatives.push(gloss.slice(start, index));
+        start = index + 1;
+      }
+    }
+    if (depth !== 0) return false;
+    alternatives.push(gloss.slice(start));
+    return alternatives.some((part) =>
+      part.trim().toLowerCase().replace(/^to /u, "") === annotation.slice(3));
+  }
   const [inflection, ...readings] = gloss.split(";");
   if (!inflection?.endsWith(" of " + lemma) || readings.length !== 1) return false;
   // Only explicit alternatives of the inflected verb count, not words in
