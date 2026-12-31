@@ -3,10 +3,33 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { adaptAnalysisToTelemetryVM } from "@/ui/instrument/contractAdapter";
 import { InstrumentPanel } from "@/ui/instrument/InstrumentPanel";
 import { POST } from "@/app/api/analyze-v2/route";
+import * as oewn from "@/shared/openInstrument/oewnAgentFramesServerOnly.v0_1";
+import * as english from "@/shared/openInstrument/englishKaikkiServerOnlyExactIndexProvider.v0_1";
 import { projectNeutralInterpretationNodeV2 } from "@/shared/analyzeWordResult.v2.contract";
 import {
   exactSourceReference, hasUnresolvedContributionBaseV0_1, buildRecursiveFunctionalEmbryoDiscoveryV0_1, buildIntegratedFunctionalReasoningV0_1, investigateRecursiveVoicesV0_1, MIXED_SOURCE_RECURSIVE_REASONING_POLICY,
 } from "@/shared/openInstrument/recursiveFunctionalEmbryoDiscovery.v0_1";
+
+jest.mock("@/shared/openInstrument/oewnAgentFramesServerOnly.v0_1", () => {
+  const original = jest.requireActual<typeof oewn>("@/shared/openInstrument/oewnAgentFramesServerOnly.v0_1");
+  return { ...original, lookupOewnDefinitionComparisonsServerOnlyV0_1: jest.fn(original.lookupOewnDefinitionComparisonsServerOnlyV0_1) };
+});
+
+jest.mock("@/shared/openInstrument/englishKaikkiServerOnlyExactIndexProvider.v0_1", () => {
+  const original = jest.requireActual<typeof english>("@/shared/openInstrument/englishKaikkiServerOnlyExactIndexProvider.v0_1");
+  return {
+    ...original,
+    createEnglishKaikkiServerOnlyExactIndexProviderV0_1: jest.fn(async () => {
+      const provider = await original.createEnglishKaikkiServerOnlyExactIndexProviderV0_1();
+      return { ...provider, queryWithMetrics: jest.fn(provider.queryWithMetrics) };
+    }),
+  };
+});
+
+async function englishReads() {
+  const factory = jest.mocked(english.createEnglishKaikkiServerOnlyExactIndexProviderV0_1);
+  return jest.mocked((await factory.mock.results[0]!.value).queryWithMetrics);
+}
 
 const pinnedSource = process.env.OPEN_INSTRUMENT_ALBANIAN_LEXICAL_SOURCE_PATH;
 const pinnedTest = pinnedSource ? test : test.skip;
@@ -711,6 +734,235 @@ pinnedTest("investigates attachment from a form pointer while keeping the joint-
 const integratedReplay = (payload: Awaited<ReturnType<typeof analyzeNative>>) =>
   adaptAnalysisToTelemetryVM(payload).motivationDiscoveryV0_2?.value?.albanianLexicalReading
     ?.recursiveFunctionalEmbryoDiscovery?.result.integratedFunctionalReasoning;
+
+pinnedTest("HUNDË compares a possible shape without resolving the expansion or transferring tapering", async () => {
+  const payload = await analyzeNative("HUNDË");
+  const reads = await englishReads();
+  expect(reads.mock.calls.filter(([word]) => word === "foot rests" || word === "foot rest"))
+    .toEqual([["foot rests"], ["foot rest"]]);
+  expect(english.createEnglishKaikkiServerOnlyExactIndexProviderV0_1).toHaveBeenCalledTimes(1);
+  const reading = payload.motivationDiscoveryV0_2.albanianLexicalReading;
+  const recursive = reading.recursiveFunctionalEmbryoDiscovery;
+  const integrated = recursive.result.integratedFunctionalReasoning;
+  expect(payload.automaticFunctionalProposalV0_1.status).toBe("skipped_disabled");
+  expect(recursive.result.alternatives).toHaveLength(12);
+  expect(integrated).toMatchObject({ status: "SUPPORTED", connections: [], smallerUnitInvestigations: [] });
+  expect(integrated.partialInvestigations).toHaveLength(1);
+  const row = integrated.partialInvestigations[0];
+  const definition = "one of two stout poles with foot rests in the middle; used for walking high above the ground";
+  const comparison = {
+    family: "OEWN", form: "stilt", partOfSpeech: "noun", recordId: "04327075-n",
+    locator: "oewn:2025:04327075-n#stilt%1:06:00::", senseId: "stilt%1:06:00::",
+    senseOrdinal: 1, glossOrdinal: 0, gloss: definition,
+  };
+  const base = {
+    senseId: "en-hu-sq-noun-FYwW4URC", senseOrdinal: 2, glossOrdinal: 0, gloss: "pole, stilt",
+    recordId: "kaikki-albanian-jsonl:word=hu:ordinal=0", locator: "jsonl://word/hu/match/0",
+  };
+  const target = {
+    senseId: "en-hundë-sq-noun-UxMEKJY3", senseOrdinal: 1, glossOrdinal: 0,
+    gloss: "tapered protrusion; ship's prow, promontory",
+    recordId: "kaikki-albanian-jsonl:word=hund%C3%AB:ordinal=0", locator: "jsonl://word/hund%C3%AB/match/0",
+  };
+  const evidence = recursive.input.propertyComparisons;
+  expect(evidence).toHaveLength(1);
+  expect(evidence[0]).toMatchObject({
+    base, span: { surface: "HU", start: 0, end: 2 },
+    archiveSha256: "7d749f6e2c39e6970e4997839dcf6e42fd281f3c2fae0171d2192bae8cfa4b51",
+    lookups: [{ lemma: "pole", capped: true }, { lemma: "stilt", capped: false }],
+  });
+  const [pole, stilt] = evidence[0].lookups;
+  expect(pole.senses).toHaveLength(8);
+  expect(stilt.senses).toHaveLength(4);
+  expect(stilt.senses[1]).toEqual(comparison);
+  expect(stilt.senses[0].senseId).toBe("stilt%1:06:01::");
+  const features = evidence[0].referenceFeatures;
+  expect(features).toHaveLength(1);
+  const feature = features[0];
+  expect(feature).toMatchObject({
+    comparison, phrase: { text: "foot rests", start: 28, end: 38 },
+    surface: [{
+      word: "foot rests", recordOrdinal: 673649,
+      recordSha256: "b6850930fd9aa9ef5e0f2248be7ed9a6a64c29a78f7a8e8424f2cd60ab1f9b86",
+      senses: [{ sourceSenseId: "en-foot_rests-en-noun-25WN81sU", glosses: ["plural of foot rest"], tags: ["form-of", "plural"] }],
+    }],
+    lemma: [{
+      word: "foot rest", recordOrdinal: 474787,
+      recordSha256: "f2066cce49e83d73539c6c59914be965b1a43cfe4c0d211fd696e4eae6fbeb29",
+      senses: [
+        { sourceSenseId: "en-foot_rest-en-noun-O8aPA1lQ",
+          glosses: ["A horizontal bar fixed on the bottom of a chair to provide support for the feet."] },
+        { sourceSenseId: "en-foot_rest-en-noun-2D1emENv", glosses: ["A support on which to rest the feet."] },
+      ],
+    }],
+  });
+  expect(row.sharedProperty.grounding.feature).toEqual({
+    ...feature, support: {
+      sense: feature.lemma[0].senses[1], locator: feature.lemma[0].entryLocator,
+      role: { action: "rest the feet", use: "walking high above the ground" },
+    },
+  });
+  expect(row).toMatchObject({
+    operation: "SHARED_FUNCTIONAL_PROPERTY", claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS",
+    changedState: null, wholeWordStatus: "UNRESOLVED",
+    components: [{ sourceReference: base, span: { surface: "HU", start: 0, end: 2 } }],
+    unresolvedComponents: [{ span: { surface: "NDË", start: 2, end: 5 }, meaning: null }],
+    sharedProperty: {
+      target, targetSpan: { surface: "HUNDË", start: 0, end: 5 }, propertyClause: "tapered protrusion",
+      annotation: { text: "(“take, pole”) (modern hu)", reference: target.locator + "#etymology_text" },
+      comparison: { expansion: "Norwegian skut (“projection, overhang”)", reference: target.locator + "#etymology_templates[3]" },
+      grounding: {
+        comparison, archiveSha256: evidence[0].archiveSha256, lookupCapped: false,
+        object: { text: "stout poles", start: 11, end: 22 },
+        referencePoint: { text: "foot rests", start: 28, end: 38 },
+        location: { text: "in the middle", start: 39, end: 52 },
+        inference: "EXTENSION_BEYOND_INTERMEDIATE_POINT",
+      },
+    },
+  });
+  expect(row.components[0].contributionHypothesis).not.toMatch(/taper|skut/u);
+  expect(recursive.result.alternatives).toContainEqual(expect.objectContaining({
+    status: "PARTIAL_CHAIN", steps: [expect.objectContaining({
+      baseSense: expect.objectContaining(base), expandedSense: expect.objectContaining(target),
+      senseRelationshipStatus: "UNRESOLVED", addedComponents: [expect.objectContaining({
+        sourceMeanings: [expect.objectContaining({ senseId: "en-ndë-sq-prep-WClnU00P", gloss: "in" })],
+        contributionHypothesis: null, independentMeaning: null,
+      })],
+    })],
+  }));
+  expect(integratedReplay(payload)).toEqual(integrated);
+  const html = renderToStaticMarkup(createElement(InstrumentPanel, { vm: adaptAnalysisToTelemetryVM(payload) }));
+  expect(html).toContain(definition);
+  expect(html).toContain(comparison.locator);
+  expect(html).toContain(feature.lemma[0].entryLocator);
+  expect(html).toContain("A support on which to rest the feet.");
+  expect(html).toContain("Could extension beyond the foot rests help explain");
+  expect(html).toContain("On this reading, the pole extends beyond the foot rests.");
+  expect(html).toContain("“tapered” is reported only for HUNDË");
+  expect(html).toContain("Unresolved spans: “NDË” [2, 5)");
+  expect(html).toContain(base.senseId);
+  expect(html).toContain(target.senseId);
+
+  const altered = (change: (value: typeof reading, partial: typeof row) => void) => {
+    const copy = JSON.parse(JSON.stringify(payload));
+    const value = copy.motivationDiscoveryV0_2.albanianLexicalReading;
+    change(value, value.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning.partialInvestigations[0]);
+    const replay = adaptAnalysisToTelemetryVM(copy).motivationDiscoveryV0_2?.value?.albanianLexicalReading
+      ?.recursiveFunctionalEmbryoDiscovery?.result;
+    expect(replay?.alternatives).toEqual(recursive.result.alternatives);
+    expect(replay?.integratedFunctionalReasoning).toMatchObject({ status: "NULL", connections: [], smallerUnitInvestigations: [] });
+    expect(replay?.integratedFunctionalReasoning?.partialInvestigations).toBeUndefined();
+  };
+  for (const ordinal of [0, 2]) altered((value, partial) => {
+    partial.sharedProperty.target = value.recursiveFunctionalEmbryoDiscovery.input.sourceSenses[ordinal];
+  });
+  for (const ordinal of [4, 5, 7]) altered((value, partial) => {
+    partial.components[0].sourceReference = value.recursiveFunctionalEmbryoDiscovery.input.sourceSenses[ordinal];
+  });
+  altered((_, partial) => { partial.components[0].span.end = 3; });
+  altered((_, partial) => { partial.sharedProperty.propertyClause = "protrusion"; });
+  for (const change of [
+    (item: typeof feature) => { item.lemma[0].senses.pop(); },
+    (item: typeof feature) => { item.surface = []; },
+    (item: typeof feature) => { delete item.lemma; },
+    (item: typeof feature) => { item.surface[0].senses[0].tags = ["plural"]; },
+    (item: typeof feature) => { item.surface[0].senses[0].glosses = ["plural of rest"]; },
+    (item: typeof feature) => { item.lemma[0].word = "rest"; },
+    (item: typeof feature) => { item.lemma[0].senses[1].senseId = "other"; },
+    (item: typeof feature) => { item.lemma[0].recordSha256 = "0".repeat(64); },
+    (item: typeof feature) => { item.comparison.senseId = "other"; },
+    (item: typeof feature) => { item.phrase.start++; },
+  ]) altered((value) => { change(value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons[0].referenceFeatures[0]); });
+  altered((value) => { delete value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons[0].referenceFeatures; });
+  altered((_, partial) => { partial.sharedProperty.grounding.feature.support.sense = feature.lemma[0].senses[0]; });
+  altered((value, partial) => {
+    const supplied = value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons[0].referenceFeatures[0];
+    const chair = supplied.lemma[0].senses[0];
+    supplied.lemma[0].senses = [chair];
+    partial.sharedProperty.grounding.feature = { ...supplied, support: {
+      ...partial.sharedProperty.grounding.feature.support, sense: chair,
+    } };
+    partial.interaction = partial.interaction.replace("A support on which to rest the feet.", chair.glosses[0]);
+  });
+  altered((_, partial) => { partial.sharedProperty.grounding.location.end--; });
+  altered((_, partial) => { partial.sharedProperty.grounding.comparison.locator = "unowned"; });
+  altered((value) => { delete value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons; });
+  for (const change of [
+    (bundle: typeof evidence[0]) => { bundle.archiveSha256 = "wrong"; },
+    (bundle: typeof evidence[0]) => { bundle.lookups[1].senses[1].senseId = "stilt%1:06:01::"; },
+    (bundle: typeof evidence[0]) => { bundle.lookups[1].senses[1].gloss = "a long pole"; },
+    (bundle: typeof evidence[0]) => { bundle.lookups[1].senses[1].locator = "changed"; },
+    (bundle: typeof evidence[0]) => { bundle.lookups[1].capped = true; },
+    (bundle: typeof evidence[0]) => { bundle.lookups[1].senses = []; },
+  ]) altered((value) => { change(value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons[0]); });
+  altered((value, partial) => {
+    const bundle = value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons[0];
+    bundle.lookups[1].senses[1].gloss = "a long pole without a foot rest";
+    partial.sharedProperty.grounding.comparison.gloss = bundle.lookups[1].senses[1].gloss;
+    partial.interaction = partial.interaction.replace(definition, bundle.lookups[1].senses[1].gloss);
+  });
+  altered((_, partial) => { delete partial.sharedProperty.comparison; });
+  altered((_, partial) => { partial.sharedProperty.annotation.reference = "unowned"; });
+  altered((_, partial) => { partial.sharedProperty.relations[0].sourceLocator = "unowned"; });
+  altered((value, partial) => {
+    const history = value.wholeWordContext.entries[0].etymology;
+    history.text = history.text.replace("take, pole", "stake");
+    partial.sharedProperty.annotation.text = "(“stake”) (modern hu)";
+    partial.components[0].sourceReference = value.recursiveFunctionalEmbryoDiscovery.input.sourceSenses[5];
+    partial.components[0].sourceMeaning = "stake, picket";
+    partial.interaction = partial.interaction.replace("pole or stilt", "stake or picket");
+  });
+  altered((value) => {
+    const legacy = value.recursiveFunctionalEmbryoDiscovery.result.integratedFunctionalReasoning;
+    delete legacy.partialInvestigations;
+    delete value.recursiveFunctionalEmbryoDiscovery.input.propertyComparisons;
+    legacy.status = "NULL";
+  });
+
+  const control = await analyzeNative("NDARJE");
+  const expected = integratedReplay(control);
+  expect(expected?.connections).toHaveLength(3);
+  control.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery
+    .result.integratedFunctionalReasoning.partialInvestigations.push(row);
+  expect(integratedReplay(control)).toEqual(expected);
+}, 40_000);
+
+pinnedTest("unavailable English reference evidence removes only the dependent investigation", async () => {
+  const reads = await englishReads();
+  const original = reads.getMockImplementation()!;
+  reads.mockImplementation((word) => word === "foot rests"
+    ? Promise.reject(new Error("Reference lookup unavailable")) : original(word));
+  try {
+    const payload = await analyzeNative("HUNDË");
+    const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    expect(recursive.input.propertyComparisons[0].referenceFeatures).toBeUndefined();
+    expect(recursive.result.alternatives).toHaveLength(12);
+    expect(integratedReplay(payload)).toMatchObject({ status: "NULL" });
+    expect(integratedReplay(payload)?.partialInvestigations).toBeUndefined();
+  } finally {
+    reads.mockImplementation(original);
+  }
+}, 40_000);
+
+pinnedTest("unavailable comparative definitions leave the ordinary HUNDË discovery intact", async () => {
+  const lookup = jest.mocked(oewn.lookupOewnDefinitionComparisonsServerOnlyV0_1);
+  const original = lookup.getMockImplementation()!;
+  lookup.mockClear();
+  lookup.mockImplementation((lemmas, ...args) => lemmas.includes("pole") || lemmas.includes("stilt")
+    ? Promise.resolve({ senses: [], capped: false }) : original(lemmas, ...args));
+  try {
+    const payload = await analyzeNative("HUNDË");
+    const recursive = payload.motivationDiscoveryV0_2.albanianLexicalReading.recursiveFunctionalEmbryoDiscovery;
+    expect(lookup.mock.calls.filter(([lemmas]) => lemmas.includes("pole") || lemmas.includes("stilt"))
+      .map(([lemmas]) => lemmas)).toEqual([["pole"], ["stilt"]]);
+    expect(recursive.input.propertyComparisons).toBeUndefined();
+    expect(recursive.result.alternatives).toHaveLength(12);
+    expect(integratedReplay(payload)).toMatchObject({ status: "NULL" });
+    expect(integratedReplay(payload)?.partialInvestigations).toBeUndefined();
+  } finally {
+    lookup.mockImplementation(original);
+  }
+}, 40_000);
 
 pinnedTest("composes the target-annotated predicate and possible object in DONDERMJËS", async () => {
   const payload = await analyzeNative("DONDERMJËS");

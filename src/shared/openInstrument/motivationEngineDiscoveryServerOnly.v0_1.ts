@@ -38,7 +38,7 @@ import {
   type IndependentFunctionalCompositionV0_1,
 } from "./independentFunctionalComposition.v0_1";
 import {
-  buildNativeDomainToAgentV0_1,
+  buildNativeDomainToAgentV0_1, NATIVE_AGENT_OEWN_SHA256_V0_1,
   type NativeDomainToAgentSourceDerivedInputV0_1,
   type NativeDomainToAgentReadingV0_1,
 } from "./albanianNativeDomainToAgent.v0_1";
@@ -73,7 +73,8 @@ import {
   planRecursiveContributionUnitsV0_1,
   investigateContributions,
   recursiveRelatedFormSchemaV0_1,
-  planComparativeToolCitationV0_1,
+  planComparativeToolCitationV0_1, planSharedPropertyComparisonsV0_1,
+  planReferenceFeaturesV0_1, referenceFeatureLemmaV0_1, projectReferenceFeatureRecordsV0_1,
   recursiveFunctionalEmbryoDiscoveryInputSchemaV0_1,
   planRecursiveFunctionalEmbryoDiscoveryV0_1, nominateSourceLinkedShortFormV0_1, planShortFormShapeProbeV0_1,
   planComparativeActionEventProbesV0_1, projectComparativeActionEventSensesV0_1,
@@ -89,7 +90,7 @@ import {
   lookupOewnCognitiveStateFramesServerOnlyV0_1,
   lookupOewnCompositionComparisonsServerOnlyV0_1,
   lookupOewnAcquiredCausalRolesV0_1, lookupOewnDefinitionComparisonsServerOnlyV0_1, lookupOewnVerbFormsServerOnlyV0_1,
-  resolveOewnArchivePathServerOnlyV0_1,
+  resolveOewnArchivePathServerOnlyV0_1, OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1,
 } from "./oewnAgentFramesServerOnly.v0_1";
 import type { AnalyzeWordResultV1 } from "@/shared/analysisResult.v1";
 import {
@@ -4316,6 +4317,39 @@ export async function discoverTemplateNominations(
   return nominations;
 }
 
+// Isolate additional reads from the existing OEWN and written-unit budgets.
+// Only exact noun records participate. Keep all their senses and qualifiers.
+async function acquireReferenceFeatures(
+  bundles: NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["propertyComparisons"]>,
+) {
+  const nominations = bundles.map(planReferenceFeaturesV0_1);
+  const phrases = [...new Set(nominations.flat().map(({ form }) => form))].sort().slice(0, 2);
+  if (!phrases.length || !process.env.OPEN_INSTRUMENT_EXTERNAL_SOURCE_ROOT) return;
+  const provider = await getProductionProviderV0_1();
+  const read = async (form: string) => {
+    const lookup = await provider.queryWithMetrics(form).catch(() => undefined);
+    if (lookup?.result.status !== "MATCHES_FOUND" || !lookup.sourceRecords ||
+      lookup.sourceRecords.length !== lookup.metrics.sourceRecordsRecovered) return [];
+    const nouns = lookup.sourceRecords.filter((record) => record.pos === "noun" && record.word === form);
+    return projectReferenceFeatureRecordsV0_1(nouns).sort((a, b) => a.recordOrdinal - b.recordOrdinal);
+  };
+  const records = new Map<string, Awaited<ReturnType<typeof read>>>();
+  for (const phrase of phrases) records.set(phrase, await read(phrase));
+  const lemmas = [...new Set(phrases.flatMap((form) => referenceFeatureLemmaV0_1(records.get(form)!) ?? []))].sort();
+  for (const lemma of lemmas) if (!records.has(lemma)) records.set(lemma, await read(lemma));
+  for (const [i, bundle] of bundles.entries()) {
+    const features = nominations[i]!.flatMap(({ form, comparison, phrase }) => {
+      if (!phrases.includes(form)) return [];
+      const surface = records.get(form)!;
+      const link = referenceFeatureLemmaV0_1(surface);
+      const lemma = link ? records.get(link) : undefined;
+      if (!surface.length || (link && !lemma?.length)) return [];
+      return [{ comparison, phrase, surface, ...(lemma ? { lemma } : {}) }];
+    });
+    if (features.length) bundle.referenceFeatures = features;
+  }
+}
+
 async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
   wholeWordContext?: AlbanianWholeWordContextV0_1;
   word: string;
@@ -4642,17 +4676,43 @@ async function discoverRecursiveFunctionalEmbryoV0_1(input: Readonly<{
       .catch(() => ({ groups: familyComparisons, frames: agentFrames, limited: true }))
     : { groups: familyComparisons, frames: agentFrames, limited: false };
   const boundedInput = { ...recursiveInput, sourceLimitsReached: sourceLimitsReached || continuation.limited };
+  // Keep this optional lookup out of the discovery and continuation budgets.
+  // At most two ordered base senses, two alternatives each, one read per
+  // distinct lemma. The pinned provider retains up to eight senses per read.
+  const finish = async (core: RecursiveFunctionalEmbryoDiscoveryInputV0_1, result: RecursiveFunctionalEmbryoDiscoveryV0_1) => {
+    const probes = planSharedPropertyComparisonsV0_1(core, result, input.wholeWordContext);
+    const localArchive = process.env[OEWN_AGENT_ARCHIVE_PATH_ENV_V0_1];
+    const propertyComparisons: NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["propertyComparisons"]> = [];
+    if (localArchive && probes.length) {
+      const lemmas = [...new Set(probes.flatMap(({ lemmas }) => lemmas))].sort();
+      const lookups = await Promise.all(lemmas.map(async (lemma) => {
+        const { senses, capped } = await lookupOewnDefinitionComparisonsServerOnlyV0_1([lemma], localArchive)
+          .catch(() => ({ senses: [], capped: false }));
+        return { lemma, capped, senses };
+      }));
+      for (const { base, span, lemmas: alternatives } of probes) {
+        const readings = lookups.filter(({ lemma }) => alternatives.includes(lemma));
+        if (readings.some(({ senses }) => senses.length)) {
+          propertyComparisons.push({ base, span, archiveSha256: NATIVE_AGENT_OEWN_SHA256_V0_1, lookups: readings });
+        }
+      }
+    }
+    await acquireReferenceFeatures(propertyComparisons).catch(() => undefined);
+    return {
+      input: propertyComparisons.length ? { ...core, propertyComparisons } : core,
+      result, ...(relationalPointerEvidence ? { relationalPointerEvidence } : {}),
+    };
+  };
   if (continuation.groups.length) {
     const withComparisons = {
       ...boundedInput, familyComparisons: [...continuation.groups],
       ...(continuation.frames.length ? { agentFrames: continuation.frames } : {}),
     };
     const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(withComparisons);
-    if (result?.contributionInvestigations?.length) return { input: withComparisons, result,
-      ...(relationalPointerEvidence ? { relationalPointerEvidence } : {}) };
+    if (result?.contributionInvestigations?.length) return finish(withComparisons, result);
   }
   const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(boundedInput);
-  return result ? { input: boundedInput, result, ...(relationalPointerEvidence ? { relationalPointerEvidence } : {}) } : undefined;
+  return result ? finish(boundedInput, result) : undefined;
 }
 
 const MAX_GENERALIZED_INDEXED_BYTES_PER_FORM_V0_1 = 64 * 1024;

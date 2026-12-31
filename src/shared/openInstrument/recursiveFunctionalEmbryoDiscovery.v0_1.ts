@@ -39,7 +39,7 @@ import {
   nativeSeparativeEventToStateReadingSchemaV0_1,
   reviewedSeparativeEmbryosV0_1,
 } from "./nativeSeparativeEventToState.v0_1";
-import { matchDomainToAgentFramesV0_1, oewnAgentFrameSchemaV0_1,
+import { matchDomainToAgentFramesV0_1, oewnAgentFrameSchemaV0_1, NATIVE_AGENT_OEWN_SHA256_V0_1,
   type OewnAgentFrameV0_1 } from "./albanianNativeDomainToAgent.v0_1";
 
 const MAX_RECURSIVE_FORMS_V0_1 = 64;
@@ -359,7 +359,57 @@ const shortFormEvidenceSchema = z.object({
   comparisons: z.array(sourceReferenceSchema).max(16),
 }).strict();
 
+// Keep comparative readings outside the pool of written senses. Each nominated
+// base has two complete gloss alternatives and at most eight readings per lookup.
+// Keep the exact English records, including competing senses and raw qualifiers.
+const featureSenseSchema = z.object({
+  senseOrdinal: z.number().int().positive().max(16),
+  sourceSenseId: z.string().min(1).max(240),
+  senseId: z.string().min(1).max(640),
+  glosses: z.array(text).min(1).max(8),
+  raw_glosses: z.array(text).max(8).optional(),
+  tags: z.array(text).max(16).optional(),
+  raw_tags: z.array(text).max(16).optional(),
+}).strict();
+const featureRecordSchema = z.object({
+  sourceFamilyId: z.literal("open-instrument.wiktionary-kaikki-english-lexical-sense.v0_1"),
+  snapshotId: z.literal("open-instrument.wiktionary-kaikki-english-lexical-sense.snapshot.2026-10-03.v0_1"),
+  recordOrdinal: z.number().int().nonnegative(),
+  recordSha256: z.string().regex(/^[0-9a-f]{64}$/u),
+  sourceRecordId: z.string().max(320),
+  entryLocator: z.string().max(180),
+  word: text, queryForm: text, lang: z.literal("English"), lang_code: z.literal("en"), pos: z.literal("noun"),
+  senses: z.array(featureSenseSchema).min(1).max(16),
+}).strict();
+const featureRecordsSchema = z.array(featureRecordSchema).min(1).max(4);
+
+export function projectReferenceFeatureRecordsV0_1(rows: readonly unknown[]) {
+  const parsed = featureRecordsSchema.safeParse(rows);
+  return parsed.success ? parsed.data : [];
+}
+
+const referenceFeatureSchema = z.object({
+  comparison: generalizedSourceSenseSchemaV0_1,
+  phrase: z.object({ text, start: z.number().int().nonnegative(), end: z.number().int().positive() }).strict(),
+  surface: featureRecordsSchema,
+  lemma: featureRecordsSchema.optional(),
+}).strict();
+type ReferenceFeature = z.infer<typeof referenceFeatureSchema>;
+
+const propertyComparisonsSchema = z.array(z.object({
+  referenceFeatures: z.array(referenceFeatureSchema).max(16).optional().catch(undefined),
+  base: generalizedSourceSenseSchemaV0_1,
+  span: spanSchema,
+  archiveSha256: z.literal(NATIVE_AGENT_OEWN_SHA256_V0_1),
+  lookups: z.array(z.object({
+    lemma: z.string().regex(/^[a-z]{2,32}$/u),
+    capped: z.boolean(),
+    senses: z.array(generalizedSourceSenseSchemaV0_1).max(8),
+  }).strict()).length(2),
+}).strict()).max(2);
+
 export const recursiveFunctionalEmbryoDiscoveryLocalInputSchemaV0_1 = z.object({
+  propertyComparisons: propertyComparisonsSchema.optional().catch(undefined),
   shortFormEvidence: shortFormEvidenceSchema.optional().catch(undefined),
   word: z.string().min(2).max(24),
   spans: z.array(spanSchema).min(1).max(MAX_RECURSIVE_SPANS_V0_1),
@@ -542,7 +592,30 @@ export type IntegratedFunctionalPartialInvestigationV0_1 = Readonly<{
   operation: "SEPARATIVE_EVENT_TO_STATE" | "JOINT_PARTICIPATION" | "ABSENCE_OF_POSSIBLE_ACTION" |
     "SOURCE_LINKED_RELATIONAL_ACTION" | "COMPARATIVE_CONTEXTUAL_CONSEQUENCE" | "ACQUIRED_CAUSAL_ROLE" |
     "EXPANSION_INSTRUMENT" | "RECIPROCAL_EXCHANGE" | "STRUCTURED_ACTION_KNOWLEDGE" | "STRUCTURED_WRITTEN_ROLE_BINDING" |
-    "EXPANSION_ACTION_ROLE";
+    "EXPANSION_ACTION_ROLE" | "SHARED_FUNCTIONAL_PROPERTY";
+  sharedProperty?: Readonly<{
+    target: RecursiveFunctionalSourceReferenceV0_1;
+    targetSpan: RecursiveFunctionalSpanV0_1;
+    propertyClause: string;
+    annotation: Readonly<{ text: string; reference: string }>;
+    comparison: Readonly<{
+      index: number;
+      expansion: string;
+      link: Readonly<{ sourceForm: string; reference: string }>;
+      reference: string;
+    }>;
+    grounding: Readonly<{
+      comparison: GeneralizedSourceSenseV0_1;
+      archiveSha256: string;
+      lookupCapped: boolean;
+      object: Readonly<{ text: string; start: number; end: number }>;
+      referencePoint: Readonly<{ text: string; start: number; end: number }>;
+      location: Readonly<{ text: string; start: number; end: number }>;
+      inference: "EXTENSION_BEYOND_INTERMEDIATE_POINT";
+      feature: NonNullable<ReturnType<typeof bindReferenceFeature>>;
+    }>;
+    relations: readonly RecursiveFunctionalSourceRelationEvidenceV0_1[];
+  }>;
   expansionActionRole?: Readonly<{
     role: "EVENT" | "MEANS";
     expansion: RecursiveFunctionalSourceReferenceV0_1;
@@ -4759,8 +4832,280 @@ export function* nominatedActivitiesV0_1(input: Pick<RecursiveFunctionalEmbryoDi
   }
 }
 
+// A record link nominates an edge. The local gloss annotation narrows the
+// smaller sense; the separate comparison motivates a question about shape.
+// Neither is a source assertion that the two senses share a property.
+function* propertyCandidates(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  context: AlbanianWholeWordContextV0_1 | undefined,
+) {
+  if (!context || context.inputForm !== input.word || context.languageCode !== "sq") return;
+  const whole = sourceSpan(input, input.word);
+  if (!whole || whole.start !== 0 || whole.surface !== input.word || whole.reductionIds.length) return;
+  const verifiedNoun = (sense: RecursiveFunctionalSourceReferenceV0_1) => {
+    if (sense.family !== "Kaikki" || sense.partOfSpeech !== "noun" || !sense.senseId || !validReference(sense)) return;
+    const indexed = uniqueIndexedOperationSense(input, {
+      form: sense.form, sourceRecordId: sense.recordId, entryLocator: sense.locator,
+    }, sense.senseId, sense.senseOrdinal, sense.glossOrdinal, sense.gloss);
+    const matches = input.sourceSenses.filter((source) => sourceSenseKey(source) === sourceSenseKey(sense));
+    if (indexed && sourceIdentity(indexed) === sourceIdentity(sense) && matches.length === 1) return matches[0];
+  };
+  for (const alternative of recursive.alternatives) {
+    if (alternative.status !== "PARTIAL_CHAIN") continue;
+    const step = alternative.steps.at(-1);
+    if (!step || step.senseRelationshipStatus !== "UNRESOLVED" || !sameIntegratedStructure(step.to, whole)) continue;
+    const { baseSense: base, expandedSense: target } = step;
+    const span = sourceSpan(input, base.form);
+    const smaller = verifiedNoun(base);
+    const expanded = verifiedNoun(target);
+    if (!span || !sameIntegratedStructure(step.from, span) ||
+      span.end - span.start >= whole.end || normalized(target.form) !== normalized(input.word) ||
+      !smaller || !expanded || base.recordId === target.recordId ||
+      base.senseId === target.senseId || !step.sourceRelationEvidence.length ||
+      !sameIntegratedStructure(step.sourceRelationEvidence, relationEvidenceForPair(smaller, expanded))) continue;
+
+    // Only an affirmative, complete first clause can supply the target shape.
+    const clause = target.gloss.split(";")[0]!;
+    const shape = /^(?:(tapered|rounded|pointed) )?(?:protrusion|projection|overhang)$/u.exec(clause);
+    if (!shape) continue;
+    const owners = context.entries.filter((entry) => entry.recordId === target.recordId);
+    const owner = owners[0];
+    const history = owner?.etymology;
+    const senses = context.senses.map(({ evidence }) => evidence).filter((sense) =>
+      sense.family === "Kaikki" && sense.recordId === target.recordId && sense.senseOrdinal === target.senseOrdinal);
+    const sense = senses[0];
+    if (owners.length !== 1 || !owner || owner.headword !== target.form || owner.locator !== target.locator ||
+      owner.partOfSpeech !== "noun" || !history?.text || senses.length !== 1 || !sense ||
+      sense.locator !== target.locator || sense.form !== target.form || sense.partOfSpeech !== "noun" ||
+      sense.senseId !== target.senseId || sense.definitions[target.glossOrdinal] !== target.gloss ||
+      !sameIntegratedStructure(sense.relatedForms, expanded.relatedForms)) continue;
+
+    const annotations = [...history.text.matchAll(/\(“([a-z]+(?:, [a-z]+)*)”\) \(modern ([\p{L}\p{M}]+)\)/gu)]
+      .filter((match) => match[2] === base.form);
+    const annotation = annotations[0];
+    if (annotations.length !== 1 || !annotation || !history.links.some((link) =>
+      link.sourceForm === base.form && link.reference === base.form + "#Albanian")) continue;
+    const terms = annotation[1]!.split(", ");
+    const candidates = input.sourceSenses.filter((source) =>
+      source.family === "Kaikki" && source.form === base.form && source.partOfSpeech === "noun" &&
+      /^[a-z]+(?:, [a-z]+)*$/u.test(source.gloss) && source.gloss.split(", ").some((term) => terms.includes(term)));
+    if (candidates.length !== 1 || sourceIdentity(candidates[0]!) !== sourceIdentity(base)) continue;
+
+    // The comparison belongs to the target record, never to the smaller noun.
+    const text = history.text;
+    const comparisons = history.templates.flatMap(({ name, args, expansion }, index) => {
+      const form = args["2"];
+      const gloss = args["4"];
+      if (name !== "cog" || !args["1"] || !form || !gloss || !text.includes(expansion) ||
+        !expansion.endsWith(" " + form + " (“" + gloss + "”)") ||
+        !gloss.split(", ").every((term) => /^(?:projection|protrusion|overhang)$/u.test(term))) return [];
+      const link = history.links.find((value) => value.sourceForm === form &&
+        value.reference === form + "#" + expansion.split(" ")[0]);
+      return link ? [{ index, expansion, link }] : [];
+    });
+    if (comparisons.length !== 1) continue;
+    const lemmas = base.gloss.split(", ");
+    if (lemmas.length !== 2 || lemmas[0] === lemmas[1] ||
+      !lemmas.every((lemma) => /^[a-z]{2,32}$/u.test(lemma))) continue;
+    const comparison = comparisons[0]!;
+    yield {
+      base, span, lemmas, qualifier: shape[1],
+      sharedProperty: {
+        target, targetSpan: whole, propertyClause: clause,
+        annotation: { text: annotation[0], reference: owner.locator + "#etymology_text" },
+        comparison: { ...comparison, reference: owner.locator + "#etymology_templates[" + comparison.index + "]" },
+        relations: step.sourceRelationEvidence,
+      },
+    };
+  }
+}
+
+export function planSharedPropertyComparisonsV0_1(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  context: AlbanianWholeWordContextV0_1 | undefined,
+) {
+  const probes = new Map<string, { base: RecursiveFunctionalSourceReferenceV0_1; span: RecursiveFunctionalSpanV0_1; lemmas: string[] }>();
+  for (const { base, span, lemmas } of propertyCandidates(input, recursive, context)) {
+    probes.set(sourceIdentity(base), { base, span, lemmas });
+  }
+  return [...probes.entries()].sort(([a], [b]) => a.localeCompare(b, "en")).slice(0, 2).map(([, probe]) => probe);
+}
+
+// An exact lookup can nominate a plural link only when the whole surface
+// record reports it. The link does not select a sense of the resulting lemma.
+export function referenceFeatureLemmaV0_1(records: readonly unknown[]) {
+  const rows = projectReferenceFeatureRecordsV0_1(records);
+  if (rows.length !== 1 || rows[0]!.senses.length !== 1) return;
+  const sense = rows[0]!.senses[0]!;
+  if (sense.tags?.length !== 2 || !sense.tags.includes("form-of") || !sense.tags.includes("plural") || sense.glosses.length !== 1 ||
+    sense.raw_tags?.length || sense.raw_glosses?.length) return;
+  return /^plural of ([a-z]+(?: [a-z]+)?)$/u.exec(sense.glosses[0]!)?.[1];
+}
+
+function ownedFeatureRecords(records: ReferenceFeature["surface"], form: string) {
+  if (new Set(records.map((row) => row.recordOrdinal)).size !== records.length) return false;
+  return records.every((record) => {
+    const { recordOrdinal, recordSha256, sourceRecordId, senses } = record;
+    return record.word === form && record.queryForm === form &&
+      sourceRecordId === record.snapshotId + "#jsonl-record-" + recordOrdinal + "#record-sha256-" + recordSha256 &&
+      record.entryLocator === "jsonl://record/" + recordOrdinal + ";recordSha256=" + recordSha256 &&
+      new Set(senses.map((sense) => sense.sourceSenseId)).size === senses.length &&
+      senses.every((sense, i) => sense.senseOrdinal === i + 1 &&
+        sense.senseId === sourceRecordId + "#sense-" + (i + 1) + "#source-sense-id-" + sense.sourceSenseId);
+  });
+}
+
+// A support role needs a complete, positive physical-use definition. A
+// restricted context, a metaphorical support or an incidental mention of
+// support is insufficient. Match the supported activity to the same object's use.
+function supportRole(gloss: string, comparison: string) {
+  const contact = /^A support on which to (rest the feet|stand|kneel)\.$/u.exec(gloss);
+  if (!contact) return;
+  const use = /; used for ((?:walking|standing|kneeling)(?: high above the ground)?)$/u.exec(comparison);
+  if (!use) return;
+  // A locomotion purpose supports a contact surface for the feet. A static
+  // posture must be named by both clauses. Neither rule selects a headword.
+  const purpose = use[1]!;
+  const action = contact[1]!;
+  const compatible = action.startsWith("rest ") ? /^(?:walking|standing)\b/u.test(purpose)
+    : purpose.split(" ")[0] === action + "ing";
+  if (compatible) return { action, use: purpose };
+}
+
+function bindReferenceFeature(feature: ReferenceFeature, comparison: GeneralizedSourceSenseV0_1) {
+  const surface = feature.phrase.text.replace(/^an? /u, "");
+  if (!ownedFeatureRecords(feature.surface, surface)) return;
+  const lemma = referenceFeatureLemmaV0_1(feature.surface);
+  if (lemma ? !feature.lemma || !ownedFeatureRecords(feature.lemma, lemma) : feature.lemma !== undefined) return;
+  const records = feature.lemma ?? feature.surface;
+  const candidates = records.flatMap((record) => record.senses.flatMap((sense) => {
+    if (sense.glosses.length !== 1 || sense.tags?.length || sense.raw_tags?.length ||
+      (sense.raw_glosses && !sameIntegratedStructure(sense.raw_glosses, sense.glosses))) return [];
+    const role = supportRole(sense.glosses[0]!, comparison.gloss);
+    return role ? [{ sense, locator: record.entryLocator, role }] : [];
+  }));
+  if (candidates.length !== 1) return;
+  return { ...feature, support: candidates[0]! };
+}
+
+// This is a nomination boundary only. A count phrase is not evidence of
+// physical support. Keep unsupported modifiers out of the spatial clause.
+function nominalFeatureCandidate(phrase: string) {
+  const count = /^(?:(?:a|an) )?(?:(?:round|square|wooden|metal|fixed|foot|hand) )?([a-z]+)$/u.exec(phrase);
+  if (!count) return false;
+  return /^(?:a|an) /u.test(phrase) || /[^s]s$/u.test(count[1]!);
+}
+
+// Accept a single affirmative object description with an attached middle point.
+// The object head must be the other gloss alternative, not a word in a use clause.
+function intermediatePoint(gloss: string, other: string) {
+  const match = /^(a|an|one of two) ((?:long|straight|stout|elongated) ([a-z]+)) with ((?:a |an )?[a-z]+(?: [a-z]+)?) (in the middle)(?:; used for [a-z]+ing(?: [a-z]+)*)?$/u.exec(gloss);
+  if (!match || /\b(?:no|not|never|without|except|only|or|and|but|if|unless|neither|nor|another|other|different)\b/u.test(gloss)) return;
+  const plural = match[1] === "one of two";
+  if (match[3] !== other + (plural ? "s" : "")) return;
+  const object = match[2]!;
+  const point = match[4]!;
+  if (!nominalFeatureCandidate(point)) return;
+  const location = match[5]!;
+  const start = match[1]!.length + 1;
+  const pointStart = start + object.length + " with ".length;
+  const locationStart = pointStart + point.length + 1;
+  return {
+    object: { text: object, start, end: start + object.length },
+    referencePoint: { text: point, start: pointStart, end: pointStart + point.length },
+    location: { text: location, start: locationStart, end: locationStart + location.length },
+  };
+}
+
+// Nominate from the very same owned comparisons used by the shared builder.
+// The complete feature, including any modifier, is the lookup key.
+export function planReferenceFeaturesV0_1(
+  bundle: NonNullable<RecursiveFunctionalEmbryoDiscoveryInputV0_1["propertyComparisons"]>[number],
+) {
+  const terms = bundle.base.gloss.split(", ");
+  return bundle.lookups.flatMap(({ lemma, senses, capped }) => {
+    const other = terms.find((term) => term !== lemma);
+    if (capped || !other || !terms.includes(lemma)) return [];
+    return senses.flatMap((comparison) => {
+      if (comparison.family !== "OEWN" || comparison.partOfSpeech !== "noun" ||
+        comparison.form !== lemma || !validReference(comparison)) return [];
+      const premises = intermediatePoint(comparison.gloss, other);
+      if (!premises) return [];
+      const phrase = premises.referencePoint;
+      return [{ comparison, phrase, form: phrase.text.replace(/^an? /u, "") }];
+    });
+  });
+}
+
+function sharedFunctionalProperties(
+  input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  context: AlbanianWholeWordContextV0_1 | undefined,
+) {
+  const evidence = propertyComparisonsSchema.safeParse(input.propertyComparisons);
+  if (!evidence.success) return [];
+  const findings = new Map<string, {
+    component: IntegratedFunctionalPartialInvestigationV0_1["components"][number];
+    interaction: string;
+    sharedProperty: NonNullable<IntegratedFunctionalPartialInvestigationV0_1["sharedProperty"]>;
+  }>();
+  for (const { base, span, lemmas, qualifier, sharedProperty } of propertyCandidates(input, recursive, context)) {
+    const matches = evidence.data.filter((row) => sourceIdentity(row.base) === sourceIdentity(base));
+    const bundle = matches[0];
+    if (matches.length !== 1 || !bundle || !sameIntegratedStructure(bundle.span, span) ||
+      new Set(bundle.lookups.map(({ lemma }) => lemma)).size !== 2 ||
+      !bundle.lookups.every(({ lemma }) => lemmas.includes(lemma))) continue;
+    const { target, targetSpan, propertyClause } = sharedProperty;
+    for (const lookup of bundle.lookups) {
+      const other = lemmas.find((lemma) => lemma !== lookup.lemma)!;
+      const { senses } = lookup;
+      if (new Set(senses.map((sense) => sense.senseId)).size !== senses.length ||
+        new Set(senses.map((sense) => [sense.partOfSpeech, sense.senseOrdinal].join(":"))).size !== senses.length ||
+        !senses.every((sense) => sense.family === "OEWN" && sense.form === lookup.lemma && validReference(sense) &&
+          sense.glossOrdinal === 0 && sense.senseOrdinal < 8)) continue;
+      for (const comparison of senses) {
+        if (comparison.partOfSpeech !== "noun") continue;
+        const premises = intermediatePoint(comparison.gloss, other);
+        if (!premises || lookup.capped) continue;
+        const matches = bundle.referenceFeatures?.filter((feature) =>
+          sourceIdentity(feature.comparison) === sourceIdentity(comparison) &&
+          sameIntegratedStructure(feature.phrase, premises.referencePoint));
+        if (matches?.length !== 1) continue;
+        const feature = bindReferenceFeature(matches[0]!, comparison);
+        if (!feature) continue;
+        const grounding = {
+          feature,
+          comparison, archiveSha256: bundle.archiveSha256, lookupCapped: lookup.capped,
+          ...premises, inference: "EXTENSION_BEYOND_INTERMEDIATE_POINT" as const,
+        };
+        const restriction = qualifier ? " “" + qualifier + "” is reported only for " + targetSpan.surface + "." : "";
+        const point = premises.referencePoint.text.replace(/^an? /u, "");
+        findings.set(sourceSensePairKey(base, target) + "|" + sourceSenseKey(comparison), {
+          component: {
+            span, role: "possible shared shape", sourceForm: base.form, sourceMeaning: base.gloss,
+            sourceReference: base, evidenceReference: base.locator,
+            sourceStatus: "SOURCE_REPORTED", binding: "EXACT_WRITTEN_FORM",
+            contributionHypothesis: "On this reading, the " + other + " extends beyond the " + point + ".",
+          },
+          interaction: span.surface + " means “" + base.gloss + "”. One possible comparison is the “" + lookup.lemma +
+            "” sense described as “" + comparison.gloss + "”. Could extension beyond the " + point +
+            " help explain the “" + propertyClause + "” sense of " + targetSpan.surface + "?" + restriction +
+            " The support reading is “" + feature.support.sense.glosses[0] + "” (" +
+            feature.support.sense.sourceSenseId + " · " + feature.support.locator + ")." +
+            " Comparison: " + comparison.locator + ". Target: " + target.senseId + " · " + target.locator + ".",
+          sharedProperty: { ...sharedProperty, grounding },
+        });
+      }
+    }
+  }
+  return [...findings.entries()].sort(([left], [right]) => left.localeCompare(right, "en")).map(([, row]) => row);
+}
 function buildPartialInvestigations(
   input: RecursiveFunctionalEmbryoDiscoveryInputV0_1,
+  recursive: RecursiveFunctionalEmbryoDiscoveryV0_1,
+  context: AlbanianWholeWordContextV0_1 | undefined,
   partialComponentRecords: unknown,
   linkedActivityEvidence: unknown,
   relationalPointerEvidence: unknown,
@@ -5342,6 +5687,12 @@ function buildPartialInvestigations(
     add("EXPANSION_ACTION_ROLE", [component], interaction, changedState);
     if (results.length > before) results[before] = { ...results[before]!, activityFamily };
   }
+  for (const { component, interaction, sharedProperty } of sharedFunctionalProperties(input, recursive, context)) {
+    if (existingRows.length + results.length >= 24) break;
+    const before = results.length;
+    add("SHARED_FUNCTIONAL_PROPERTY", [component], interaction, null);
+    if (results.length > before) results[before] = { ...results[before]!, sharedProperty };
+  }
   return [...existingRows, ...results].slice(0, 24);
 }
 
@@ -5735,7 +6086,8 @@ export function buildIntegratedFunctionalReasoningV0_1(
     left.role.localeCompare(right.role, "en"),
   ).slice(0, 48);
   const partialInvestigations = buildPartialInvestigations(
-    input, operations.partialComponentRecords, operations.linkedActivityEvidence, operations.relationalPointerEvidence,
+    input, recursive, operations.wholeWordContext,
+    operations.partialComponentRecords, operations.linkedActivityEvidence, operations.relationalPointerEvidence,
     operations.readDerivativeDescriptor,
   );
   return {
