@@ -29,6 +29,7 @@ import { buildAlbanianWholeWordContextV0_1 } from "../src/shared/openInstrument/
 import {
   ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1, ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1,
 } from "../src/shared/openInstrument/albanianKaikkiExactLexicalSourceIdentity.v0_1";
+import { NATIVE_AGENT_OEWN_SHA256_V0_1 } from "../src/shared/openInstrument/albanianNativeDomainToAgent.v0_1";
 import { buildGeneralizedFunctionalDiscoveryV0_1 } from "../src/shared/openInstrument/generalizedFunctionalDiscovery.v0_1";
 import { buildIndependentFunctionalCompositionV0_1, type IndependentCompositionInputV0_1 } from "../src/shared/openInstrument/independentFunctionalComposition.v0_1";
 
@@ -370,6 +371,265 @@ describe("recursive functional embryo discovery v0.1", () => {
     expect(partial.connections[0]?.components.every(({ sourceReference }) => sourceReference !== null)).toBe(true);
     expect(partial.connections[0]?.components.map(({ role }) => role)).toEqual(["joint modifier", "joint modifier"]);
     expect(partial.connections[0]?.alternatives.join(" ")).toContain("shared activity");
+  });
+
+  describe("conditional static shape comparisons (synthetic except for the retained negative pair)", () => {
+    const smaller = sourceSense("bark", "noun", "beam, spar");
+    const target = sourceSense("barket", "noun", "rounded projection; edge", 0, 0, [{
+      form: smaller.form, relation: "SOURCE_RELATED_FORM", entryLocator: "jsonl://word/bark",
+      sourceRelationAssertion: {
+        assertionScope: "SOURCE_RECORD", sourceSenseId: null, sourceSenseOrdinal: null,
+        sourceSenseIdentityStatus: "NOT_APPLICABLE", sourceAssertionOrdinal: 0, reasonCodes: [],
+      },
+    }]);
+    const value = input("BARKET", [target, smaller]);
+    const spatialGloss = "a long beam with a platform in the middle; used for standing";
+    const comparative = {
+      family: "OEWN" as const, form: "spar", partOfSpeech: "noun", senseId: "spar%1:06:00::",
+      recordId: "00000001-n", locator: "oewn:2025:00000001-n#spar%1:06:00::",
+      senseOrdinal: 0, glossOrdinal: 0, gloss: spatialGloss,
+    };
+    // Synthetic records exercise the same ownership rules as the pinned provider.
+    const snapshotId = "open-instrument.wiktionary-kaikki-english-lexical-sense.snapshot.2026-10-03.v0_1" as const;
+    const english = (word: string, gloss: string, ordinal = 1) => {
+      const recordSha256 = String(ordinal).padStart(64, "0");
+      const sourceRecordId = snapshotId + "#jsonl-record-" + ordinal + "#record-sha256-" + recordSha256;
+      const sourceSenseId = "synthetic-" + ordinal;
+      return {
+        sourceFamilyId: "open-instrument.wiktionary-kaikki-english-lexical-sense.v0_1" as const,
+        snapshotId, recordOrdinal: ordinal, recordSha256, sourceRecordId,
+        entryLocator: "jsonl://record/" + ordinal + ";recordSha256=" + recordSha256,
+        word, queryForm: word, lang: "English" as const, lang_code: "en" as const, pos: "noun" as const,
+        senses: [{ senseOrdinal: 1, sourceSenseId, senseId: sourceRecordId + "#sense-1#source-sense-id-" + sourceSenseId,
+          glosses: [gloss] }],
+      };
+    };
+    const support = english("platform", "A support on which to stand.");
+    const feature = (source: typeof comparative, text: string, record = support) => {
+      const start = source.gloss.indexOf(text);
+      return { comparison: source, phrase: { text, start, end: start + text.length }, surface: [record] };
+    };
+    const witness = feature(comparative, "a platform");
+    const bundle = {
+      referenceFeatures: [witness],
+      span: value.spans.find(({ surface }) => surface === "BARK")!, base: exactSourceReference(smaller),
+      archiveSha256: NATIVE_AGENT_OEWN_SHA256_V0_1,
+      lookups: [{ lemma: "beam", capped: false, senses: [] }, { lemma: "spar", capped: false, senses: [comparative] }],
+    };
+    const grounded = { ...value, propertyComparisons: [bundle] };
+    const comparison = "Example spur (“overhang”)";
+    const fact = {
+      language: "Albanian", languageCode: "sq", form: target.form, partOfSpeech: target.partOfSpeech,
+      sourceRecordId: target.recordId, entryLocator: target.locator,
+      sourceSnapshot: { sourceFamilyId: ALBANIAN_KAIKKI_LEXICAL_SOURCE_FAMILY_ID_V0_1, sha256: ALBANIAN_KAIKKI_LEXICAL_SOURCE_SHA256_V0_1 },
+      senses: [{ senseId: target.senseId, glosses: [target.gloss] }], relatedForms: target.relatedForms,
+      etymologyText: "From *bar (“beam”) (modern bark), compare " + comparison + ".",
+      etymologyLinks: [{ sourceForm: "bark", reference: "bark#Albanian" }, { sourceForm: "spur", reference: "spur#Example" }],
+      etymologyTemplates: [{ name: "cog", args: { "1": "xx", "2": "spur", "4": "overhang" }, expansion: comparison }],
+    };
+    const context = (record = fact) => buildAlbanianWholeWordContextV0_1({
+      inputForm: value.word, facts: [record], albaNetTargets: [],
+    });
+    const recursive = buildRecursiveFunctionalEmbryoDiscoveryV0_1(value)!;
+    const investigate = (candidate = grounded, record = fact, result = recursive) =>
+      buildIntegratedFunctionalReasoningV0_1(candidate, result, { wholeWordContext: context(record) })
+        .partialInvestigations?.filter(({ operation }) => operation === "SHARED_FUNCTIONAL_PROPERTY") ?? [];
+
+    test("compares an independently selected noun to the exact qualified target clause", () => {
+      const rows = investigate();
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({
+        claimStatus: "EXPLORATORY_FUNCTIONAL_HYPOTHESIS", wholeWordStatus: "UNRESOLVED", changedState: null,
+        sharedProperty: { target: exactSourceReference(target), propertyClause: "rounded projection" },
+        components: [{ sourceReference: exactSourceReference(smaller), span: { start: 0, end: 4 } }],
+        unresolvedComponents: [{ span: { surface: "ET", start: 4, end: 6 }, meaning: null }],
+      });
+      expect(rows[0]?.interaction).toContain("“rounded” is reported only for BARKET");
+      expect(investigate({ ...grounded, spans: [...value.spans].reverse(), sourceSenses: [smaller, target] })).toEqual(rows);
+      expect(investigate({ ...grounded, sourceSenses: [target, smaller, sourceSense("bark", "noun", "tree cover", 1)] })).toEqual(rows);
+    });
+
+    test("does not infer shape from lexical identity alone, including the retained silence defect", () => {
+      expect(investigate(value)).toEqual([]);
+      const abstract = { ...smaller, gloss: "silence" };
+      const candidate = input(value.word, [target, abstract]);
+      const record = { ...fact, etymologyText: fact.etymologyText.replace("beam", "silence") };
+      const core = buildRecursiveFunctionalEmbryoDiscoveryV0_1(candidate)!;
+      expect(core.alternatives[0]?.steps[0]?.senseRelationshipStatus).toBe("UNRESOLVED");
+      expect(investigate(candidate, record, core)).toEqual([]);
+      expect(investigate({ ...candidate, propertyComparisons: [{ ...bundle, base: exactSourceReference(abstract) }] },
+        record, core)).toEqual([]);
+    });
+
+    test("keeps the concrete reading and rejects an unsupported spatial contribution", () => {
+      const candidate = { ...grounded, propertyComparisons: [{
+        ...bundle, lookups: [bundle.lookups[0]!, {
+          ...bundle.lookups[1]!, senses: [{ ...comparative, gloss: "a long beam used for supporting a roof" }],
+        }],
+      }] };
+      expect(investigate(candidate)).toEqual([]);
+      expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(candidate)).toEqual(recursive);
+    });
+
+    const cases: [category: string, description: string, reading: string, expected: boolean][] = [
+      ["affirmative support", "a platform in the middle", support.senses[0]!.glosses[0]!, true],
+      ["independent contact", "a pad in the middle", "A support on which to kneel.", true],
+      ["absence", "an absence in the middle", "Failure to be present.", false],
+      ["possibility", "a possibility in the middle", "The quality of being possible.", false],
+      ["belief", "a belief in the middle", "Mental acceptance of a claim as true.", false],
+      ["proposal", "a proposal in the middle", "Something which is proposed.", false],
+      ["missing", "a missing bracket in the middle", "A support on which to stand.", false],
+      ["possible", "a possible bracket in the middle", "A support on which to stand.", false],
+      ["absent plural", "missing brackets in the middle", "A support on which to stand.", false],
+      ["uncertain", "a presumed bracket in the middle", "A support on which to stand.", false],
+      ["negated position", "a platform not in the middle", "A support on which to stand.", false],
+      ["negated", "no platform in the middle", "A support on which to stand.", false],
+      ["conditional", "a platform in the middle if installed", "A support on which to stand.", false],
+      ["restricted", "a platform in the middle (rarely)", "A support on which to stand.", false],
+      ["wrong owner", "a platform in the middle of a wall", "A support on which to stand.", false],
+      ["subordinate", "a box on a shelf in the middle", "A support on which to stand.", false],
+      ["ambiguous", "a platform or pad in the middle", "A support on which to stand.", false],
+      ["wrong position", "a platform at one end", "A support on which to stand.", false],
+      ["financial support", "a grant in the middle", "A support for a business in financial difficulty.", false],
+      ["emotional support", "a friend in the middle", "A support for someone in distress.", false],
+      ["unrelated use", "a platform in the middle", "A support on which to kneel.", false],
+      ["qualified sense", "a platform in the middle", "A support on which to stand (in a boat).", false],
+      ["negated sense", "a platform in the middle", "A support on which not to stand.", false],
+      ["incidental mention", "a platform in the middle", "A proposal for a support on which to stand.", false],
+      ["bare physical noun", "a bracket in the middle", "A support projecting from a wall.", false],
+    ];
+    test.each([
+      "a long beam without a platform in the middle; used for standing",
+      "a long beam that may have a platform in the middle; used for standing",
+      "a long beam; a platform in the middle; used for standing",
+      "a long beam with a platform in the middle; not used for standing",
+      "a long beam with a platform in the middle; only used for standing",
+      "a long rod with a platform in the middle; used for standing",
+      "a long beam with a platform; used for standing",
+    ])("requires a complete affirmative clause on the matching object: %s", (gloss) => {
+      const source = { ...comparative, gloss };
+      const candidate = { ...grounded, propertyComparisons: [{
+        ...bundle, lookups: [bundle.lookups[0]!, { ...bundle.lookups[1]!, senses: [source] }],
+        referenceFeatures: [feature(source, "a platform")],
+      }] };
+      expect(investigate(candidate)).toEqual([]);
+    });
+
+    test.each(cases)("requires a compatible source-owned support role: %s", (category, description, reading, positive) => {
+      const use = category === "independent contact" ? "kneeling" : "standing";
+      const source = { ...comparative, gloss: "a long beam with " + description + "; used for " + use };
+      const phrase = description.split(" in the middle")[0]!;
+      const record = english(phrase.replace(/^an? /u, ""), reading);
+      const candidate = { ...grounded, propertyComparisons: [{
+        ...bundle, lookups: [bundle.lookups[0]!, { ...bundle.lookups[1]!, senses: [source] }],
+        referenceFeatures: [feature(source, phrase, record)],
+      }] };
+      const rows = investigate(candidate);
+      expect(buildRecursiveFunctionalEmbryoDiscoveryV0_1(candidate)).toEqual(recursive);
+      if (!positive) {
+        expect(rows).toEqual([]);
+        return;
+      }
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.sharedProperty?.grounding).toMatchObject({
+        comparison: source, referencePoint: { text: phrase, start: 17, end: 17 + phrase.length },
+        feature: { support: { sense: record.senses[0], role: { use } } },
+        inference: "EXTENSION_BEYOND_INTERMEDIATE_POINT",
+      });
+      expect(rows[0]?.components[0]?.contributionHypothesis).toBe(
+        "On this reading, the beam extends beyond the " + record.word + ".",
+      );
+    });
+
+    test("requires the complete lexical witness and rejects ambiguous, incomplete and misowned records", () => {
+      const check = (features: typeof bundle.referenceFeatures) =>
+        investigate({ ...grounded, propertyComparisons: [{ ...bundle, referenceFeatures: features }] });
+      expect(check([])).toEqual([]);
+      expect(check([witness, witness])).toEqual([]);
+      expect(check([{ ...witness, phrase: { ...witness.phrase, start: 16 } }])).toEqual([]);
+      expect(check([{ ...witness, comparison: { ...comparative, senseId: "wrong" } }])).toEqual([]);
+      for (const surface of [
+        [english("form", "A support on which to stand.")],
+        [{ ...support, recordSha256: "f".repeat(64) }],
+        [{ ...support, sourceRecordId: "other" }],
+        [{ ...support, senses: [{ ...support.senses[0]!, sourceSenseId: "other" }] }],
+        [{ ...support, senses: [{ ...support.senses[0]!, raw_glosses: ["(rarely) A support on which to stand."] }] }],
+        [support, english("platform", "A support on which to stand.", 2)],
+        [support, support, support, support, support],
+      ]) expect(check([{ ...witness, surface }])).toEqual([]);
+      expect(investigate({ ...grounded, propertyComparisons: [{ ...bundle,
+        lookups: [bundle.lookups[0]!, { ...bundle.lookups[1]!, capped: true }],
+      }] })).toEqual([]);
+    });
+
+
+    test("keeps alternative senses separate and requires unique evidence ownership", () => {
+      const alternate = { ...comparative, senseId: "spar%1:06:01::", senseOrdinal: 1,
+        recordId: "00000002-n", locator: "oewn:2025:00000002-n#spar%1:06:01::" };
+      const withReadings = (senses: typeof comparative[]) => investigate({ ...grounded, propertyComparisons: [{
+        ...bundle, lookups: [bundle.lookups[0]!, { ...bundle.lookups[1]!, senses }],
+        referenceFeatures: senses.filter(({ gloss }) => gloss === spatialGloss).map((source) => feature(source, "a platform")),
+      }] });
+      expect(withReadings([comparative, { ...alternate, gloss: "a long beam" }])).toEqual(investigate());
+      const rows = withReadings([comparative, alternate]);
+      expect(rows).toHaveLength(2);
+      expect(withReadings([alternate, comparative])).toEqual(rows);
+      expect(withReadings([comparative, comparative])).toEqual([]);
+      expect(withReadings([comparative, { ...alternate, senseOrdinal: 0 }])).toEqual([]);
+      expect(withReadings([{ ...comparative, gloss: "a long beam" }, { ...alternate, gloss: "a bracket in the middle" }])).toEqual([]);
+      expect(withReadings([{ ...comparative, locator: "wrong" }])).toEqual([]);
+      expect(withReadings([])).toEqual([]);
+      expect(investigate({ ...grounded, propertyComparisons: [bundle, bundle] })).toEqual([]);
+      expect(investigate({ ...grounded, propertyComparisons: [{ ...bundle, base: exactSourceReference(target) }] })).toEqual([]);
+      expect(investigate({ ...grounded, propertyComparisons: [{ ...bundle, span: { ...bundle.span, end: 3 } }] })).toEqual([]);
+    });
+
+    test("requires the exact edge, both senses, unambiguous binding and independently owned context", () => {
+      for (const sourceSenses of [
+        [target], [smaller], [target, { ...smaller, senseId: "other" }], [smaller, { ...target, senseId: "other" }],
+        [target, smaller, sourceSense("bark", "noun", "beam", 1)], [target, smaller, smaller],
+      ]) expect(investigate({ ...grounded, sourceSenses })).toEqual([]);
+      expect(investigate({ ...grounded, spans: value.spans.map((span) =>
+        span.surface === "BARK" ? { ...span, start: 1 } : span) })).toEqual([]);
+      expect(investigate(grounded, fact, { ...recursive, alternatives: [] })).toEqual([]);
+      for (const record of [
+        { ...fact, senses: [] }, { ...fact, senses: [{ ...fact.senses[0]!, senseId: "wrong" }] },
+        { ...fact, etymologyLinks: [] }, { ...fact, etymologyTemplates: [] },
+        { ...fact, etymologyText: fact.etymologyText.replace("beam", "bark") },
+        { ...fact, etymologyText: fact.etymologyText.replace("overhang", "flat surface") },
+      ]) expect(investigate(grounded, record)).toEqual([]);
+    });
+
+    test.each(["not a projection", "non-projecting surface", "without a protrusion", "flat surface; projection",
+      "rounded projection (figurative)", "absence of projection"])("rejects incompatible target clause: %s", (gloss) => {
+      const candidate = { ...input(value.word, [{ ...target, gloss }, smaller]), propertyComparisons: [bundle] };
+      const record = { ...fact, senses: [{ ...fact.senses[0]!, glosses: [gloss] }] };
+      expect(investigate(candidate, record, buildRecursiveFunctionalEmbryoDiscoveryV0_1(candidate)!)).toEqual([]);
+    });
+
+    test("the retained DALLË → DYNDALLË link cannot transfer a protrusion to a flood", () => {
+      const base = { ...sourceSense("dallë", "noun", "protuberance, jag, protrusion, nub"), senseId: "en-dallë-sq-noun-GIsF0OkZ" };
+      const flood = { ...sourceSense("dyndallë", "noun", "flood, inundation"), senseId: "en-dyndallë-sq-noun-sFYH2BsA" };
+      const linked = { ...base, relatedForms: [{
+        form: flood.form, relation: "SOURCE_RELATED_FORM" as const, entryLocator: "jsonl://word/dyndall%C3%AB",
+        sourceRelationAssertion: {
+          assertionScope: "SOURCE_SENSE" as const, sourceSenseId: base.senseId, sourceSenseOrdinal: 0,
+          sourceSenseIdentityStatus: "VERIFIED" as const, sourceAssertionOrdinal: 1, reasonCodes: [],
+        },
+      }] };
+      const candidate = input("DYNDALLË", [linked, flood]);
+      const result = buildRecursiveFunctionalEmbryoDiscoveryV0_1(candidate)!;
+      expect(result.alternatives.some(({ steps }) => steps.some((step) => step.sourceRelationEvidence.length))).toBe(true);
+      const wholeWordContext = buildAlbanianWholeWordContextV0_1({
+        inputForm: candidate.word, albaNetTargets: [], facts: [{
+          language: fact.language, languageCode: "sq", form: flood.form, partOfSpeech: flood.partOfSpeech,
+          sourceRecordId: flood.recordId, entryLocator: flood.locator, sourceSnapshot: fact.sourceSnapshot,
+          senses: [{ senseId: flood.senseId, glosses: [flood.gloss] }],
+        }],
+      });
+      expect(buildIntegratedFunctionalReasoningV0_1(candidate, result, { wholeWordContext })
+        .partialInvestigations?.some(({ operation }) => operation === "SHARED_FUNCTIONAL_PROPERTY")).toBeFalsy();
+    });
   });
 
   describe("annotated predicate composition (synthetic test data only)", () => {
